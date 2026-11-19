@@ -5,6 +5,7 @@ import ChatPanel, { makeMessageId, type ChatMessage, type NodeStatus, type Propo
 import NodeMergeMenu, { type MergeTarget } from './components/NodeMergeMenu'
 import HazopWorksheet from './components/HazopWorksheet'
 import StudyPackage from './components/StudyPackage'
+import BotsPanel from './components/BotsPanel'
 import Plant3DView from './components/Plant3DView'
 import UploadScreen from './components/UploadScreen'
 import PipelineRunDialog, { type PipelineRun } from './components/PipelineRunDialog'
@@ -43,6 +44,7 @@ function Toolbar(props: {
   onLoadPipelineNodes: () => void
   onRunPipeline: () => void
   onOpenPackage: () => void
+  onOpenBots: () => void
   onOpen3d: () => void
   onOpenNodes3d: () => void
   /** True while Sparrow is still drawing the 3D view. */
@@ -96,6 +98,11 @@ function Toolbar(props: {
         className={props.packageProgress && props.packageProgress.provided < props.packageProgress.total ? 'warn' : undefined}
       >
         Study package{props.packageProgress ? ` (${props.packageProgress.provided}/${props.packageProgress.total})` : ''}
+      </button>
+      {/* The HAZOP team's members: built-in Bots, your own agents, and what each may use (agent/src/hazop_agent/bots/). */}
+      <button onClick={props.onOpenBots} title="Make Bots, give them drawing tools and MCP servers, or connect your own agent">
+        <span aria-hidden="true" className="viewer-toolbar-icon">smart_toy</span>
+        Bots
       </button>
       {/* Sparrow draws the drawing as a 3D plant (agent/src/hazop_agent/plant3d.py). */}
       <button className="feature" onClick={props.onOpen3d} title="Show this P&ID as an interactive 3D model of the plant, drawn by Sparrow">
@@ -188,6 +195,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
   // Supporting documents for this drawing and their readiness checklist.
   const [studyPackage, setStudyPackage] = useState<Package | null>(null)
   const [packageOpen, setPackageOpen] = useState(false)
+  const [botsOpen, setBotsOpen] = useState(false)
   const [plant3dOpen, setPlant3dOpen] = useState(false)
   const [plant3dBusy, setPlant3dBusy] = useState(false)
   const closePlant3d = useCallback(() => setPlant3dOpen(false), [])
@@ -464,6 +472,15 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
   // The chat assistant, on the drawing's thread (its study / job id, the same
   // thread the pipeline runs under). It can merge, rename and undo nodes; the
   // new breakdown replaces the cards and the painting.
+  // A Bot tried in the Bots panel changed the node breakdown: repaint, as for the chat assistant.
+  const handleBotNodesChanged = useCallback(
+    (document: unknown) => {
+      void paintPipelineDocument(document, 'a Bot', true)
+      if (studyId) getSummary(studyId).then(setWorksheetCounts, () => {})
+    },
+    [paintPipelineDocument, studyId],
+  )
+
   const handleSend = useCallback(
     async (text: string) => {
       setMessages((prev) => [...prev, { id: makeMessageId(), role: 'user', kind: 'text', text }])
@@ -718,7 +735,18 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
   const allNodes = useMemo(() => messages.flatMap((m) => (m.kind === 'nodes' ? m.nodes : [])), [messages])
 
   if (!pdfData)
-    return <UploadScreen onFile={handleFile} onOpenSaved={handleOpenSaved} openingSaved={openingSaved} openSavedError={openSavedError} />
+    return (
+      <>
+        <UploadScreen
+          onFile={handleFile}
+          onOpenSaved={handleOpenSaved}
+          openingSaved={openingSaved}
+          openSavedError={openSavedError}
+          onManageBots={() => setBotsOpen(true)}
+        />
+        {botsOpen && <BotsPanel studyId={null} rightOffset={0} onClose={() => setBotsOpen(false)} onNodesChanged={() => {}} />}
+      </>
+    )
 
   return (
     <>
@@ -775,6 +803,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
                 onLoadPipelineNodes={() => pipelineFileInputRef.current?.click()}
                 onRunPipeline={handleRunPipeline}
                 onOpenPackage={() => setPackageOpen(true)}
+                onOpenBots={() => setBotsOpen(true)}
                 onOpen3d={() => setPlant3dOpen(true)}
                 onOpenNodes3d={() => setNodes3dOpen(true)}
                 is3dBusy={plant3dBusy}
@@ -879,6 +908,14 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
           rightOffset={chatCollapsed ? 0 : CHAT_WIDTH_PX}
           onClose={() => setPackageOpen(false)}
           onChanged={setStudyPackage}
+        />
+      )}
+      {botsOpen && (
+        <BotsPanel
+          studyId={studyId}
+          rightOffset={chatCollapsed ? 0 : CHAT_WIDTH_PX}
+          onClose={() => setBotsOpen(false)}
+          onNodesChanged={handleBotNodesChanged}
         />
       )}
     </>

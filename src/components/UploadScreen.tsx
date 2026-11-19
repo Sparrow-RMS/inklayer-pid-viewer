@@ -20,11 +20,13 @@ export interface UploadScreenProps {
   onOpenSaved?: (drawing: SavedDrawing) => void
   openingSaved?: string | null
   openSavedError?: string | null
+  /** Opens the Bots panel: the HAZOP team, which needs no drawing to set up. */
+  onManageBots?: () => void
 }
 
 // Shown in place of the viewer until a PDF is opened: a new upload, or one of
 // the drawings already analysed.
-export default function UploadScreen({ onFile, onOpenSaved, openingSaved = null, openSavedError = null }: UploadScreenProps) {
+export default function UploadScreen({ onFile, onOpenSaved, openingSaved = null, openSavedError = null, onManageBots }: UploadScreenProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
 
@@ -65,6 +67,13 @@ export default function UploadScreen({ onFile, onOpenSaved, openingSaved = null,
             <Icon name="folder_open" />Choose PDF
           </button>
         </div>
+
+        {onManageBots && (
+          <button className="upload-team-link" onClick={onManageBots} type="button">
+            <Icon name="smart_toy" />
+            Set up your HAZOP team: Bots, their tools and your own agents
+          </button>
+        )}
 
         {onOpenSaved && <RecentDrawings onOpen={onOpenSaved} opening={openingSaved} openError={openSavedError} />}
 

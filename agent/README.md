@@ -141,6 +141,41 @@ type text. It needs the pipeline to have run on the drawing first.
 
 `langgraph.json` is included, so `langgraph dev` opens the graph in LangGraph Studio.
 
+## Bots
+
+The members of a HAZOP team, made and changed in the viewer (**Bots** in the
+toolbar, or **Manage Bots** before a drawing is open). The standard team is
+there from the start: HAZOP Lead, Process Engineer, Operations, PSM Expert,
+EHS Expert and I&C Engineer. Code in `src/hazop_agent/bots/`.
+
+A Bot is either **built-in** (instructions and a model, run here) or **your own
+agent**, any framework, reached at an AG-UI endpoint. Either kind gets exactly
+the tools it is granted:
+
+- **drawing tools**, this app's own: nodes, inventory, C&E table, pipe links,
+  study documents, worksheet. Those that change the study are marked;
+- **MCP tools**, from remote MCP servers (streamable HTTP or SSE) registered
+  once and granted tool by tool.
+
+A remote agent is offered its tools in each AG-UI run and its calls come back
+here to be run, so it never reaches the drawing or an MCP server itself, and a
+call to a tool it was not granted is refused. Credentials (authorization
+headers) are stored encrypted with `BOTS_SECRET_KEY`, or a key generated into
+the jobs directory when that is unset, and never sent back to the viewer.
+Built-in Bots run on the pipeline's provider and model (PIPELINE_PROVIDER); a
+model named on a Bot picks its own (`claude-*` on Anthropic, others on OpenAI).
+The routes sit behind the same API keys as the rest of /agent (access.py).
+
+**Try it** in the Bot editor runs the Bot on the open drawing. Any AG-UI agent
+works as "your own agent"; OpenBot's `examples/pydantic-ai-bot` is a 60-line one.
+
+```
+GET/POST           /agent/bots              PATCH/DELETE /agent/bots/{id}
+POST               /agent/bots/{id}/try     {message, history?, studyId?} -> newline-delimited events
+GET/POST           /agent/mcp-servers       PATCH/DELETE /agent/mcp-servers/{id}
+GET                /agent/mcp-servers/{id}/tools   connection test: what the server offers
+```
+
 ## Tracing
 
 Set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` in `.env` (optionally

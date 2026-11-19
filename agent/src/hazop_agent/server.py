@@ -26,6 +26,7 @@ documents and readiness checklist) in study_package.py; both under /agent/hazop/
 The 3D plant view (Claude draws the P&ID as a Three.js page) is in plant3d.py,
 under /agent/plant3d. The 3D nodes view (the pipeline's own entities and
 pipes in 3D, so nodes map onto it) is in plant_scene.py, under /agent/plant-scene.
+Bots and MCP servers (bots/routes.py) are under /agent/bots and /agent/mcp-servers.
 
 Threads: a drawing's job id is its thread id. A pipeline run and the chat
 assistant (chat.py) run under the same thread, so they share one
@@ -50,6 +51,7 @@ from fastapi.responses import StreamingResponse
 
 from . import access
 from . import chat as chat_agent
+from .bots.routes import router as bots_router
 from .graph.builder import graph
 from .pipeline import edits, jobs, llm
 from .plant3d import router as plant3d_router
@@ -77,6 +79,7 @@ app.include_router(study_package_router)
 app.include_router(plant3d_router)
 app.include_router(plant_scene_router)
 app.include_router(library_router)
+app.include_router(bots_router)
 
 
 @app.get('/agent/health')
