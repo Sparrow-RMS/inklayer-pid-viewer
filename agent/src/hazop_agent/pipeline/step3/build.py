@@ -54,9 +54,9 @@ def _context(step1_page, sheet_page):
 
 def _inputs(page, step1_page, sheet_page, ctx, network_page=None):
     entities, by_id = ctx['entities'], ctx['entity_by_id']
-    traced = [text_part('Process links traced exactly from the drawn pipework (no model): equipment / connector to '
+    traced = [text_part('Candidate links inferred from drawn pipework and extracted symbols: equipment / connector to '
                         'equipment / connector, through valves, with flow direction ("->") where the drawing shows it. '
-                        'A listed link is exact; a pair NOT listed may still be connected (tracing can miss a dense spot), so check the image. '
+                        'Links can be incorrect or incomplete; check the drawing and other evidence, and record uncertainty. An unlisted pair may still be connected. '
                         'A node takes whole lines: every inlet from its connector to the equipment it feeds.\n'
                         + format_links(network_page, entities))] if network_page else []
     supporting = format_documents(ctx.get('documents') or [])
@@ -207,6 +207,7 @@ def assemble_page(collected, step1_page, sheet_page, network_page=None):
                 'equipmentTags': n['equipmentTags'],
                 'designIntent': n['designIntent'],
                 'designConditions': n['designConditions'],
+                **({'levelSetpoints': n['levelSetpoints']} if 'levelSetpoints' in n else {}),
                 'controlLoops': n['controlLoops'],
                 'interlockRefs': n['interlockRefs'],
                 'reliefDevices': n['reliefDevices'],

@@ -31,7 +31,6 @@ conversation, and one thread in LangSmith:
 
 The run result's document has the reviewer's saved edits applied (pipeline/edits.py).
 """
-import asyncio
 import json
 import os
 import tempfile
@@ -42,21 +41,23 @@ from fastapi.responses import StreamingResponse
 
 from . import chat as chat_agent
 from .graph.builder import graph
+from .harness_runner import router as harness_router
+from .locks import RUN_LOCK
 from .pipeline import edits, jobs
+from .review.api import router as review_router
 from .study_package import router as study_package_router
 from .worksheets import router as worksheets_router
-
-# One run at a time: two runs of the same drawing would write the same job directory.
-_run_lock = asyncio.Lock()
 
 app = FastAPI(title='hazop-agent')
 app.include_router(worksheets_router)
 app.include_router(study_package_router)
+app.include_router(review_router)
+app.include_router(harness_router)
 
 
 @app.get('/agent/health')
 async def health():
-    return {'ok': True, 'hasApiKey': bool(os.environ.get('OPENAI_API_KEY')), 'busy': _run_lock.locked()}
+    return {'ok': True, 'hasApiKey': bool(os.environ.get('OPENAI_API_KEY')), 'busy': RUN_LOCK.locked()}
 
 
 @app.post('/agent/run')
@@ -64,7 +65,7 @@ async def run(request: Request, fileName: str = Query('document.pdf'), maxNodes:
     data = await request.body()
     if not data.startswith(b'%PDF'):
         raise HTTPException(400, 'request body must be a PDF')
-    if _run_lock.locked():
+    if RUN_LOCK.locked():
         raise HTTPException(409, 'a pipeline run is already in progress')
     # The job id hashes the file name as well as the bytes, so keep the
     # viewer's name (minus any directory part) for the temp copy.
@@ -82,7 +83,7 @@ async def _stream(data, name, max_nodes):
     # Imported here so the CLI module can import this one for `serve`.
     from .cli import describe_progress
 
-    async with _run_lock:
+    async with RUN_LOCK:
         with tempfile.TemporaryDirectory() as tmp:
             pdf_path = Path(tmp) / name
             pdf_path.write_bytes(data)
@@ -121,7 +122,7 @@ async def _stream(data, name, max_nodes):
     if job_id:
         # The reviewer's merges and renames, kept across runs.
         edits.set_view_base(job_id, base)
-        document, stale = edits.apply_edits(document, edits.load_edits(job_id, base))
+        document, stale = edits.apply_saved_edits(job_id, base, jobs.read_effective(job_id, base))
         issues += [{'step': 'edits', 'problem': f"your {e['type']} of {', '.join(e['labels'])} no longer fits the nodes and was not applied"}
                    for e in stale]
     yield _line({

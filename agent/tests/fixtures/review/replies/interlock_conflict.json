@@ -1,0 +1,81 @@
+{
+ "changes": [
+  {
+   "itemId": "C1",
+   "type": "add_interlock",
+   "reason": "I-01 is drawn but has no row",
+   "evidence": "crop",
+   "drawingDisagrees": false,
+   "target": [
+    {
+     "key": "ref",
+     "value": "\"I-01\""
+    }
+   ],
+   "value": [
+    {
+     "key": "kind",
+     "value": "\"trip\""
+    },
+    {
+     "key": "text",
+     "value": "\"High level trip\""
+    },
+    {
+     "key": "causeTags",
+     "value": "[]"
+    },
+    {
+     "key": "finalElementTags",
+     "value": "[]"
+    }
+   ]
+  },
+  {
+   "itemId": "C1",
+   "type": "set_node_interlocks",
+   "reason": "I-01 belongs to N1",
+   "evidence": "crop",
+   "drawingDisagrees": false,
+   "target": [
+    {
+     "key": "node",
+     "value": "\"N1\""
+    }
+   ],
+   "value": [
+    {
+     "key": "add",
+     "value": "[\"I-01\"]"
+    },
+    {
+     "key": "remove",
+     "value": "[]"
+    }
+   ]
+  },
+  {
+   "itemId": "C1",
+   "type": "set_node_interlocks",
+   "reason": "I-01 also belongs to N2",
+   "evidence": "crop",
+   "drawingDisagrees": false,
+   "target": [
+    {
+     "key": "node",
+     "value": "\"N2\""
+    }
+   ],
+   "value": [
+    {
+     "key": "add",
+     "value": "[\"I-01\"]"
+    },
+    {
+     "key": "remove",
+     "value": "[]"
+    }
+   ]
+  }
+ ]
+}

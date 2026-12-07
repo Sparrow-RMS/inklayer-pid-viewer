@@ -46,18 +46,27 @@ def job_dir(job_id):
     return jobs_root() / job_id
 
 
+def harness_dir(job_id):
+    return job_dir(job_id) / 'harness'
+
+
 def ensure_job(job_id, **meta):
     d = job_dir(job_id)
     d.mkdir(parents=True, exist_ok=True)
     existing = read_manifest(job_id)
     manifest = {'jobId': job_id, 'createdAt': existing.get('createdAt', now_iso()), **existing, **meta, 'updatedAt': now_iso()}
-    (d / 'job.json').write_text(json.dumps(manifest, indent=2, ensure_ascii=False))
+    (d / 'job.json').write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding='utf-8')
     return d
 
 
 def read_manifest(job_id):
     path = job_dir(job_id) / 'job.json'
-    return json.loads(path.read_text()) if path.exists() else {}
+    return _read_json(path) if path.exists() else {}
+
+
+def package_study(job_id):
+    """The study whose supporting documents this job uses: a harness job shares its PDF job's."""
+    return read_manifest(job_id).get('pdfJob', job_id)
 
 
 def artifact_path(job_id, name):
@@ -71,12 +80,29 @@ def has_artifact(job_id, name):
 def write_artifact(job_id, name, data):
     job_dir(job_id).mkdir(parents=True, exist_ok=True)
     path = artifact_path(job_id, name)
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding='utf-8')
     return path
 
 
 def read_artifact(job_id, name):
-    return json.loads(artifact_path(job_id, name).read_text())
+    return _read_json(artifact_path(job_id, name))
+
+
+REVIEWED = ('step1', 'step1-network', 'step1b-sheet', 'step3')
+
+
+def read_effective(job_id, name):
+    """The artifact with accepted review changes applied (`<name>-reviewed`) when there is one, else the original."""
+    if name in REVIEWED and has_artifact(job_id, f'{name}-reviewed'):
+        return read_artifact(job_id, f'{name}-reviewed')
+    return read_artifact(job_id, name)
+
+
+def _read_json(path):
+    try:
+        return json.loads(path.read_text(encoding='utf-8'))
+    except UnicodeDecodeError:
+        return json.loads(path.read_text(encoding='cp1252'))
 
 
 def source_path(job_id):
@@ -101,7 +127,7 @@ def list_jobs():
         if not d.is_dir():
             continue
         manifest_path = d / 'job.json'
-        manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {'jobId': d.name}
+        manifest = _read_json(manifest_path) if manifest_path.exists() else {'jobId': d.name}
         artifacts = sorted(p.stem for p in d.glob('*.json') if p.name != 'job.json')
         jobs.append({**manifest, 'artifacts': artifacts})
     return sorted(jobs, key=lambda j: str(j.get('updatedAt', '')), reverse=True)

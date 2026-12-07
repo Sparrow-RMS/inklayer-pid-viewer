@@ -34,8 +34,9 @@ def model_name():
     return os.environ.get('PIPELINE_MODEL') or os.environ.get('OPENAI_MODEL') or 'gpt-5.6'
 
 
-async def structured_call(*, system, content, schema, schema_name, model=None):
-    """One structured-output call. Returns the parsed object.
+async def structured_call(*, system, content, schema, schema_name, model=None, with_usage=False):
+    """One structured-output call. Returns the parsed object, or `(parsed, usage)`
+    with `usage` = {'input', 'cached', 'output'} token counts when `with_usage`.
 
     `schema` must satisfy the strict JSON-schema subset: every property listed
     in `required`, and `additionalProperties: false` on every object. That
@@ -50,7 +51,16 @@ async def structured_call(*, system, content, schema, schema_name, model=None):
         ],
         text={'format': {'type': 'json_schema', 'name': schema_name, 'strict': True, 'schema': schema}},
     )
-    return json.loads(response.output_text)
+    parsed = json.loads(response.output_text)
+    if not with_usage:
+        return parsed
+    usage = getattr(response, 'usage', None)
+    details = getattr(usage, 'input_tokens_details', None)
+    return parsed, {
+        'input': getattr(usage, 'input_tokens', 0) or 0,
+        'cached': getattr(details, 'cached_tokens', 0) or 0,
+        'output': getattr(usage, 'output_tokens', 0) or 0,
+    }
 
 
 async def map_limit(items, limit, worker):

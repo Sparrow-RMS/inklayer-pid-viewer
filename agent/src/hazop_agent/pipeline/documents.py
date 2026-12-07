@@ -100,6 +100,7 @@ def extract_text(path):
 def study_documents(study_id):
     """The study package's documents the pipeline uses, with their text.
     Reads the worksheet database directly, so it works without the server."""
+    study_id = jobs.package_study(study_id)
     from ..worksheets import db_path  # the package records live in the worksheet database
     path = db_path()
     if not path.exists():

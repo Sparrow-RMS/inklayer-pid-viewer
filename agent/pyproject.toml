@@ -8,6 +8,7 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "deepagents>=0.7.41",
     "fastapi>=0.141.1",
     "langchain-openai>=1.6.7",
     "langgraph>=1.2.12",
@@ -37,5 +38,7 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+addopts = "-m 'not slow'"
+markers = ["slow: tests over 10 s; excluded by default, run with pytest -m slow"]
 # PyMuPDF's SWIG bindings emit these on import; nothing actionable.
 filterwarnings = ["ignore:builtin type .* has no __module__ attribute:DeprecationWarning"]

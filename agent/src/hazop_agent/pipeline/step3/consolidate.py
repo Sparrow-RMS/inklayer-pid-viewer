@@ -244,12 +244,60 @@ def _merge_parameters(lists):
     return list(out.values())
 
 
+def member_level_setpoints(hazops):
+    """Group setpoints by their original HAZOP node, including in repeated merges."""
+    groups = []
+    for h in hazops:
+        groups.extend(h.get('levelSetpointsByNode', []))
+        if h.get('levelSetpoints'):
+            groups.append({'nodeId': h['localId'], 'nodeName': h['name'], 'setpoints': h['levelSetpoints']})
+    return groups
+
+
+def overlay_level_setpoints(reduced, original, reviewed):
+    """Project reviewed setpoints onto the source members of a cached reduced breakdown."""
+    signature = reduced.get('sourceNodesSignature')
+    if signature and signature != nodes_signature(original['pages']):
+        return reduced
+    originals = {n['id']: n for p in original['pages'] for n in p['nodes']}
+    current = {(p['pageIndex'], n['hazop']['localId']): n for p in reviewed['pages']
+               for n in p['nodes'] if n.get('hazop')}
+
+    def with_setpoints(node, page_index):
+        h = node.get('hazop')
+        if not h:
+            return node
+        member_ids = node.get('subNodeIds') or [node['id']]
+        members = [originals.get(i) for i in member_ids]
+        if not all(members) or set(node['entityIds']) != {i for m in members for i in m['entityIds']}:
+            return node
+        hazops = []
+        for member in members:
+            local_id = (member.get('hazop') or {}).get('localId')
+            found = current.get((page_index, local_id))
+            if found and set(found['entityIds']) == set(member['entityIds']):
+                hazops.append(found['hazop'])
+        scoped = {k: v for k, v in h.items() if k not in ('levelSetpoints', 'levelSetpointsByNode')}
+        if len(members) == 1 and hazops:
+            scoped.update({k: v for k, v in hazops[0].items() if k in ('levelSetpoints', 'levelSetpointsByNode')})
+        elif groups := member_level_setpoints(hazops):
+            scoped['levelSetpointsByNode'] = groups
+        return {**node, 'hazop': scoped}
+
+    return {**reduced, 'pages': [{**p, 'nodes': [with_setpoints(n, p['pageIndex']) for n in p['nodes']]}
+                                 for p in reduced['pages']]}
+
+
 def merge_hazop(members):
     """The Step 6 fields of a reduced-option node: everything its sub-nodes
     covered, plus which nodes were merged (the rules ask to state it)."""
     hs = [normalize_hazop_fields(n['hazop']) for n in members if n.get('hazop')]
-    if len(hs) == 1:
+    if len(members) == 1:
         return hs[0]
+    setpoints = member_level_setpoints(hs)
+    scoped_setpoints = {'levelSetpointsByNode': setpoints} if setpoints else {}
+    if len(hs) == 1:
+        return {**{k: v for k, v in hs[0].items() if k != 'levelSetpoints'}, **scoped_setpoints}
     typical = {h['typicalOf'] for h in hs}
     conditions = _union_by([[h['designConditions']] for h in hs], lambda c: (c['pressure'], c['temperature'], c['material']))
     return {
@@ -264,6 +312,7 @@ def merge_hazop(members):
         'controlLoops': _union([h['controlLoops'] for h in hs]),
         'interlockRefs': _union([h['interlockRefs'] for h in hs]),
         'reliefDevices': _union_by([h['reliefDevices'] for h in hs], lambda r: r['tag']),
+        **scoped_setpoints,
         'parameters': _merge_parameters([h['parameters'] for h in hs]),
         'vacuumProtection': next((h['vacuumProtection'] for h in hs if h['vacuumProtection']), None),
         'keyDeviations': _union_by([h['keyDeviations'] for h in hs], lambda d: (d['guideword'].upper(), d['parameter'], d['detail'].lower())),

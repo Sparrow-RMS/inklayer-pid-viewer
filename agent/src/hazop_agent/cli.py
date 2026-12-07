@@ -121,10 +121,13 @@ async def _run(args):
 
 async def _worksheet(args):
     if args.save:
-        from .worksheets import GenerateIn, generate_node_worksheet
-        out = await generate_node_worksheet(args.job, args.node, GenerateIn(replace=args.replace))
+        from .worksheets import GenerateIn, _generation_nodes, _unique_node, generate_node_worksheet
+        node_uuid = _unique_node(_generation_nodes(args.job, args.node), args.node).get('nodeUuid')  # a node with an identity needs it
+        out = await generate_node_worksheet(args.job, args.node, GenerateIn(nodeUuid=node_uuid))
         deviations, warnings = out['deviations'], out['warnings']
-        print(f"added {out['added']} deviations, skipped {out['skipped']} already in the worksheet")
+        print(f"added {out['added']} deviations and {out['causesAdded']} causes to {out['rowsExtended']} existing rows, "
+              f"skipped {out['skipped']} repeats of rows already in the worksheet; "
+              f"proposed {out['proposedRows']} deviations and {out['proposedCauses']} causes for review in the viewer")
     else:
         from .pipeline.step4.generate import generate
         out = await generate(args.job, args.node)
@@ -170,7 +173,11 @@ def main(argv=None):
     ws.add_argument('job', help='job id under data/jobs')
     ws.add_argument('node', help='node id, e.g. p0-node-1')
     ws.add_argument('--save', action='store_true', help="add the draft to the node's worksheet (skips deviations already there)")
-    ws.add_argument('--replace', action='store_true', help="with --save: delete the node's existing deviations first")
+
+    imp = sub.add_parser('import-harness', help='register a completed harness run for worksheet generation')
+    imp.add_argument('run_dir', help='harness run directory')
+    imp.add_argument('pdf', nargs='?', help='the original PDF (default: input/drawing.pdf in the run)')
+    imp.add_argument('--artifacts-dir', help='directory with rebuilt step1, step1-network and step3 artifacts')
 
     samples = sub.add_parser('samples', help='build the reference library of accepted HAZOP worksheets from docs/hazop_samples/')
     samples.add_argument('--force', action='store_true', help='read every report again, not only new or changed ones')
@@ -203,6 +210,11 @@ def main(argv=None):
         return 0
     if args.command == 'worksheet':
         return asyncio.run(_worksheet(args))
+    if args.command == 'import-harness':
+        from .harness.import_job import import_run
+        job_id = import_run(args.run_dir, args.pdf, args.artifacts_dir)
+        print(f'Imported harness run as {job_id}')
+        return 0
     if args.command == 'list':
         for job in jobs.list_jobs():
             print(f"{job['jobId']:<48} {','.join(job['artifacts']) or '—'}")

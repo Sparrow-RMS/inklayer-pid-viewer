@@ -30,9 +30,11 @@ output are page fractions, top-left origin, like everything else.
 import math
 import re
 from collections import defaultdict
+from itertools import combinations
+
+import pymupdf
 
 from .dsu import DisjointSet
-from .pdf import _normalizer
 
 # Stroke widths (pt) of pipes on the sheets seen so far: 0.48 normal, 0.72 revised.
 PIPE_WIDTHS = (0.48, 0.72)
@@ -46,6 +48,7 @@ LANE_TOL = 1.0       # pt sideways two collinear pieces may sit and still be one
 TOUCH = 2.5          # pt: end-to-run or end-to-symbol contact
 NOZZLE_REACH = 8.0   # pt: a pipe end or valve this close to equipment is on its nozzle (stub + flange)
 MIN_RUN = 12.0       # pt: shorter runs are symbol detail, not pipe
+PIECE_MIN = 3.0      # pt: a shorter stroke is lettering or symbol detail; it never joins a run
 DASH_GAPS = 4        # a run broken this many times...
 DASH_DENSITY = 2.5   # ...at more than this many gaps per 100 pt is a dash-dot line
 HATCH_REACH = 20.0   # pt: diagonal hatching this close to a run makes it a wall
@@ -58,7 +61,12 @@ HATCH_STROKE_MAX = 40.0  # pt: diagonal strokes up to this long can be hatching
 SHELL_MAX = 0.25      # share of the page an equipment shell may span
 SYMBOL_OUTLINE_MAX = 30.0  # pt: a closed shape thinner than this is a symbol, not pipe
 FRAME_SPAN = 0.8     # a rule spanning this share of the page is frame / column furniture
+TABLE_ROWS = 3       # ruled rows of one width that make a table...
+TABLE_MIN_WIDTH = 40.0  # pt wide at least...
+TABLE_WORDS = re.compile(r'\b(REV|DATE|DRAWN|CHKD|CHECKED|APPD|APPROVED|SCALE|SHEET|TITLE|DWG|LEGEND|LINE TYPE|SERVICE|DESCRIPTION)\b', re.I)
+TABLE_MIN_WORDS = 2  # ...and holding this many different title-block words is title block / legend, not pipe
 ARROW_SIZE = (1.5, 9.0)  # pt: arrowhead extent
+ARROW_SLENDER = 1.5   # an arrowhead's sides are this many times its base; a stroked letter A is squatter
 LINE_LABEL_REACH = 16.0  # pt from a pipe a line-number label may sit
 LINE_MATCH = 0.004   # page fractions: a traced point this close to a model line runs along it
 
@@ -76,10 +84,13 @@ LINE_NUMBER = re.compile(r'^[A-Z]{1,4}-\d{2,3}-[A-Z0-9]{2,4}(-[A-Za-z0-9]{1,3})?
 
 def trace_page(page, page_index, entities, text_items):
     """Reads the page's strokes and builds the network. The only impure call."""
-    to_norm, _ = _normalizer(page)
+    # get_drawings() is in unrotated page space; W, H, the entity boxes and the output are visible space.
+    m = page.rotation_matrix
     W, H = page.rect.width, page.rect.height
     straight, diagonals, triangles, outlines = [], [], [], []
     for n_path, path in enumerate(page.get_drawings()):
+        path = {**path, 'rect': path['rect'] * m,
+                'items': [(it[0], *(p * m if isinstance(p, pymupdf.Point) else p for p in it[1:])) for it in path['items']]}
         width = path.get('width') or 0
         color = path.get('color') or ()
         red = len(color) >= 3 and color[0] > 0.6 and color[1] < 0.35 and color[2] < 0.35
@@ -144,6 +155,30 @@ def _frame(straight, W, H):
     y0 = max([y for y in wide if y < 0.1 * H], default=0.0)
     y1 = min([y for y in wide if y > 0.9 * H], default=H)
     return (x0 + 1, y0 + 1, x1 - 1, y1 - 1)
+
+
+def _title_tables(straight, text_items, W, H):
+    """Boxes of the title block, revision table and legend, which are ruled with the
+    pipe stroke: TABLE_ROWS or more horizontal rules with the same ends, holding
+    TABLE_MIN_WORDS different title-block words. Needed where the sheet has no inner
+    frame or title-block column rule for `_frame` to cut them off."""
+    rows = defaultdict(list)
+    for s in straight:
+        if s['o'] == 'H' and s['hi'] - s['lo'] >= TABLE_MIN_WIDTH:
+            rows[(round(s['lo'] / 2), round(s['hi'] / 2))].append(s)
+    words = []
+    for t in text_items:
+        b = t['bbox']
+        words += [(((b['x'] + b['width'] / 2) * W, (b['y'] + b['height'] / 2) * H), m.upper()) for m in TABLE_WORDS.findall(t['str'])]
+    boxes = []
+    for group in rows.values():
+        ys = sorted({round(s['c'], 1) for s in group})
+        if len(ys) < TABLE_ROWS:
+            continue
+        box = (min(s['lo'] for s in group) - 1, ys[0] - 1, max(s['hi'] for s in group) + 1, ys[-1] + 1)
+        if len({w for p, w in words if _in_box(p, box)}) >= TABLE_MIN_WORDS:
+            boxes.append(box)
+    return boxes
 
 
 def _join(straight):
@@ -310,7 +345,7 @@ def _arrow_axes(triangles):
         pts = t['pts']
         sides = sorted((math.dist(pts[(k + 1) % 3], pts[(k + 2) % 3]), k) for k in range(3))
         base, tip_k = sides[0]
-        if sides[1][0] < 1.2 * base:
+        if sides[1][0] < ARROW_SLENDER * base:
             continue
         tip = pts[tip_k]
         b0, b1 = pts[(tip_k + 1) % 3], pts[(tip_k + 2) % 3]
@@ -335,7 +370,7 @@ def _arrowheads(triangles, runs):
         pts = t['pts']
         sides = sorted((math.dist(pts[(k + 1) % 3], pts[(k + 2) % 3]), k) for k in range(3))
         base, tip_k = sides[0]
-        if sides[1][0] < 1.2 * base:
+        if sides[1][0] < ARROW_SLENDER * base:
             continue  # not slender enough to be an arrowhead
         tip = pts[tip_k]
         b0, b1 = pts[(tip_k + 1) % 3], pts[(tip_k + 2) % 3]
@@ -560,6 +595,7 @@ def _link_flow(link, span_by_id):
 
 def build_network(page_index, W, H, straight, diagonals, triangles, entities, text_items, outlines=()):
     frame = _frame(straight, W, H)
+    tables = _title_tables(straight, text_items, W, H)
     shell_paths, shell_boxes, shell_polys = _equipment_outlines(outlines, entities, W, H)
     straight = [s for s in straight if s.get('path') not in shell_paths]
     def padded(e, pad):
@@ -578,8 +614,9 @@ def build_network(page_index, W, H, straight, diagonals, triangles, entities, te
         mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
         return any(_in_poly(mid, poly) and _in_poly(a, poly) and _in_poly(b, poly) for poly in shell_polys.values())
     keep = [s for s in straight
-            if any(abs(s['w'] - w) <= WIDTH_TOL for w in PIPE_WIDTHS) and not s.get('symbol')
-            and _seg_inside(s, frame) and not any(_seg_inside(s, bx) for _, bx in bodies) and not in_shell(s)]
+            if any(abs(s['w'] - w) <= WIDTH_TOL for w in PIPE_WIDTHS) and not s.get('symbol') and s['hi'] - s['lo'] >= PIECE_MIN
+            and _seg_inside(s, frame) and not any(_seg_inside(s, bx) for _, bx in bodies) and not in_shell(s)
+            and not any(_seg_inside(s, bx) for bx in tables)]
     keep += [s for s in _arrow_axes(triangles) if _seg_inside(s, frame)]
     runs, rejected = _classify(_join(keep), diagonals)
     # Symbol strokes: everything that is not itself a pipe run, by midpoint.
@@ -771,6 +808,9 @@ def build_network(page_index, W, H, straight, diagonals, triangles, entities, te
                 continue
             bx = _box(e, W, H)
             p = sp['points'][0 if k == 0 else -1]
+            q = sp['points'][1 if k == 0 else -2]
+            if abs(p[1] - q[1]) > 0.6:
+                continue  # leaves the box vertically: the left-to-right reading below says nothing
             cx = (bx[0] + bx[2]) / 2
             # The pentagon's point is on its narrow side; on this kind of sheet the
             # boxes point left-to-right, so the point is the right end.
@@ -876,6 +916,7 @@ def build_network(page_index, W, H, straight, diagonals, triangles, entities, te
             'arrows': len(arrows), 'spans': len(span_out), 'pipes': len(pipes),
             'spansWithFlow': sum(1 for s in span_out if s['flow']),
             'frame': [round(frame[0] / W, 4), round(frame[1] / H, 4), round(frame[2] / W, 4), round(frame[3] / H, 4)],
+            'titleTables': [[round(b[0] / W, 4), round(b[1] / H, 4), round(b[2] / W, 4), round(b[3] / H, 4)] for b in tables],
         },
     }
 
@@ -995,11 +1036,103 @@ def node_routes(nodes, network_page, entities):
             if neighbours:
                 span_node[sp['id']] = max(set(neighbours), key=neighbours.count)
                 changed = True
-    routes = defaultdict(list)
+    by_node = defaultdict(list)
     for sp in network_page['spans']:
-        node = span_node.get(sp['id'])
-        if node is None:
+        if sp['id'] in span_node:
+            by_node[span_node[sp['id']]].append(sp)
+    return {node: _join_spans(spans, by_id) for node, spans in by_node.items()}
+
+
+def _join_spans(spans, by_id):
+    """One node's spans -> as few polylines as the pipework allows, so the viewer
+    draws one arrow per pipe rather than one per piece. Spans chain through shared
+    points and through an inline symbol both touch (a valve, fitting, instrument),
+    straight on through a tee (the branch becomes its own route), never through
+    equipment or connectors. A chain takes the direction of its spans that know
+    theirs, and splits where two of them disagree."""
+    # A short piece starting and ending on the same symbol is part of its drawing (a valve stem), not pipe.
+    spans = [sp for sp in spans if not (sp['ends'][0]['entityId'] and sp['ends'][0]['entityId'] == sp['ends'][1]['entityId']
+                                        and sp['lengthPt'] < STUB_MAX)]
+    dsu = DisjointSet()
+    at_symbol = defaultdict(list)
+    for sp in spans:
+        for v, end in zip(sp['vertices'], sp['ends']):
+            dsu.add(v)
+            e = by_id.get(end['entityId'])
+            if e and e['category'] not in TERMINAL_CATEGORIES:
+                at_symbol[e['id']].append(v)
+    for vs in at_symbol.values():
+        for v in vs[1:]:
+            dsu.union(vs[0], v)
+    # Each span with its points and end keys, oriented with the flow where known.
+    segs = []
+    for sp in spans:
+        pts = [(p['x'], p['y']) for p in sp['points']]
+        a, b = dsu.find(sp['vertices'][0]), dsu.find(sp['vertices'][1])
+        if sp['flow'] == 'reverse':
+            pts, a, b = pts[::-1], b, a
+        segs.append({'sp': sp, 'pts': pts, 'ends': (a, b), 'known': sp['flow'] is not None})
+
+    def heading(i, side):  # unit vector leaving the shared point along seg i
+        pts = segs[i]['pts']
+        p, q = (pts[0], pts[1]) if side == 0 else (pts[-1], pts[-2])
+        dx, dy = q[0] - p[0], q[1] - p[1]
+        length = math.hypot(dx, dy) or 1.0
+        return dx / length, dy / length
+
+    incident = defaultdict(list)  # end key -> [(seg, side)], side 0 = start, 1 = end
+    for i, s in enumerate(segs):
+        for side in (0, 1):
+            incident[s['ends'][side]].append((i, side))
+    partner = {}
+    for inc in incident.values():
+        pairs = []
+        for x, y in combinations(inc, 2):
+            # Two known directions only chain when one arrives where the other leaves.
+            if x[0] == y[0] or (segs[x[0]]['known'] and segs[y[0]]['known'] and x[1] == y[1]):
+                continue
+            (hx, hy), (kx, ky) = heading(*x), heading(*y)
+            pairs.append((hx * kx + hy * ky, x, y))
+        free = set(inc)
+        for dot, x, y in sorted(pairs, key=lambda t: t[0]):
+            # A corner chains (never a U-turn: two lines into one nozzle box); at a tee only the straight-through pair does.
+            if x in free and y in free and (dot < -0.9 or (len(inc) == 2 and dot < 0.5)):
+                partner[x], partner[y] = y, x
+                free -= {x, y}
+
+    seen, routes = set(), []
+    starts = [(i, side) for i in range(len(segs)) for side in (0, 1) if (i, side) not in partner]
+    for i, side in starts + [(i, 0) for i in range(len(segs))]:  # open chains first, then closed loops
+        if i in seen:
             continue
-        points = sp['points'] if sp['flow'] != 'reverse' else sp['points'][::-1]
-        routes[node].append({'entityId': sp['id'], 'points': points, 'flow': bool(sp['flow']), 'pipeId': sp.get('pipeId')})
-    return dict(routes)
+        chain = []  # (seg, walked in its own orientation)
+        while True:
+            seen.add(i)
+            chain.append((i, side == 0))
+            nxt = partner.get((i, 1 - side))
+            if nxt is None or nxt[0] in seen:
+                break
+            i, side = nxt
+        part, polarity = [], None
+        for i_, forward in chain:
+            if segs[i_]['known']:
+                if polarity is not None and forward != polarity:
+                    routes.append(_chain_route(segs, part, polarity))
+                    part, polarity = [], None
+                polarity = forward
+            part.append((i_, forward))
+        routes.append(_chain_route(segs, part, polarity))
+    return routes
+
+
+def _chain_route(segs, part, polarity):
+    """A walked chain -> one route; polarity True / False = walked with / against the flow, None = unknown."""
+    pts = []
+    for i, forward in part:
+        seq = segs[i]['pts'] if forward else segs[i]['pts'][::-1]
+        pts += seq[1:] if pts and seq[0] == pts[-1] else seq
+    if polarity is False:
+        pts, part = pts[::-1], part[::-1]
+    first = segs[part[0][0]]['sp']
+    return {'entityId': first['id'], 'spanIds': [segs[i]['sp']['id'] for i, _ in part],
+            'points': [{'x': x, 'y': y} for x, y in pts], 'flow': polarity is not None, 'pipeId': first.get('pipeId')}

@@ -136,7 +136,7 @@ def validation_report(config: RunnableConfig) -> str:
     if not _has_nodes(job_id):
         return 'No pipeline results yet.'
     lines = []
-    for p in jobs.read_artifact(job_id, 'step3')['pages']:
+    for p in jobs.read_effective(job_id, 'step3')['pages']:
         v = p['validation']
         lines.append(f"Page {p['pageIndex'] + 1}: {v['counts']}")
         lines += [f"- [{f['severity']}] {f['check']}: {f['detail']}" for f in v['findings']]

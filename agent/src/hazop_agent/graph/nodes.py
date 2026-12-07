@@ -37,7 +37,15 @@ DOCUMENT_STEPS = ('step2', 'sheet', 'step3')
 
 
 def _stable(doc):
-    return {k: v for k, v in doc.items() if k not in _VOLATILE_KEYS}
+    def without_node_uuid(value):
+        if isinstance(value, dict):
+            return {key: without_node_uuid(item) for key, item in value.items()
+                    if key not in ('nodeUuid', 'nodeIdentityJobId', 'memberNodeUuids')}
+        if isinstance(value, list):
+            return [without_node_uuid(item) for item in value]
+        return value
+
+    return without_node_uuid({k: v for k, v in doc.items() if k not in _VOLATILE_KEYS})
 
 
 def _progress(step):
@@ -80,7 +88,8 @@ async def _run_step(state: HazopState, *, step, artifact, compute, replay, summa
         result['durationMs'] = round((time.monotonic() - started) * 1000)
         changed = previous is None or _stable(previous) != _stable(result)
         if changed:
-            jobs.write_artifact(job_id, artifact, result)
+            if step not in ('step3', 'consolidate'):
+                jobs.write_artifact(job_id, artifact, result)
         else:
             result = previous
         status = 'replayed'
@@ -98,9 +107,42 @@ async def _run_step(state: HazopState, *, step, artifact, compute, replay, summa
         if 'pageCount' in full:
             raw_doc = {'fileName': full['fileName'], 'pageCount': full['pageCount'], 'pages': raw}
         jobs.write_artifact(job_id, raw_artifact, raw_doc)
-        jobs.write_artifact(job_id, artifact, full)
+        if step not in ('step3', 'consolidate'):
+            jobs.write_artifact(job_id, artifact, full)
         jobs.ensure_job(job_id, lastStep=step if step != 'consolidate' else 'step3-consolidate')
         result, changed, status = full, True, 'computed'
+
+    # UUID decoration belongs at the finalized artifact boundary. Keep it out
+    # of shared node assembly and out of the stable-change comparison above:
+    # adding identities to an older cache must not trigger paid downstream work.
+    if step == 'step3':
+        from ..node_identity import assign_node_uuids, write_artifact_atomic
+        published_for_job = previous is not None and previous.get('nodeIdentityJobId') == job_id
+        allow_exact_record = published_for_job and (
+            status == 'cached' or (status == 'replayed' and not changed)
+        )
+
+        def publish(enriched):
+            if not jobs.has_artifact(job_id, artifact) or jobs.read_artifact(job_id, artifact) != enriched:
+                write_artifact_atomic(job_id, artifact, enriched)
+
+        result = assign_node_uuids(job_id, result, step1=state['step1'],
+                                   allow_exact_record=allow_exact_record, publish=publish)
+    elif step == 'consolidate':
+        from ..node_identity import assign_reduced_node_uuids, write_artifact_atomic
+        published_for_job = previous is not None and previous.get('nodeIdentityJobId') == job_id
+        allow_exact_record = published_for_job and (
+            status == 'cached' or (status == 'replayed' and not changed)
+        )
+
+        def publish(enriched):
+            if not jobs.has_artifact(job_id, artifact) or jobs.read_artifact(job_id, artifact) != enriched:
+                write_artifact_atomic(job_id, artifact, enriched)
+
+        result = assign_reduced_node_uuids(
+            job_id, result, base_document=state['step3'], step1=state['step1'],
+            allow_exact_record=allow_exact_record, publish=publish,
+        )
 
     issues, failure = check(result)
     return {

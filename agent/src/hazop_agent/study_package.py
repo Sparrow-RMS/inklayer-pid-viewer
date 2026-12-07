@@ -137,7 +137,7 @@ router = APIRouter(prefix='/agent/hazop')
 def get_package(study_id: str):
     with closing(_connect()) as conn:
         docs = [_to_json(r) for r in conn.execute(
-            'SELECT * FROM study_documents WHERE study_id = ? ORDER BY uploaded_at, rowid', (study_id,))]
+            'SELECT * FROM study_documents WHERE study_id = ? ORDER BY uploaded_at, rowid', (jobs.package_study(study_id),))]
     return {'studyId': study_id, 'documentTypes': DOCUMENT_TYPES, 'documents': docs, 'checklist': checklist(study_id, docs)}
 
 
@@ -153,6 +153,7 @@ async def upload_document(study_id: str, request: Request, docType: str = Query(
         raise HTTPException(400, 'empty file')
     if len(data) > MAX_BYTES:
         raise HTTPException(413, f'file is larger than {MAX_BYTES // (1024 * 1024)} MB')
+    study_id = jobs.package_study(study_id)  # a harness job files its documents under its PDF's study
     doc_id = uuid.uuid4().hex
     folder = _documents_dir(study_id) / doc_id
     folder.mkdir(parents=True, exist_ok=True)

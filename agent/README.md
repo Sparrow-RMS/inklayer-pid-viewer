@@ -138,3 +138,19 @@ tests/        ports of the JS unit tests, PDF-layer, JS-parity, rule-check, grap
 The step 1 and 2 prompts and schemas are verbatim copies of the JS ones.
 The consolidation prompt adds the rules' merge criteria. The sheet and
 step 3 builder prompts exist only here.
+# Using a harness run for worksheets
+
+Register a completed harness run as a pipeline study before generating a worksheet:
+
+```powershell
+uv run hazop-agent import-harness <run-directory> <drawing.pdf> [--artifacts-dir <rebuilt-artifacts-directory>]
+```
+
+The drawing must match the run's `input/drawing.pdf` byte for byte. Use the same
+PDF filename in the viewer: the study ID includes the filename and content hash.
+The optional artifacts directory supplies `step1.json`, `step1-network.json`,
+and `step3.json`; the sheet data comes from the run. Existing jobs are not
+overwritten. Load that same `step3.json` in the viewer, review a node, open its
+HAZOP worksheet, and choose **Generate worksheet**. The draft is saved with
+warnings for review. This is a separate, on-demand step after the node graph.
+
