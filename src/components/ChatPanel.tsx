@@ -1,7 +1,29 @@
 import { useEffect, useRef, useState } from 'react'
 import { pickNodeColor } from '../lib/annotationFromNode'
 import { worksheetNodeId } from '../lib/hazopApi'
+import ChangeCard from './ChangeCard'
+import ManualChangeForm from './ManualChangeForm'
+import { previewSelection, type Card, type Entity, type FocusDrawing, type ReviewState } from '../lib/reviewApi'
+import ReviewAccordion, { type ReviewAccordionProps } from './ReviewAccordion'
 import './ChatPanel.css'
+
+function groupReviewCards(cards: Card[]) {
+  const byAnswer = new Map<string, Card[]>()
+  for (const card of cards) {
+    if (card.batchId === 'manual' || card.change.type === 'move_to_node' ||
+        typeof card.change.target?.node !== 'string' || card.needsCards?.length) continue
+    const key = JSON.stringify([card.batchId, card.itemId])
+    const group = byAnswer.get(key)
+    if (group) group.push(card)
+    else byAnswer.set(key, [card])
+  }
+  const grouped = new Map<string, Card[]>()
+  for (const group of byAnswer.values()) {
+    if (group.length < 2 || new Set(group.map(card => card.change.target?.node)).size !== group.length) continue
+    for (const card of group) grouped.set(card.id, group)
+  }
+  return grouped
+}
 
 export interface BBox {
   x: number
@@ -21,6 +43,8 @@ interface ProposedNodeBase {
   description: string
   /** Step 3's node id, for pipeline nodes — keys the node's HAZOP worksheet. */
   nodeId?: string
+  /** Persistent study-local identity used to bind worksheet writes and reads. */
+  nodeUuid?: string
 }
 
 /** One member line's traced route inside a pipeline-clustered node —
@@ -75,6 +99,14 @@ export interface HazopConsequence {
   safeguards: string[]
 }
 
+interface LevelSetpoint {
+  point: string
+  value: string
+  unit: string
+  source: string
+  mode: string
+}
+
 export interface HazopDetails {
   localId: string
   name: string
@@ -83,6 +115,8 @@ export interface HazopDetails {
   equipmentTags: string[]
   designIntent: string
   designConditions: { pressure: string; temperature: string; material: string; source: string }
+  levelSetpoints?: LevelSetpoint[]
+  levelSetpointsByNode?: { nodeId: string; nodeName: string; setpoints: LevelSetpoint[] }[]
   controlLoops: string[]
   interlockRefs: string[]
   reliefDevices: { tag: string; setPressure: string }[]
@@ -131,7 +165,7 @@ export type NodeStatus = 'pending' | 'accepted' | 'rejected'
 export type ReviewedNode = ProposedNode & { status: NodeStatus; colorIndex: number; nodeNumber: number; mergedInto?: number }
 
 export type ChatMessage =
-  | { id: string; role: 'user' | 'assistant'; kind: 'text'; text: string }
+  | { id: string; role: 'user' | 'assistant'; kind: 'text'; text: string; action?: { label: string; onClick: () => void } }
   | { id: string; role: 'assistant'; kind: 'nodes'; nodes: ReviewedNode[] }
 
 export interface ChatPanelProps {
@@ -144,6 +178,11 @@ export interface ChatPanelProps {
   onOpenWorksheet: (node: ReviewedNode) => void
   /** Worksheet row count per node id, for the button label. */
   worksheetCounts: Record<string, number>
+  /** Deviations flagged "needs review" per node id. */
+  worksheetFlagged: Record<string, number>
+  /** The open-questions review for the active job; null hides the accordion. */
+  review: ReviewAccordionProps | null
+  reviewCards: { jobId: string; state: ReviewState; entities: Entity[]; manualItem: string | null; onCloseManual: () => void; onDecide: (id: string, action: 'accept' | 'reject' | 'undo') => Promise<void>; onFocus: FocusDrawing } | null
 }
 
 let nextId = 0
@@ -155,6 +194,8 @@ const boundaries = (items: HazopBoundary[]) =>
 
 /** The Step 6 table for one node, collapsed by default so the card list stays scannable. */
 function HazopSheet({ h }: { h: HazopDetails }) {
+  const setpointRow = ({ point, value, unit, mode, source }: LevelSetpoint, node = ''): [string, string] =>
+    [`Level setpoint · ${node}${point}${mode.trim() ? ` (${mode})` : ''}`, `${value} ${unit} · ${source}`]
   const rows: [string, string][] = [
     ['Boundary from', boundaries(h.boundaryFrom)],
     ['Boundary to', boundaries(h.boundaryTo)],
@@ -164,6 +205,9 @@ function HazopSheet({ h }: { h: HazopDetails }) {
     ['Controls', list(h.controlLoops)],
     ['Interlocks', list(h.interlockRefs)],
     ['Relief devices', h.reliefDevices.length ? h.reliefDevices.map((r) => `${r.tag} @ ${r.setPressure}`).join(', ') : '—'],
+    ...(h.levelSetpoints ?? []).map((point) => setpointRow(point)),
+    ...(h.levelSetpointsByNode ?? []).flatMap(({ nodeId, nodeName, setpoints }) =>
+      setpoints.map((point) => setpointRow(point, `${nodeId} ${nodeName} · `))),
     ...h.parameters.map((p): [string, string] => [p.name || p.parameter, `HIGH: ${list(p.highSafeguards)}; LOW: ${list(p.lowSafeguards)}`]),
     ...(h.vacuumProtection ? [['Vacuum', h.vacuumProtection] as [string, string]] : []),
     ['Operating modes', list(h.operatingModes)],
@@ -229,11 +273,13 @@ function NodeCard({
   onStatusChange,
   onOpenWorksheet,
   worksheetCount,
+  needsReview,
 }: {
   node: ReviewedNode
   onStatusChange: (status: NodeStatus) => void
   onOpenWorksheet: () => void
   worksheetCount: number
+  needsReview: number
 }) {
   return (
     <div className={`node-card node-card-${node.status}`}>
@@ -272,8 +318,13 @@ function NodeCard({
         {node.status !== 'rejected' && <button onClick={() => onStatusChange('rejected')}>Reject</button>}
         {node.status !== 'pending' && <button onClick={() => onStatusChange('pending')}>Undo</button>}
         {node.status !== 'rejected' && (
-          <button className="node-card-worksheet" onClick={onOpenWorksheet}>
+          <button
+            className="node-card-worksheet"
+            onClick={onOpenWorksheet}
+            aria-label={`HAZOP worksheet${worksheetCount ? ` (${worksheetCount})` : ''}${needsReview > 0 ? `, ${needsReview} need${needsReview === 1 ? 's' : ''} review` : ''}`}
+          >
             HAZOP worksheet{worksheetCount ? ` (${worksheetCount})` : ''}
+            {needsReview > 0 && <span className="node-badge node-badge-review">{needsReview} need{needsReview === 1 ? 's' : ''} review</span>}
           </button>
         )}
       </div>
@@ -290,10 +341,36 @@ export default function ChatPanel({
   onToggleCollapsed,
   onOpenWorksheet,
   worksheetCounts,
+  worksheetFlagged,
+  review,
+  reviewCards,
 }: ChatPanelProps) {
   const [draft, setDraft] = useState('')
   const listRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const [selected, setSelected] = useState<string[]>([])
+  const [check, setCheck] = useState<{ key: string; lines: string[] } | null>(null) // lines of the last "check together" result, for the selection key it was asked for
+  const pending = new Set((reviewCards?.state.cards ?? []).filter(c => c.status === 'pending').map(c => c.id))
+  const cards = reviewCards?.state.cards ?? []
+  const groups = groupReviewCards(cards)
+  const decisionsKey = cards.map(card => card.status).join('-')
+  const chosen = selected.filter(id => pending.has(id))
+  const select = (id: string, on: boolean) => setSelected(s => on ? [...s, id] : s.filter(x => x !== id))
+  // The result belongs to one job and one effective selection: a tick, an untick, a selected card leaving 'pending' or a job change drops it,
+  // and a reply for an older selection is never shown. Card ids such as manual-1 repeat across jobs, so a job change also drops the ticks.
+  const jobId = reviewCards?.jobId
+  const selectionKey = `${jobId}|${chosen.join(',')}`
+  const [seen, setSeen] = useState({ jobId, selectionKey })
+  if (seen.selectionKey !== selectionKey) {
+    setSeen({ jobId, selectionKey }); setCheck(null)
+    if (seen.jobId !== jobId) setSelected([])
+  }
+  const checkTogether = () => {
+    const show = (lines: string[]) => setCheck({ key: selectionKey, lines })
+    previewSelection(reviewCards!.jobId, chosen).then(
+      r => show(r.findings.length ? r.findings.map(f => `${f.severity}: ${f.text}`) : ['No new errors or warnings with these together.']),
+      e => show([String(e)]))
+  }
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' })
@@ -340,6 +417,7 @@ export default function ChatPanel({
                     onStatusChange={(status) => onNodeStatusChange(m.id, i, node, status)}
                     onOpenWorksheet={() => onOpenWorksheet(node)}
                     worksheetCount={worksheetCounts[worksheetNodeId(node)] ?? 0}
+                    needsReview={worksheetFlagged[worksheetNodeId(node)] ?? 0}
                   />
                 ))}
               </div>
@@ -348,9 +426,33 @@ export default function ChatPanel({
           return (
             <div key={m.id} className={`chat-bubble chat-bubble-${m.role}`}>
               {m.text}
+              {m.action && (
+                <div>
+                  <button onClick={m.action.onClick}>{m.action.label}</button>
+                </div>
+              )}
             </div>
           )
         })}
+        {reviewCards && cards.map(card => {
+          const group = groups.get(card.id)
+          const renderCard = (proposal: Card, grouped = false) => {
+            const focusIds = proposal.pipelineIds.length ? proposal.pipelineIds : reviewCards.state.items.find(i => i.id === proposal.itemId)?.entityIds ?? []
+            return <ChangeCard key={`${reviewCards.jobId}-${proposal.id}-${decisionsKey}`} jobId={reviewCards.jobId}
+              card={proposal} entities={reviewCards.entities} cards={cards} focusIds={focusIds} onFocus={reviewCards.onFocus}
+              onDecide={reviewCards.onDecide} selected={chosen.includes(proposal.id)} onSelect={on => select(proposal.id, on)} grouped={grouped} />
+          }
+          if (!group) return renderCard(card)
+          if (group[0] !== card) return null
+          const remaining = group.filter(proposal => proposal.status === 'pending').length
+          return <article className="review-card review-answer-group" aria-label={`Node changes for ${card.itemId}`} key={`${reviewCards.jobId}-${card.id}`}>
+            <header><strong>{card.itemId} · Node changes</strong><span>{remaining} of {group.length} pending</span></header>
+            {group.map(proposal => renderCard(proposal, true))}
+          </article>
+        })}
+        {chosen.length > 1 && <button type="button" onClick={checkTogether}>Check {chosen.length} selected together</button>}
+        {chosen.length > 1 && check?.key === selectionKey && check.lines.map((line, i) => <p className="review-warning" key={i}>{line}</p>)}
+        {reviewCards?.manualItem && (() => { const item = reviewCards.state.items.find(i => i.id === reviewCards.manualItem); return item ? <ManualChangeForm key={item.id} jobId={reviewCards.jobId} item={item} entities={reviewCards.entities} nodeIds={reviewCards.state.nodeIds} onDone={reviewCards.onCloseManual} /> : null })()}
         {isSending && (
           <div className="chat-bubble chat-bubble-assistant chat-bubble-typing">
             <span />
@@ -359,6 +461,8 @@ export default function ChatPanel({
           </div>
         )}
       </div>
+
+      {review && <ReviewAccordion key={review.jobId} {...review} />}
 
       <div className="chat-panel-input-row">
         <textarea

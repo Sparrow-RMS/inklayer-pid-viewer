@@ -1,4 +1,5 @@
 import type { ProposedNode } from '../components/ChatPanel'
+import { REVIEWER } from './reviewer'
 
 /**
  * Client for the agent server's HAZOP worksheet routes
@@ -37,10 +38,30 @@ export interface Consequence {
   recommendations: Recommendation[]
 }
 
+/** Who made a row; null on legacy rows. Every field below is optional: older servers do not send them. */
+export type Origin = 'model' | 'person' | null
+
+/** A note from the draft (information needed, action to verify), shown under the row it names. */
+export interface RowNote {
+  id: string
+  deviationId: string
+  causeId: string | null
+  kind: 'information' | 'action'
+  item: string
+  blocks: string
+  /** What the answer decides; empty when nothing waits on it. */
+  decides: string
+  source: string
+  createdAt: string
+}
+
 export interface Cause {
   id: string
   text: string
   consequences: Consequence[]
+  origin?: Origin
+  edited?: boolean
+  notes?: RowNote[]
 }
 
 export interface Deviation {
@@ -48,11 +69,19 @@ export interface Deviation {
   studyId: string
   nodeId: string
   nodeLabel: string
+  nodeUuid?: string | null
+  identityWarning?: string
   parameter: string
   guideword: string
   deviation: string
   position: number
   causes: Cause[]
+  origin?: Origin
+  edited?: boolean
+  /** The reason a review change flagged this row; empty or null when it is not flagged. */
+  needsReview?: string | null
+  needsReviewAt?: string | null
+  notes?: RowNote[]
 }
 
 export type ItemKind = 'deviations' | 'causes' | 'consequences' | 'safeguards' | 'recommendations'
@@ -103,6 +132,15 @@ export interface DeviationDraft {
   causes: { text: string; consequences: { text: string; safeguards: { text: string }[] }[] }[]
 }
 
+/** A failed request keeps its HTTP status (423 = this node is already generating). */
+export class ApiError extends Error {
+  status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${HAZOP_API}${path}`, {
     ...init,
@@ -111,35 +149,83 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     const body = await response.json().catch(() => null)
     const detail = typeof body?.detail === 'string' ? body.detail : body?.detail?.[0]?.msg
-    throw new Error(detail || `HAZOP request failed (${response.status})`)
+    throw new ApiError(detail || `HAZOP request failed (${response.status})`, response.status)
   }
   return (response.status === 204 ? undefined : await response.json()) as T
 }
 
 const post = <T,>(path: string, body: unknown) => request<T>(path, { method: 'POST', body: JSON.stringify(body) })
 
-export function getWorksheet(studyId: string, nodeId?: string): Promise<Deviation[]> {
-  const query = nodeId ? `?${new URLSearchParams({ nodeId })}` : ''
+export function getWorksheet(studyId: string, nodeId?: string, nodeUuid?: string): Promise<Deviation[]> {
+  const query = nodeUuid ? `?${new URLSearchParams({ nodeUuid })}` : nodeId ? `?${new URLSearchParams({ nodeId })}` : ''
   return request(`/studies/${encodeURIComponent(studyId)}/worksheet${query}`)
 }
 
-/** Deviations per node id. */
-export function getSummary(studyId: string): Promise<Record<string, number>> {
-  return request(`/studies/${encodeURIComponent(studyId)}/summary`)
+export function getUnassignedWorksheet(studyId: string): Promise<Deviation[]> {
+  return request(`/studies/${encodeURIComponent(studyId)}/worksheet/unassigned`)
 }
 
-export function createDeviations(studyId: string, nodeId: string, nodeLabel: string, drafts: DeviationDraft[]): Promise<Deviation[]> {
-  return post(`/studies/${encodeURIComponent(studyId)}/deviations/bulk`, drafts.map((d) => ({ ...d, nodeId, nodeLabel })))
+/** Deviations per node id; with `needsReview`, only the flagged ones. */
+export function getSummary(studyId: string, needsReview = false): Promise<Record<string, number>> {
+  return request(`/studies/${encodeURIComponent(studyId)}/summary${needsReview ? '?needsReview=true' : ''}`)
+}
+
+/** "Mark node reviewed": clears the flag on rows flagged at or before `seenAt`; returns the node's deviations. */
+export function clearNeedsReview(studyId: string, nodeId: string, nodeUuid: string | null, seenAt: string): Promise<Deviation[]> {
+  return post(`/studies/${encodeURIComponent(studyId)}/nodes/${encodeURIComponent(nodeId)}/needs-review/clear`, { nodeUuid, seenAt, user: REVIEWER })
+}
+
+export type ProposalStatus = 'pending' | 'accepted' | 'rejected' | 'undone' | 'stale'
+
+/** One row or cause Generate proposes for a node that already has rows. */
+export interface Proposal {
+  id: string
+  nodeId: string
+  nodeUuid?: string | null
+  status: ProposalStatus
+  staleReason?: string | null
+  decidedBy?: { id: string; name: string } | null
+  /** True when Generate could not compare this card with the node's existing rows. */
+  unchecked?: boolean
+  deletedNearby?: string[]
+  change: {
+    type: 'add_deviation' | 'add_cause'
+    /** add_cause: the id of the deviation the cause goes under; null for add_deviation. */
+    target?: string | null
+    /** add_deviation: a DeviationDraft; add_cause: one draft cause. */
+    value: Partial<DeviationDraft> & { text?: string; consequences?: { text: string }[] }
+  }
+}
+
+export function getProposals(studyId: string, nodeId: string, nodeUuid?: string): Promise<Proposal[]> {
+  const query = new URLSearchParams({ nodeId, ...(nodeUuid ? { nodeUuid } : {}) })
+  return request(`/studies/${encodeURIComponent(studyId)}/proposals?${query}`)
+}
+
+export function decideProposal(id: string, action: 'accept' | 'reject' | 'undo'): Promise<{ proposal: Proposal; deviation: Deviation | null }> {
+  return post(`/proposals/${encodeURIComponent(id)}/${action}`, { user: REVIEWER })
+}
+
+export function createDeviations(studyId: string, nodeId: string, nodeLabel: string, drafts: DeviationDraft[], nodeUuid?: string): Promise<Deviation[]> {
+  return post(`/studies/${encodeURIComponent(studyId)}/deviations/bulk`, drafts.map((d) => ({ ...d, nodeId, nodeLabel, nodeUuid })))
 }
 
 export interface GenerateResult {
   /** The node's whole worksheet after the draft was added. */
   deviations: Deviation[]
   added: number
-  /** Drafted deviations already in the worksheet (same guide word and text). */
+  /** Drafted deviations that repeat a row already in the worksheet. */
   skipped: number
+  /** New causes added under existing rows, and how many rows got them. */
+  causesAdded: number
+  rowsExtended: number
   warnings: string[]
   notes: string
+  /** Proposals written instead of rows, when the node already had rows. */
+  proposedRows?: number
+  proposedCauses?: number
+  suppressed?: number
+  notesAttached?: number
 }
 
 /**
@@ -148,8 +234,8 @@ export interface GenerateResult {
  * adds it. Takes one model call, usually 1-3 minutes. `replace` deletes the
  * node's existing deviations first.
  */
-export function generateWorksheet(studyId: string, nodeId: string, replace = false): Promise<GenerateResult> {
-  return post(`/studies/${encodeURIComponent(studyId)}/nodes/${encodeURIComponent(nodeId)}/generate`, { replace })
+export function generateWorksheet(studyId: string, nodeId: string, replace = false, nodeUuid?: string): Promise<GenerateResult> {
+  return post(`/studies/${encodeURIComponent(studyId)}/nodes/${encodeURIComponent(nodeId)}/generate`, { replace, nodeUuid })
 }
 
 // Each of these returns the whole deviation the item belongs to, refreshed.
@@ -164,6 +250,11 @@ export function updateItem(kind: ItemKind, id: string, fields: Record<string, st
 
 export function deleteItem(kind: ItemKind, id: string): Promise<void> {
   return request(`/${kind}/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+/** A person dismisses a note; it counts as an edit of its row. Returns the refreshed deviation. */
+export function dismissNote(id: string): Promise<Deviation> {
+  return request(`/notes/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
 /** One CSV row per consequence (or per cause / deviation with none), numbered like the worksheet. */

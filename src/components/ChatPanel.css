@@ -325,6 +325,13 @@
   border-color: transparent;
 }
 
+.node-badge-review {
+  margin-left: 6px;
+  color: #7a4a00;
+  background: #fff3d6;
+  border-color: #d98e04;
+}
+
 .hazop-sheet {
   font-size: 12px;
   margin-bottom: 8px;

@@ -7,16 +7,18 @@ import HazopWorksheet from './components/HazopWorksheet'
 import StudyPackage from './components/StudyPackage'
 import { getPackage, type StudyPackage as Package } from './lib/studyApi'
 import { getSummary, studyIdFor, worksheetNodeId } from './lib/hazopApi'
+import { useWorksheetGeneration } from './lib/useWorksheetGeneration'
 import { renderPdfPagesToImages } from './lib/renderPdfPages'
 import { nodeToAnnotation, hazopNodeToAnnotations, type Annotation, type PageDimensions } from './lib/annotationFromNode'
 import { pipelineNodesToProposedNodes, isPipelineNodeFile } from './lib/pipelineNodes'
 import { formatValidation, runPipeline } from './lib/runPipeline'
 import { describeTool, getChatHistory, sendChat } from './lib/chatApi'
-
-// Local single-user identity for now. Once this viewer is wired up behind the
-// MCP server, this will come from whoever is running the human-in-the-loop
-// review step instead of being hardcoded.
-const REVIEWER = { id: 'local-reviewer', name: 'Reviewer' }
+import { REVIEWER } from './lib/reviewer'
+import { getHarnessRun, runHarness } from './lib/harnessApi'
+import { addComment, confirmSavedAnswer, decideCard, estimate, getEntities, getReview, isSendableReviewItem, putAnswer, sendBatch, type AnswerScope, type Box, type Card, type ChangeLine, type Entity, type FocusItem, type NodeDrawingPreview, type ReviewState } from './lib/reviewApi'
+import { drawNodeRoutePreview, hideOriginalNodeRoutes } from './lib/drawNodeRoutePreview'
+import { entitiesInRect } from './lib/selection'
+import { focusSequence } from './lib/focusSequence'
 
 // Must match the width baked into ChatPanel.css (.chat-panel). PdfAnnotator's
 // own layout math needs a concrete size up front, so this can't be handed to
@@ -26,7 +28,125 @@ const CHAT_WIDTH_PX = 360
 const TOOLBAR_LEADING_PX = 120
 
 
+// localStorage can throw (private window, blocked site data): the run still works without it.
+const recall = (key: string) => {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+const remember = (key: string, value: string | null) => {
+  try {
+    if (value === null) localStorage.removeItem(key)
+    else localStorage.setItem(key, value)
+  } catch {
+    /* see recall */
+  }
+}
+const formatElapsed = (s: number) => (s >= 60 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${Math.round(s)}s`)
+
+// A focused item is zoomed until it fills about this share of the view.
+const ZOOM_FILL = 0.3
+// Zooming out stops once the boxes fit in this share of the view: a card's union box must not shrink to ZOOM_FILL.
+const FIT_FILL = 0.9
+const MAX_ZOOM_STEP = 8
+
+/** Calls `then` once the page size has been unchanged for `stableMs` (and, when `notWidth` is
+ *  given, differs from it, i.e. a zoom has taken effect). After `waitMs` it calls `then` anyway
+ *  if the page exists and `notWidth` was given (a zoom that changed nothing must still centre). */
+function whenPageSettled(pageIndex: number, then: (page: HTMLElement, container: HTMLElement) => void,
+                         notWidth?: number, waitMs = 1500, stableMs = 200, isCurrent = () => true) {
+  const started = Date.now()
+  let lastWidth = -1
+  let stableSince = Date.now()
+  const tick = () => {
+    if (!isCurrent()) return
+    // `.pdfViewer` and `.page[data-page-number]` are pdf.js's own markup; inklayer's
+    // scroll container (a hashed CSS-module class) is the `.pdfViewer`'s parent.
+    const page = document.querySelector<HTMLElement>(`.pdfViewer .page[data-page-number="${pageIndex + 1}"]`)
+    const container = page?.parentElement?.parentElement
+    const width = page?.clientWidth ?? 0
+    if (width !== lastWidth) stableSince = Date.now()
+    lastWidth = width
+    const ready = page && container && (notWidth !== undefined || page.dataset.loaded) && width > 0 && width !== notWidth && Date.now() - stableSince >= stableMs
+    const timedOut = Date.now() - started >= waitMs
+    if (ready || (timedOut && notWidth !== undefined && page && container)) then(page!, container!)
+    else if (!timedOut) window.setTimeout(tick, 100)
+  }
+  tick()
+}
+
+const droppedNote = (dropped: { reason: string }[]) => dropped.length ? `, ${dropped.length} proposal${dropped.length === 1 ? '' : 's'} dropped (${[...new Set(dropped.map(d => d.reason))].slice(0, 2).join('; ')})` : ''
+
+function reviewOutcomeCounts(cards: Card[]) {
+  const unresolved = cards.filter(c => c.change.type === 'unresolved').length
+  const noChange = cards.filter(c => c.change.type === 'no_change').length
+  return `${cards.length - unresolved - noChange} changes to review, ${unresolved} unresolved${noChange ? `, ${noChange} with no change needed` : ''}`
+}
+
+// Timing of one focus (click → zoomed), logged to the console as `[zoom] +ms step` lines.
+let zoomT0 = 0
+let stopFocusOverlay: (() => void) | undefined
+function clearFocus() {
+  focusSequence.current++
+  stopFocusOverlay?.()
+  stopFocusOverlay = undefined
+  document.querySelectorAll('[data-focus-overlay]').forEach((element) => element.remove())
+}
+function markZoom(step: string, start = false) {
+  const now = performance.now()
+  if (start) zoomT0 = now
+  console.log(`[zoom] +${Math.round(now - zoomT0)} ms ${step}`)
+}
+
+function centreOn(box: Box, page: HTMLElement, container: HTMLElement) {
+  const p = page.getBoundingClientRect()
+  const c = container.getBoundingClientRect()
+  container.scrollTo({
+    left: container.scrollLeft + p.left + page.clientLeft - c.left + (box.x + box.width / 2) * page.clientWidth - c.width / 2,
+    top: container.scrollTop + p.top + page.clientTop - c.top + (box.y + box.height / 2) * page.clientHeight - c.height / 2,
+  })
+}
+
+/** Focus an already loaded page without remounting the annotator. */
+function zoomViewerTo(box: Box, pageIndex: number) {
+  const sequence = focusSequence.current
+  const page = document.querySelector<HTMLElement>(`.pdfViewer .page[data-page-number="${pageIndex + 1}"]`)
+  const container = page?.parentElement?.parentElement
+  if (!page || !container || !page.clientWidth) return
+    const c = container.getBoundingClientRect()
+    const fill = (share: number) => Math.min(
+      (c.width * share) / (Math.max(box.width, 0.004) * page.clientWidth),
+      (c.height * share) / (Math.max(box.height, 0.004) * page.clientHeight))
+    let factor = fill(ZOOM_FILL)
+    // Keep the current scale when the next item is already large enough to inspect.
+    if (factor > 1 && Math.max(box.width * page.clientWidth, box.height * page.clientHeight) >= 64) factor = 1
+    // Zoom out only as far as needed to show the whole box (H6's 20-item card went to 22% with ZOOM_FILL).
+    if (factor < 1) factor = Math.min(1, fill(FIT_FILL))
+    factor = Math.max(1 / MAX_ZOOM_STEP, Math.min(MAX_ZOOM_STEP, factor))
+    markZoom(`current zoom, adjustment ×${factor.toFixed(2)}`)
+    if (factor >= 0.9 && factor <= 1.1) {
+      centreOn(box, page, container)
+      markZoom('centred (no zoom needed)')
+      return
+    }
+    const p = page.getBoundingClientRect()
+    const width = page.clientWidth
+    container.dispatchEvent(new WheelEvent('wheel', {
+      deltaY: -100 * Math.log(factor), ctrlKey: true, bubbles: true, cancelable: true,
+      clientX: p.left + page.clientLeft + (box.x + box.width / 2) * page.clientWidth,
+      clientY: p.top + page.clientTop + (box.y + box.height / 2) * page.clientHeight,
+    }))
+    whenPageSettled(pageIndex, (zoomed, ct) => {
+      centreOn(box, zoomed, ct)
+      markZoom('zoomed + centred')
+    }, width, 1500, 200, () => sequence === focusSequence.current)
+}
+
 function Toolbar(props: {
+  mode: 'workflow' | 'harness'
+  onModeChange: (mode: 'workflow' | 'harness') => void
   save: () => void
   getAnnotations: () => Annotation[]
   exportToExcel: (fileName?: string) => void
@@ -43,6 +163,10 @@ function Toolbar(props: {
   isAnalyzing: boolean
   fileName: string
   maxWidth: string
+  /** Shown only while the job has a review. */
+  canSelect: boolean
+  selecting: boolean
+  onToggleSelecting: () => void
 }) {
   return (
     // flexWrap so this survives adding buttons: without it, a toolbar this
@@ -83,6 +207,10 @@ function Toolbar(props: {
           style={{ width: 48 }}
         />
       </label>
+      <select aria-label="Run mode" value={props.mode} onChange={(e) => props.onModeChange(e.target.value as 'workflow' | 'harness')} disabled={props.isAnalyzing}>
+        <option value="workflow">Workflow</option>
+        <option value="harness">Harness</option>
+      </select>
       <button onClick={props.onRunPipeline} disabled={props.isAnalyzing}>
         {props.isAnalyzing ? 'Running…' : 'Run HAZOP pipeline'}
       </button>
@@ -103,6 +231,16 @@ function Toolbar(props: {
       <button onClick={props.onLoadPipelineNodes} title="Load a step3.json / step3-consolidated.json exported by the pipeline CLI">
         Load pipeline nodes
       </button>
+      {props.canSelect && (
+        <button
+          onClick={props.onToggleSelecting}
+          aria-pressed={props.selecting}
+          title="Then draw a rectangle with the rectangle tool: the items it touches get your comment"
+          style={props.selecting ? { borderColor: '#06b6d4' } : undefined}
+        >
+          Comment on selection{props.selecting ? ' (on)' : ''}
+        </button>
+      )}
     </div>
   )
 }
@@ -154,26 +292,61 @@ export default function App() {
   const [worksheetNode, setWorksheetNode] = useState<ReviewedNode | null>(null)
   // node id -> row count, for the "HAZOP worksheet (n)" buttons.
   const [worksheetCounts, setWorksheetCounts] = useState<Record<string, number>>({})
+  // node id -> deviations flagged "needs review", for the badge on the node card.
+  const [worksheetFlagged, setWorksheetFlagged] = useState<Record<string, number>>({})
+  // Bumped after a review decision or a Generate, so an open worksheet reloads.
+  const [worksheetVersion, setWorksheetVersion] = useState(0)
   // Supporting documents for this drawing and their readiness checklist.
   const [studyPackage, setStudyPackage] = useState<Package | null>(null)
   const [packageOpen, setPackageOpen] = useState(false)
+
+  // Harness helpers, defined further down; the open-PDF effect reads them through this ref.
+  const openedRef = useRef<{
+    restoreHarnessJob: (pdfId: string, isCancelled: () => boolean) => Promise<string>
+    reattachHarness: (pdfId: string, isCancelled: () => boolean, busy: { on: boolean }) => Promise<void>
+  }>({ restoreHarnessJob: async (id) => id, reattachHarness: async () => {} })
+  const workflowRunsRef = useRef(0)
+  const pdfIdRef = useRef<string | null>(null) // the open PDF's own study id (never a harness job)
 
   // Called wherever the open PDF changes, so nothing from the last drawing lingers.
   const resetWorksheets = useCallback(() => {
     setStudyId(null)
     setWorksheetNode(null)
     setWorksheetCounts({})
+    setWorksheetFlagged({})
     setStudyPackage(null)
     setPackageOpen(false)
   }, [])
 
+  // Row counts plus "needs review" counts per node (the second is optional: older servers lack it).
+  const loadWorksheetCounts = useCallback(async (id: string, isCancelled: () => boolean = () => false) => {
+    const [counts, flagged] = await Promise.all([getSummary(id), getSummary(id, true).catch(() => ({}))])
+    if (isCancelled()) return
+    setWorksheetCounts(counts)
+    setWorksheetFlagged(flagged)
+  }, [])
+  const studyIdRef = useRef(studyId)
+  useEffect(() => {
+    studyIdRef.current = studyId
+  }, [studyId])
+  const refreshWorksheetCounts = useCallback(() => {
+    setWorksheetVersion((v) => v + 1)
+    if (studyId) loadWorksheetCounts(studyId, () => studyIdRef.current !== studyId).catch(() => {})
+  }, [studyId, loadWorksheetCounts])
+  const worksheetGeneration = useWorksheetGeneration(studyId, refreshWorksheetCounts)
+
   useEffect(() => {
     if (!pdfData) return
     let cancelled = false
+    const reattach = { on: false } // set only by this effect's own reattach loop
     void (async () => {
-      const id = await studyIdFor(fileName, pdfData)
+      const pdfId = await studyIdFor(fileName, pdfData)
+      if (cancelled) return
+      pdfIdRef.current = pdfId
+      const id = await openedRef.current.restoreHarnessJob(pdfId, () => cancelled)
       if (cancelled) return
       setStudyId(id)
+      void openedRef.current.reattachHarness(pdfId, () => cancelled, reattach)
       try {
         const turns = await getChatHistory(id)
         if (cancelled) return
@@ -187,9 +360,7 @@ export default function App() {
         console.warn('[pid-viewer] could not load the chat history', err)
       }
       try {
-        const counts = await getSummary(id)
-        if (cancelled) return
-        setWorksheetCounts(counts)
+        await loadWorksheetCounts(id, () => cancelled)
       } catch (err) {
         console.warn('[pid-viewer] could not load HAZOP worksheet counts', err)
       }
@@ -202,11 +373,13 @@ export default function App() {
     })()
     return () => {
       cancelled = true
+      if (reattach.on) setIsBusy(false)
     }
-  }, [pdfData, fileName])
+  }, [pdfData, fileName, loadWorksheetCounts])
 
-  const handleWorksheetRowsChanged = useCallback((nodeId: string, count: number) => {
+  const handleWorksheetRowsChanged = useCallback((nodeId: string, count: number, flagged: number) => {
     setWorksheetCounts((prev) => (prev[nodeId] === count ? prev : { ...prev, [nodeId]: count }))
+    setWorksheetFlagged((prev) => ((prev[nodeId] ?? 0) === flagged ? prev : { ...prev, [nodeId]: flagged }))
   }, [])
 
   const openWorksheet = useCallback((node: ReviewedNode) => {
@@ -231,9 +404,11 @@ export default function App() {
 
   // Re-derives canvasAnnotations from paintedNodes + whatever the human has
   // drawn by hand (identified by id NOT being one of ours, so we don't
-  // double-count our own shapes), then remounts to show it.
-  const syncCanvas = useCallback(() => {
-    const humanDrawn = (annotatorApiRef.current?.getAnnotations() ?? []).filter((a) => !findKeyForAnnotationId(a.id))
+  // double-count our own shapes), then remounts to show it. `dropId` leaves
+  // out one hand-drawn shape (the selection rectangle).
+  const syncCanvas = useCallback((dropId?: string) => {
+    clearFocus()
+    const humanDrawn = (annotatorApiRef.current?.getAnnotations() ?? []).filter((a) => !findKeyForAnnotationId(a.id) && a.id !== dropId)
     setCanvasAnnotations([...humanDrawn, ...Array.from(paintedNodes.current.values()).flat()])
     setAnnotatorKey((k) => k + 1)
   }, [findKeyForAnnotationId])
@@ -346,8 +521,8 @@ export default function App() {
     setMessages((prev) => [...prev, { id: messageId, role: 'assistant', kind: 'nodes', nodes: reviewedNodes }])
   }, [pdfData, paintProposedNodes])
 
-  const addAssistantText = useCallback((text: string) => {
-    setMessages((prev) => [...prev, { id: makeMessageId(), role: 'assistant', kind: 'text', text }])
+  const addAssistantText = useCallback((text: string, action?: { label: string; onClick: () => void }) => {
+    setMessages((prev) => [...prev, { id: makeMessageId(), role: 'assistant', kind: 'text', text, ...(action && { action }) }])
   }, [])
 
   // Paints a step3.json / step3-consolidated.json document: one card and one
@@ -440,7 +615,7 @@ export default function App() {
           if (event.type === 'tool') setStatus(describeTool(event.name))
           else if (event.type === 'nodes') {
             void paintPipelineDocument(event.document, 'the assistant', true)
-            getSummary(threadId).then(setWorksheetCounts, () => {})
+            loadWorksheetCounts(threadId).catch(() => {})
           } else if (event.type === 'message') {
             replied = true
             reply(event.text)
@@ -456,7 +631,7 @@ export default function App() {
         setIsBusy(false)
       }
     },
-    [studyId, paintPipelineDocument, addAssistantText],
+    [studyId, paintPipelineDocument, addAssistantText, loadWorksheetCounts],
   )
 
   // Sends the open PDF to the LangGraph agent and runs every step in one
@@ -499,6 +674,438 @@ export default function App() {
       setIsBusy(false)
     }
   }, [pdfData, fileName, maxNodes, isBusy, paintPipelineDocument])
+
+  // Harness runs. Harness jobs are named `<pdf job id>-h<stamp>`, so the PDF's
+  // own study id can't find them: the last one is remembered per PDF.
+  const runWorkflowRef = useRef<() => Promise<void>>(async () => {})
+  // Workflow files its job under the PDF's own id, so leave any harness job first.
+  const runWorkflow = useCallback(() => {
+    workflowRunsRef.current++ // a restore still loading must not paint over this session
+    const pdfId = pdfIdRef.current
+    if (pdfId) {
+      remember(`harnessJob:${pdfId}`, null)
+      setStudyId(pdfId)
+    }
+    return handleRunPipeline()
+  }, [handleRunPipeline])
+  useEffect(() => {
+    runWorkflowRef.current = runWorkflow
+  }, [runWorkflow])
+  const paintHarnessJob = useCallback(
+    async (jobId: string, isCancelled: () => boolean = () => false) => {
+      const review = await getReview(jobId) // nothing changes unless the job loads
+      if (isCancelled()) return
+      setStudyId(jobId)
+      loadWorksheetCounts(jobId, isCancelled).catch(() => {})
+      getPackage(jobId).then((p) => !isCancelled() && setStudyPackage(p), () => {})
+      await paintPipelineDocument(review.effectiveNodes, 'the harness run')
+    },
+    [paintPipelineDocument, loadWorksheetCounts],
+  )
+  const harnessEnded = useCallback(
+    async (pdfId: string, jobId: string, message: string) => {
+      addAssistantText(message)
+      remember(`harnessRun:${pdfId}`, null)
+      remember(`harnessJob:${pdfId}`, jobId)
+      try {
+        await paintHarnessJob(jobId)
+      } catch (err) {
+        addAssistantText(`The harness run finished (job ${jobId}) but its nodes couldn't be loaded: ${(err as Error).message}`)
+      }
+    },
+    [addAssistantText, paintHarnessJob],
+  )
+
+  const handleRunHarness = useCallback(async () => {
+    if (!pdfData || isBusy) return
+    setIsBusy(true)
+    setChatCollapsed(false)
+    const pdfId = await studyIdFor(fileName, pdfData)
+    addAssistantText('Starting the harness run…')
+    let lastPost = Date.now()
+    let ended = false
+    try {
+      await runHarness(pdfData.slice(0), fileName, (event) => {
+        if (event.type === 'started') remember(`harnessRun:${pdfId}`, event.runId)
+        else if (event.type === 'progress') {
+          if (Date.now() - lastPost < 5000) return
+          lastPost = Date.now()
+          addAssistantText(`Harness: ${event.message.trim()} (${formatElapsed(event.elapsedS)}, $${event.costUsd.toFixed(2)})`)
+        } else if (event.type === 'result') {
+          ended = true
+          void harnessEnded(pdfId, event.jobId, event.message)
+        } else if (event.type === 'error') {
+          ended = true
+          remember(`harnessRun:${pdfId}`, null)
+          addAssistantText(event.message)
+          if (event.offerWorkflow)
+            addAssistantText('The normal pipeline can run on this drawing instead.', { label: 'Run Workflow instead', onClick: () => void runWorkflowRef.current() })
+        }
+      })
+      if (!ended) addAssistantText('Lost the harness progress stream. The run may still be going: reopen the drawing to check on it.')
+    } catch (err) {
+      addAssistantText(`The harness isn't reachable: ${(err as Error).message}`)
+    } finally {
+      setIsBusy(false)
+    }
+  }, [pdfData, fileName, isBusy, addAssistantText, harnessEnded])
+
+  const [mode, setMode] = useState<'workflow' | 'harness'>('workflow')
+
+  // On opening a PDF: the remembered harness job replaces the PDF's own study
+  // id when it still loads; returns the id to use.
+  const restoreHarnessJob = useCallback(
+    async (pdfId: string, isCancelled: () => boolean) => {
+      const job = recall(`harnessJob:${pdfId}`)
+      if (!job) return pdfId
+      const started = workflowRunsRef.current
+      const stale = () => isCancelled() || workflowRunsRef.current !== started
+      try {
+        await paintHarnessJob(job, stale)
+        return stale() ? pdfId : job
+      } catch {
+        return pdfId
+      }
+    },
+    [paintHarnessJob],
+  )
+
+  // A run started before a reload: show it and poll until it ends.
+  const reattachHarness = useCallback(
+    async (pdfId: string, isCancelled: () => boolean, busy: { on: boolean }) => {
+      const runId = recall(`harnessRun:${pdfId}`)
+      if (!runId) return
+      try {
+        let run = await getHarnessRun(runId)
+        if (run.status === 'running') {
+          busy.on = true
+          setIsBusy(true)
+          addAssistantText('A harness run is still going…')
+          while (run.status === 'running') {
+            await new Promise((r) => setTimeout(r, 5000))
+            if (isCancelled()) return
+            run = await getHarnessRun(runId)
+          }
+        }
+        if (isCancelled()) return
+        if (run.status === 'done' && run.jobId) await harnessEnded(pdfId, run.jobId, run.message)
+        else {
+          remember(`harnessRun:${pdfId}`, null)
+          addAssistantText(run.message)
+        }
+      } catch (err) {
+        addAssistantText(`Couldn't check the earlier harness run: ${(err as Error).message}`)
+      } finally {
+        if (busy.on && !isCancelled()) setIsBusy(false)
+        busy.on = false
+      }
+    },
+    [addAssistantText, harnessEnded],
+  )
+  useEffect(() => {
+    openedRef.current = { restoreHarnessJob, reattachHarness }
+  }, [restoreHarnessJob, reattachHarness])
+
+  // The open-questions review of a harness job. Tagged with its job so a
+  // review still showing from the last job is never taken for this one's.
+  const [loadedReview, setLoadedReview] = useState<{ jobId: string; state: ReviewState; entities: Entity[] } | null>(null)
+  const review = loadedReview && loadedReview.jobId === studyId ? loadedReview : null
+  const [manualItem, setManualItem] = useState<string | null>(null)
+  const reviewSending = useRef(false)
+  const answerQueue = useRef<Promise<void>>(Promise.resolve())
+  const answerErrors = useRef(new Set<string>())
+  const [estimateUsd, setEstimateUsd] = useState<number | null>(null)
+  // "Comment on selection" mode and its current selection, tagged with the job like the review.
+  const [selectState, setSelectState] = useState<{ jobId: string; selection: { ids: string[]; rect: Box } | null } | null>(null)
+  const selecting = !!studyId && selectState?.jobId === studyId
+  const selection = selecting ? selectState!.selection : null
+  const setSelection = useCallback(
+    (s: { ids: string[]; rect: Box } | null) => setSelectState((prev) => prev && { ...prev, selection: s }),
+    [],
+  )
+  const setSelecting = useCallback((on: boolean) => setSelectState(on && studyId ? { jobId: studyId, selection: null } : null), [studyId])
+  const reviewDoneJobs = useRef(new Set<string>()) // "review complete" is posted once per job
+  useEffect(() => {
+    clearFocus()
+    // Harness jobs only: GET /review seeds review items on the server, and a
+    // workflow job (the PDF's own id) has no harness questions to review.
+    if (!studyId || studyId === pdfIdRef.current) return
+    let cancelled = false
+    Promise.all([getReview(studyId), getEntities(studyId)]).then(
+      ([state, entities]) => !cancelled && setLoadedReview({ jobId: studyId, state, entities }),
+      (err) => console.warn('[pid-viewer] no review for job', studyId, err), // 404 etc.: no accordion
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [studyId])
+
+  const reloadReview = useCallback(async (jobId: string) => {
+    try {
+      const state = await getReview(jobId)
+      setLoadedReview((prev) => (prev?.jobId === jobId ? { ...prev, state } : prev))
+    } catch (err) {
+      console.warn('[pid-viewer] could not reload the review', err)
+    }
+  }, [])
+
+  const runningReview = review?.state.batches.some(b => b.status === 'running') ?? false
+  useEffect(() => {
+    if (!runningReview || !studyId) return
+    const timer = window.setInterval(() => void reloadReview(studyId), 5000)
+    return () => window.clearInterval(timer)
+  }, [runningReview, studyId, reloadReview])
+
+  useEffect(() => {
+    if (!review || review.state.openCount > 0 || reviewDoneJobs.current.has(review.jobId)) return
+    reviewDoneJobs.current.add(review.jobId)
+    addAssistantText('The review is complete: no open questions.')
+  }, [review, addAssistantText])
+
+  // The cost of the next send, refetched (debounced) whenever the review changes.
+  const reviewState = review?.state
+  useEffect(() => {
+    if (!reviewState || !studyId) return
+    const timer = window.setTimeout(() => estimate(studyId).then((e) => setEstimateUsd(e.usd), () => setEstimateUsd(null)), 600)
+    return () => window.clearTimeout(timer)
+  }, [reviewState, studyId])
+
+  const handleAnswer = useCallback((itemId: string, answer: string, dontKnow: boolean, answerScope?: AnswerScope) => {
+    if (!studyId) return
+    const job = studyId
+    answerQueue.current = answerQueue.current.then(async () => {
+      await putAnswer(job, itemId, answer, dontKnow, answerScope)
+      answerErrors.current.delete(`${job}:${itemId}`)
+      await reloadReview(job)
+    }).catch(err => {
+      answerErrors.current.add(`${job}:${itemId}`)
+      addAssistantText(`Couldn't save the answer to ${itemId}: ${(err as Error).message}. Edit the answer again to retry.`)
+    })
+    // Keep rejected writes observable to a send, while avoiding unhandled rejections.
+    void answerQueue.current.catch(() => {})
+  }, [studyId, addAssistantText, reloadReview])
+
+  const handleReuse = useCallback(async (itemId: string, fromQuestionId: string, version: string) => {
+    if (!studyId) return null
+    const job = studyId
+    const result = answerQueue.current.then(() => confirmSavedAnswer(job, itemId, fromQuestionId, version))
+    answerQueue.current = result.then(() => { answerErrors.current.delete(`${job}:${itemId}`) }, () => {})
+    try {
+      return await result
+    } catch (err) {
+      addAssistantText(`Couldn't reuse the saved answer for ${itemId}: ${(err as Error).message}`)
+      return null
+    } finally {
+      await reloadReview(job)
+    }
+  }, [studyId, addAssistantText, reloadReview])
+
+  const handleReviewSend = useCallback(async () => {
+    if (!studyId || reviewSending.current) return
+    reviewSending.current = true
+    const job = studyId
+    try {
+      await answerQueue.current
+      if ([...answerErrors.current].some(key => key.startsWith(`${job}:`))) throw new Error('An answer was not saved. Edit it again before sending.')
+      const batchId = crypto.randomUUID()
+      const current = await getReview(job)
+      const count = current.items.filter(isSendableReviewItem).length
+      if (!count) { addAssistantText('There are no answers ready to send.'); return }
+      setMessages(prev => [...prev, { id: makeMessageId(), role: 'user', kind: 'text', text: `Sent ${count} answer${count === 1 ? '' : 's'}${estimateUsd != null ? ` · est. $${estimateUsd.toFixed(2)}` : ''}` }])
+      try { localStorage.setItem(`review-batch:${job}`, batchId) } catch { /* recovery is unavailable */ }
+      let finished = false
+      await sendBatch(job, batchId, event => {
+        if (event.type === 'error') { try { localStorage.removeItem(`review-batch:${job}`) } catch { /* storage is optional */ }; throw new Error(event.message) }
+        if (event.type === 'done') {
+          if (event.batch.status === 'failed') { try { localStorage.removeItem(`review-batch:${job}`) } catch { /* storage is optional */ }; throw new Error(event.batch.error || 'The review pass failed') }
+          finished = true
+          try { localStorage.removeItem(`review-batch:${job}`) } catch { /* storage is optional */ }
+          addAssistantText(`Done. ${reviewOutcomeCounts(event.cards)}${droppedNote(event.batch.dropped ?? [])}.`)
+        }
+      })
+      if (!finished) addAssistantText('The connection ended before the result arrived. Reopen this drawing to recover the saved review.')
+    } catch (err) {
+      addAssistantText(`Couldn't send the review: ${(err as Error).message}`)
+    } finally {
+      await reloadReview(job)
+      reviewSending.current = false
+    }
+  }, [studyId, estimateUsd, addAssistantText, reloadReview])
+
+  const reviewJobId = review?.jobId
+  useEffect(() => {
+    if (!studyId || reviewJobId !== studyId || reviewSending.current) return
+    let batchId: string | null = null
+    try { batchId = localStorage.getItem(`review-batch:${studyId}`) } catch { return }
+    if (!batchId) return
+    const job = studyId
+    reviewSending.current = true
+    let finished = false
+    void sendBatch(job, batchId, event => {
+      if (event.type === 'error') { try { localStorage.removeItem(`review-batch:${job}`) } catch { /* storage is optional */ }; throw new Error(event.message) }
+      if (event.type === 'done') {
+        if (event.batch.status === 'failed') { try { localStorage.removeItem(`review-batch:${job}`) } catch { /* storage is optional */ }; throw new Error(event.batch.error || 'The review pass failed') }
+        finished = true
+        try { localStorage.removeItem(`review-batch:${job}`) } catch { /* storage is optional */ }
+        addAssistantText(`Recovered the review: ${reviewOutcomeCounts(event.cards)}${droppedNote(event.batch.dropped ?? [])}.`)
+      }
+    }).catch(err => addAssistantText(`Couldn't reconnect to the review: ${(err as Error).message}`))
+      .finally(() => { reviewSending.current = false; void reloadReview(job); if (!finished) addAssistantText('The saved review can be recovered when you reopen this drawing.') })
+  }, [studyId, reviewJobId, addAssistantText, reloadReview])
+
+  const handleCardDecision = useCallback(async (id: string, action: 'accept' | 'reject' | 'undo') => {
+    if (!studyId) return
+    const job = studyId
+    try {
+      const result = await decideCard(job, id, action)
+      clearFocus()
+      await paintPipelineDocument(result.effectiveNodes, 'reviewed changes', true)
+      const state = await getReview(job)
+      setLoadedReview(prev => prev?.jobId === job ? { ...prev, state } : prev)
+      refreshWorksheetCounts() // a decision can flag a node's worksheet rows
+      if (result.stale.length) addAssistantText(`Changes needing another review: ${result.stale.join(', ')}.`)
+      if (!state.cards.some(c => c.status === 'pending' && c.change.type !== 'unresolved')) {
+        const accepted = state.cards.filter(c => c.status === 'accepted').length
+        const rejected = state.cards.filter(c => c.status === 'rejected').length
+        addAssistantText(`Review decisions: ${accepted} accepted, ${rejected} rejected; ${state.openCount} items still open.`)
+      }
+    } catch (err) { addAssistantText(`Couldn't ${action} the change: ${(err as Error).message}`) }
+  }, [studyId, paintPipelineDocument, addAssistantText, refreshWorksheetCounts])
+
+  // Boxes entities by role (replacing any earlier focus) and zooms to fit them all.
+  // Used by an opened question row and by a clicked change card.
+  const handleFocusEntities = useCallback(
+    (label: string | null, items: FocusItem[], lines: ChangeLine[] = [], fitAll = true, zoom = true, nodePreview?: NodeDrawingPreview) => {
+      clearFocus()
+      if (label) markZoom(`click: focus ${label}`, true)
+      const entities = review?.entities ?? []
+      const boxed = label ? items.flatMap(({ id, role }) => { const entity = entities.find((e) => e.id === id); return entity && (entity.pageIndex ?? 0) === 0 && entity.bbox ? [{ entity, role }] : [] }) : []
+      const routes = nodePreview?.routes.filter(route => route.pageIndex === 0 && route.points.length > 1) ?? []
+      if (label) markZoom(`boxes found: ${boxed.length} of ${items.length}`)
+      const page = document.querySelector<HTMLElement>('.pdfViewer .page[data-page-number="1"]')
+      const container = page?.parentElement?.parentElement
+      if (!label || !page || !container || (!boxed.length && !routes.length)) return
+      const overlay = document.createElement('div')
+      overlay.dataset.focusOverlay = label
+      overlay.style.cssText = 'position:fixed;z-index:10;pointer-events:none;overflow:hidden'
+      for (const { entity, role } of boxed) {
+        const highlight = document.createElement('div')
+        highlight.dataset.focusEntity = entity.id
+        highlight.dataset.role = role
+        highlight.title = `${label} · ${entity.tag ?? entity.id}`
+        highlight.style.cssText = `position:absolute;box-sizing:border-box;border:${role === 'before' ? '4px dashed #ff5a52' : `2px solid ${role === 'after' ? '#3d8bff' : '#06b6d4'}`}`
+        overlay.appendChild(highlight)
+      }
+      const updateRoutes = routes.length ? drawNodeRoutePreview(overlay, routes) : undefined
+      const routeIds = new Set(routes.map(route => route.id))
+      const baseRouteIds = new Set([...paintedNodes.current.values()].flatMap(annotations => annotations.flatMap(annotation => {
+        const node = annotation.extensions?.hazopNode as { entityId?: string } | undefined
+        return node?.entityId && routeIds.has(node.entityId) ? [annotation.id] : []
+      })))
+      const restoreRoutes = baseRouteIds.size ? hideOriginalNodeRoutes(baseRouteIds) : undefined
+      const routePoints = routes.flatMap(route => route.points)
+      const anchors = boxed.filter(({entity}) => nodePreview?.anchors?.includes(entity.id))
+      const anchorPoints = routePoints.length ? routePoints : (anchors.length ? anchors : boxed).map(({entity}) => entity.bbox!)
+      // The change label: one line per old (red, struck through) or new (blue) value. textContent only: the text is model output.
+      let labelBox: HTMLElement | undefined
+      if (nodePreview?.reason) {
+        labelBox = document.createElement('div')
+        labelBox.dataset.nodeChangeCallout = label
+        labelBox.style.cssText = 'position:absolute;pointer-events:auto;max-width:min(360px,95%);background:#fff;color:#182638;border:1px solid #2a78d6;border-radius:6px;padding:6px 8px;box-shadow:0 2px 8px #17243d29;font:12px/1.4 system-ui,sans-serif;overflow-wrap:anywhere'
+        labelBox.textContent = nodePreview.reason
+        overlay.appendChild(labelBox)
+      } else if (lines.length) {
+        labelBox = document.createElement('div')
+        labelBox.dataset.focusLabel = label
+        labelBox.style.cssText = 'position:absolute;pointer-events:auto;max-width:360px;background:#fff;border:1px solid #06b6d4;font:12px system-ui,sans-serif'
+        for (const { role, text } of lines) {
+          const line = document.createElement('div')
+          line.dataset.change = role
+          line.textContent = text
+          line.title = text
+          line.style.cssText = `white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:${role === 'before' ? '#c62828;text-decoration:line-through' : '#1f5fd1'}`
+          labelBox.appendChild(line)
+        }
+        overlay.appendChild(labelBox)
+      }
+      document.body.appendChild(overlay)
+      const updateOverlay = () => {
+        const p = page.getBoundingClientRect(), c = container.getBoundingClientRect()
+        Object.assign(overlay.style, { left: `${c.left}px`, top: `${c.top}px`, width: `${c.width}px`, height: `${c.height}px` })
+        boxed.forEach(({ entity }, i) => {
+          const box = entity.bbox!
+          const child = overlay.children[i] as HTMLElement
+          Object.assign(child.style, { left: `${p.left + page.clientLeft - c.left + box.x * page.clientWidth}px`, top: `${p.top + page.clientTop - c.top + box.y * page.clientHeight}px`, width: `${box.width * page.clientWidth}px`, height: `${box.height * page.clientHeight}px` })
+        })
+        updateRoutes?.(p.left + page.clientLeft - c.left, p.top + page.clientTop - c.top, page.clientWidth, page.clientHeight,
+          pageDims[0]?.width ? page.clientWidth / pageDims[0].width : 1)
+        if (labelBox) { // just above the top-left of the boxes' union, or at the top edge when there is no room
+          const left = Math.min(...anchorPoints.map(point => point.x)), top = Math.min(...anchorPoints.map(point => point.y))
+          const labelLeft = p.left + page.clientLeft - c.left + left * page.clientWidth
+          Object.assign(labelBox.style, { left: `${nodePreview?.reason ? Math.max(4, Math.min(labelLeft, c.width - labelBox.offsetWidth - 4)) : labelLeft}px`, top: `${Math.max(0, p.top + page.clientTop - c.top + top * page.clientHeight - labelBox.offsetHeight - 4)}px` })
+        }
+      }
+      const observer = new ResizeObserver(updateOverlay)
+      observer.observe(page)
+      observer.observe(container)
+      container.addEventListener('scroll', updateOverlay, { passive: true })
+      window.addEventListener('resize', updateOverlay)
+      stopFocusOverlay = () => { observer.disconnect(); container.removeEventListener('scroll', updateOverlay); window.removeEventListener('resize', updateOverlay); restoreRoutes?.(); overlay.remove() }
+      updateOverlay()
+      if (!zoom) return
+      // A question row keeps zooming to its first item; a card fits all of its boxes.
+      const boxes = nodePreview && (routes.length || anchors.length)
+        ? (routes.length ? routePoints.map(({x, y}) => ({x,y,width:0,height:0})) : anchors.map(({entity}) => entity.bbox!))
+        : (fitAll ? boxed : boxed.slice(0, 1)).map(({ entity }) => entity.bbox!)
+      const x = Math.min(...boxes.map((b) => b.x)), y = Math.min(...boxes.map((b) => b.y))
+      zoomViewerTo({ x, y, width: Math.max(...boxes.map((b) => b.x + b.width)) - x, height: Math.max(...boxes.map((b) => b.y + b.height)) - y }, 0)
+    },
+    [review, pageDims],
+  )
+  const handleFocusItem = useCallback(
+    (itemId: string | null) => {
+      const item = itemId ? review?.state.items.find((i) => i.id === itemId) : undefined
+      handleFocusEntities(item ? item.id : null, (item?.entityIds ?? []).map((id) => ({ id, role: 'about' as const })), [], false)
+    },
+    [review, handleFocusEntities],
+  )
+
+  // "Comment on selection": the next rectangle drawn becomes a selection, and is removed.
+  const handleAnnotationAdded = useCallback(
+    (a: Annotation) => {
+      if (!selecting || !review || a.target.geometry.type !== 'rect') return
+      if (a.target.pageIndex !== 0) {
+        addAssistantText('Selection is available on page 1 only; this drawing page cannot yet be matched safely to entities.')
+        syncCanvas(a.id)
+        return
+      }
+      const dims = pageDims[a.target.pageIndex]
+      if (!dims) {
+        addAssistantText('The page size is not known yet, so the selection could not be read. Try again once the nodes are painted.')
+        return
+      }
+      const g = a.target.geometry.rect
+      const rect = { x: g.x / dims.width, y: g.y / dims.height, width: g.width / dims.width, height: g.height / dims.height }
+      setSelection({ ids: entitiesInRect(review.entities.filter(e => (e.pageIndex ?? 0) === 0), rect), rect })
+      syncCanvas(a.id)
+    },
+    [selecting, review, pageDims, addAssistantText, syncCanvas, setSelection],
+  )
+
+  const handleAddComment = useCallback(
+    async (text: string) => {
+      if (!studyId || !selection) return
+      try {
+        await addComment(studyId, text, selection.ids, selection.rect)
+      } catch (err) {
+        addAssistantText(`Couldn't add the comment: ${(err as Error).message}`)
+        return
+      }
+      setSelecting(false)
+      await reloadReview(studyId)
+    },
+    [studyId, selection, addAssistantText, reloadReview, setSelecting],
+  )
 
   const handleNodeStatusChange = useCallback(
     (messageId: string, nodeIndex: number, node: ReviewedNode, status: NodeStatus) => {
@@ -698,7 +1305,9 @@ export default function App() {
                 }}
                 onInsertTestNode={handleInsertTestNode}
                 onLoadPipelineNodes={() => pipelineFileInputRef.current?.click()}
-                onRunPipeline={handleRunPipeline}
+                mode={mode}
+                onModeChange={setMode}
+                onRunPipeline={mode === 'harness' ? handleRunHarness : runWorkflow}
                 onOpenPackage={() => setPackageOpen(true)}
                 packageProgress={studyPackage && { provided: studyPackage.checklist.provided, total: studyPackage.checklist.total }}
                 maxNodes={maxNodes}
@@ -706,6 +1315,9 @@ export default function App() {
                 isAnalyzing={isBusy}
                 // Viewer width minus the search/comment icons on the header's left.
                 maxWidth={`calc(${chatCollapsed ? '100vw' : `100vw - ${CHAT_WIDTH_PX}px`} - ${TOOLBAR_LEADING_PX}px)`}
+                canSelect={!!review}
+                selecting={selecting}
+                onToggleSelecting={() => setSelecting(!selecting)}
               />
             )
           }}
@@ -714,7 +1326,10 @@ export default function App() {
           // set, is already surfaced here.
           onLoad={() => console.log('[pid-viewer] loaded', fileName)}
           onSave={(annotations) => console.log('[pid-viewer] saved', annotations)}
-          onAnnotationAdded={(a) => console.log('[pid-viewer] annotation added', a)}
+          onAnnotationAdded={(a) => {
+            console.log('[pid-viewer] annotation added', a)
+            handleAnnotationAdded(a)
+          }}
           onAnnotationUpdated={(a) => console.log('[pid-viewer] annotation updated', a)}
           onAnnotationDeleted={(id) => console.log('[pid-viewer] annotation deleted', id)}
           onAnnotationSelected={handleAnnotationClicked}
@@ -754,6 +1369,24 @@ export default function App() {
         onToggleCollapsed={() => setChatCollapsed((c) => !c)}
         onOpenWorksheet={openWorksheet}
         worksheetCounts={worksheetCounts}
+        worksheetFlagged={worksheetFlagged}
+        reviewCards={review ? { jobId: review.jobId, state: review.state, entities: review.entities, manualItem, onCloseManual: () => { setManualItem(null); void reloadReview(review.jobId) }, onDecide: handleCardDecision, onFocus: handleFocusEntities } : null}
+        review={
+          review && {
+            jobId: review.jobId,
+            review: review.state,
+            estimateUsd,
+            selecting,
+            selection,
+            onAnswer: handleAnswer,
+            onReuse: handleReuse,
+            onSend: () => void handleReviewSend(),
+            onFocusItem: handleFocusItem,
+            onEditByHand: setManualItem,
+            onAddComment: handleAddComment,
+            onCancelSelection: () => setSelecting(false),
+          }
+        }
       />
       {worksheetNode && (
         <HazopWorksheet
@@ -764,6 +1397,10 @@ export default function App() {
           rightOffset={chatCollapsed ? 0 : CHAT_WIDTH_PX}
           onClose={() => setWorksheetNode(null)}
           onRowsChanged={handleWorksheetRowsChanged}
+          refreshKey={worksheetVersion}
+          generate={worksheetGeneration.stateOf(worksheetNodeId(worksheetNode))}
+          onGenerate={() => void worksheetGeneration.start(worksheetNodeId(worksheetNode), worksheetNode.nodeUuid)}
+          onClearGenerate={() => worksheetGeneration.clear(worksheetNodeId(worksheetNode))}
           packageMissing={studyPackage ? studyPackage.checklist.missing : null}
           onOpenPackage={() => setPackageOpen(true)}
         />

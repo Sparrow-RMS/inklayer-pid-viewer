@@ -328,6 +328,7 @@
 .hazop-generate-warning {
   margin-top: 4px;
   color: var(--risk-medium-text);
+  white-space: pre-line; /* notes arrive as newline-joined lines */
 }
 
 /* ── hierarchical worksheet ─────────────────────────────────────── */
@@ -483,3 +484,76 @@
 .ws-risk-medium { background: var(--risk-medium); color: var(--risk-medium-text); }
 .ws-risk-high { background: var(--risk-high); color: var(--risk-high-text); }
 .ws-risk-very-high { background: var(--risk-very-high); color: var(--risk-very-high-text); }
+
+/* ── Q4: origin, needs-review, notes, proposals ─────────────────── */
+.ws-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.ws-pill {
+  display: inline-block;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--ws-border);
+  color: var(--ws-muted);
+  white-space: nowrap;
+}
+
+.ws-pill-review {
+  background: var(--risk-medium);
+  color: var(--risk-medium-text);
+  border-color: var(--risk-medium-text);
+  font-weight: 600;
+}
+
+/* Amber edge on the deviation's cells; the pill carries the text. */
+.ws-grid td.ws-flagged {
+  box-shadow: inset 4px 0 0 #d98e04;
+}
+
+.ws-notes {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  font-size: 11px;
+  color: var(--ws-muted);
+}
+
+.ws-note-dismiss {
+  font-size: 10px;
+  padding: 0 4px;
+}
+
+.ws-proposals {
+  margin: 10px 16px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--ws-border);
+  border-radius: 8px;
+  background: var(--ws-subtle);
+  max-height: 32vh;
+  overflow: auto;
+}
+
+.ws-proposals h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+
+.ws-proposal {
+  padding: 6px 0;
+  border-top: 1px solid var(--ws-border);
+}
+
+.ws-proposal-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.ws-proposal-rejected,
+.ws-proposal-stale {
+  opacity: 0.7;
+}

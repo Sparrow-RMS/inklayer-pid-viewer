@@ -1,0 +1,16 @@
+﻿.review-card { border: 1px solid var(--chat-border); border-radius: 8px; padding: 10px; margin: 8px; overflow: hidden; flex-shrink: 0; }
+.review-card-heading { font-weight: 600; text-align: left; width: 100%; }
+.review-card p { margin: 6px 0; }
+.review-warning { color: #ba4c25; }
+.review-diff { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.review-card pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; font-size: 11px; }
+.review-card-actions { display: flex; gap: 6px; margin-top: 8px; }
+.review-card label { display: block; margin: 6px 0; } .review-card input, .review-card select { display: block; width: 100%; box-sizing: border-box; }
+.review-node-diff { display: grid; gap: 6px; margin: 8px 0; }
+.review-node-diff [role='group'] { display: flex; flex-wrap: wrap; gap: 4px; }
+.review-node-diff button[aria-pressed='true'] { background: var(--chat-bubble-user); color: var(--chat-bubble-user-text); }
+.review-node-diff ul { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; margin: 0; padding: 0; }
+.review-answer-group > header { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.review-answer-group > header span, .review-move-scope span { color: var(--chat-muted); font-size: 12px; }
+.review-node-row { border-top: 1px solid var(--chat-border); margin-top: 8px; padding-top: 8px; }
+.review-move-scope { display: grid; gap: 2px; }

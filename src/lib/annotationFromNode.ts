@@ -240,6 +240,31 @@ export function nodeToAnnotation(
   } as Annotation
 }
 
+// The open-questions review highlights an item's entities in cyan, apart from the node palette.
+const FOCUS_COLOR = '#06b6d4'
+
+/** A solid cyan rect over one entity bbox (page fractions), for the review's highlight. */
+export function focusBoxAnnotation(
+  id: string,
+  pageIndex: number,
+  box: { x: number; y: number; width: number; height: number },
+  pageDims: PageDimensions,
+  author: { id: string; name: string },
+  label: string,
+): Annotation {
+  const rect = { x: box.x * pageDims.width, y: box.y * pageDims.height, width: box.width * pageDims.width, height: box.height * pageDims.height }
+  const serialized = buildRectGroup(id, rect, FOCUS_COLOR, 'accepted').toJSON()
+  return {
+    id,
+    kind: 'shape',
+    target: { pageIndex, geometry: { type: 'rect', rect }, coordinateSystem: 'pdf-user-space' },
+    payload: { kind: 'shape', shape: 'rect' },
+    appearance: { strokeColor: FOCUS_COLOR, strokeWidth: STROKE_WIDTH, opacity: OPACITY },
+    meta: { authorId: { id: author.id, name: label }, createdAt: new Date().toISOString(), isNative: false, source: 'inklayer' },
+    extensions: { konva: { serialized, clientRect: Konva.Node.create(serialized).getClientRect() } },
+  } as Annotation
+}
+
 /**
  * Same idea as `nodeToAnnotation`, but for a node produced by the
  * agent's pipeline (agent/, a step3 document) rather than a single shape.
