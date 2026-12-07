@@ -1,0 +1,633 @@
+<!doctype html>
+<html lang="en" data-lavish-annotate="on">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="What Phase 2 changes in the InkLayer HAZOP answer and review workflow.">
+  <title>Phase 2 · Answering | InkLayer P&amp;ID Viewer</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f4f5ef;
+      --surface: #fff;
+      --ink: #142a27;
+      --muted: #475e58;
+      --line: #cedad2;
+      --accent: #175e50;
+      --tint: #e5f0e8;
+      --warm: #fff2d9;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-padding-top: 1rem; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font: 1rem/1.6 system-ui, sans-serif;
+    }
+    .wrap { width: min(68rem, calc(100% - 2rem)); margin-inline: auto; }
+    header { background: #163832; color: #fff; padding: 2rem 0 3rem; }
+    .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
+    .top p, .status { margin: 0; font-size: .875rem; }
+    .status { border: 1px solid #8fb7a9; padding: .2rem .65rem; border-radius: 999px; }
+    h1, h2, h3 { line-height: 1.16; }
+    h1, h2 { font-family: Georgia, serif; font-weight: 500; }
+    h1 { margin: 1.5rem 0 .55rem; font-size: clamp(2.6rem, 8vw, 5rem); letter-spacing: -.04em; }
+    h2 { margin: 0 0 .75rem; font-size: clamp(1.65rem, 4vw, 2.3rem); }
+    h3 { margin: 0 0 .5rem; font-size: 1.05rem; }
+    p { margin: 0 0 .75rem; }
+    p:last-child { margin-bottom: 0; }
+    .lead { max-width: 43rem; font-size: clamp(1.05rem, 2.5vw, 1.25rem); color: #e2f0eb; }
+    nav { border-bottom: 1px solid var(--line); }
+    nav ul { display: flex; flex-wrap: wrap; gap: .5rem 1.35rem; list-style: none; padding: 1rem 0; margin: 0; }
+    a { color: var(--accent); text-underline-offset: .18em; }
+    a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+    section { padding: 1.85rem 0; border-bottom: 1px solid var(--line); }
+    .intro { max-width: 50rem; }
+    .flow, .grid { display: grid; gap: .8rem; margin: 1rem 0 0; }
+    .flow { grid-template-columns: repeat(4, 1fr); list-style: none; padding: 0; }
+    .grid { grid-template-columns: repeat(2, 1fr); }
+    .flow li, article, details {
+      padding: 1rem;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: .65rem;
+    }
+    .flow li { border-top: 3px solid var(--accent); }
+    .flow strong { display: block; margin-bottom: .3rem; }
+    .flow p, .detail { color: var(--muted); }
+    .note { margin-top: 1rem; padding: .8rem 1rem; background: var(--tint); border-left: 3px solid var(--accent); }
+    .test-note { background: var(--warm); border-color: #936511; }
+    details + details { margin-top: .6rem; }
+    summary { cursor: pointer; color: var(--accent); font-weight: 650; }
+    details p { margin: .65rem 0 0; }
+    .tasks { list-style: none; padding: 0; display: grid; gap: .75rem; margin: 1rem 0 0; }
+    .tasks li { padding: 1rem; background: var(--surface); border: 1px solid var(--line); border-radius: .65rem; }
+    .setup { padding-left: 1.35rem; }
+    .setup li + li { margin-top: .4rem; }
+    .cases { margin-top: 1rem; }
+    .cases dl { margin: .75rem 0 0; }
+    .cases dt { font-weight: 650; }
+    .cases dd { margin: 0 0 .6rem; }
+    .cases dd:last-child { margin-bottom: 0; }
+    code { font-size: .91em; overflow-wrap: anywhere; }
+    .worked { padding: 1.35rem 0; }
+    .worked + .worked { border-top: 1px solid var(--line); }
+    .figure { margin: 0; min-width: 0; }
+    .crop { position: relative; background: white; border: 1px solid var(--line); border-radius: .6rem; }
+    .crop img { display: block; width: 100%; height: auto; border-radius: inherit; }
+    .mark {
+      position: absolute; left: var(--x); top: var(--y); width: var(--w); height: var(--h);
+      border: 2px solid currentColor; color: #145953; background: #52c9bc26;
+    }
+    .mark.blue { color: #164da1; background: #438ff229; }
+    .mark.dashed { border-style: dashed; color: #824300; background: #ffb35326; }
+    .mark b {
+      position: absolute; top: -.68em; right: -.68em; display: grid; place-items: center;
+      width: 1.55em; height: 1.55em; border-radius: 100%; background: #145953; color: white;
+      font-size: .78rem; box-shadow: 0 0 0 2px white;
+    }
+    .mark.blue b { background: #164da1; }
+    .mark.dashed b { background: #824300; }
+    figcaption { margin-top: .6rem; color: var(--muted); font-size: .92rem; }
+    .example-layout { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 1rem; margin-top: .9rem; align-items: start; }
+    .output { padding: .9rem; background: var(--surface); border: 1px solid var(--line); border-radius: .6rem; }
+    .example-layout .output + .output { margin-top: .6rem; }
+    .output h4 { margin: 0 0 .35rem; font-size: 1rem; line-height: 1.3; }
+    .output.good { border-left: 4px solid var(--accent); }
+    .output.review { border-left: 4px solid #966018; }
+    .status-text { display: block; margin-bottom: .25rem; color: var(--muted); font-size: .85rem; font-weight: 650; }
+    .result { margin: .55rem 0 0; padding-left: 1.2rem; }
+    .result li + li { margin-top: .3rem; }
+    .diagram { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.55rem; margin: 1rem 0; padding: 0; list-style: none; }
+    .diagram li { position: relative; padding: .65rem .75rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--tint); }
+    .diagram li + li::before { content: "→" / ""; position: absolute; left: -1.4rem; top: .7rem; font-weight: 700; color: var(--accent); }
+    .diagram strong { display: block; line-height: 1.3; }
+    .diagram span { display: block; margin-top: .2rem; font-size: .9rem; }
+    footer { padding: 1.25rem 0 2rem; }
+    footer ul { margin-bottom: 0; }
+    @media (max-width: 46rem) { .flow { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 40rem) { .example-layout { grid-template-columns: 1fr; } }
+    @media (max-width: 32rem) {
+      .grid, .flow, .diagram { grid-template-columns: 1fr; }
+      .diagram li + li::before { content: "↓" / ""; left: .8rem; top: -1.45rem; }
+    }
+    @media print {
+      body, header { background: #fff; color: #000; }
+      .lead { color: #000; }
+      nav { display: none; }
+      section { break-inside: avoid; }
+      #decisions, #implementation, #hand-test, #worked-examples, #drawing-answers { break-inside: auto; }
+      .tasks li, details { break-inside: avoid; }
+      details::details-content { content-visibility: visible; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <div class="top">
+        <p>InkLayer P&amp;ID Viewer · Review workflow</p>
+        <p class="status">Planned · 3 December 2026</p>
+      </div>
+      <h1>Phase 2 · Answering</h1>
+      <p class="lead">Phase 1 improved the questions reviewers see. Phase 2 improves what happens after they answer, so they can see what each answer means for the study and which changes are safe to accept together.</p>
+    </div>
+  </header>
+  <nav aria-label="On this page">
+    <div class="wrap">
+      <ul>
+        <li><a href="#workflow">Workflow</a></li>
+        <li><a href="#scope">What Phase 2 adds</a></li>
+        <li><a href="#worked-examples">Expected DG-004 output</a></li>
+        <li><a href="#baseline-hx">Review the live DG-004 run</a></li>
+        <li><a href="#drawing-answers">DG-004 answers and evidence</a></li>
+        <li><a href="#examples">DG-010 examples</a></li>
+        <li><a href="#decisions">Design decisions</a></li>
+        <li><a href="#implementation">Implementation plan</a></li>
+        <li><a href="#hand-test">Post-fix checks</a></li>
+        <li><a href="#roadmap">Roadmap</a></li>
+      </ul>
+    </div>
+  </nav>
+  <main class="wrap">
+    <section id="workflow" aria-labelledby="workflow-title">
+      <h2 id="workflow-title">From answer to accepted change</h2>
+      <p class="intro">The app already saves answers, sends them as a batch and presents proposed changes as review cards. Phase 2 builds on that flow.</p>
+      <ol class="flow">
+        <li><strong>1. Answer</strong><p>Use a suggested choice, enter your own answer or mark the question “I don’t know.”</p></li>
+        <li><strong>2. Send</strong><p>Send eligible answers together in one model call. “I don’t know” stays open and uses zero tries.</p></li>
+        <li><strong>3. Review</strong><p>See proposed edits, related cards, validation findings or a reason the answer requires no change.</p></li>
+        <li><strong>4. Decide</strong><p>Accept the changes you want to apply or reject the proposals. The answer stays in the review record.</p></li>
+      </ol>
+      <p class="note">Accepted edits update the reviewed study data. The app flags affected worksheet entries for review.</p>
+    </section>
+    <section id="scope" aria-labelledby="scope-title">
+      <h2 id="scope-title">What Phase 2 adds</h2>
+      <div class="grid">
+        <article>
+          <h3>Faster answers with clear limits</h3>
+          <p>Offer two to four suggested choices plus “Other” and “I don’t know.” Reuse an earlier answer only when it covers the same items or interlocks and source document, within the same data block and operating mode.</p>
+        </article>
+        <article>
+          <h3>Checks for cards that interact</h3>
+          <p>Show “Accept together with” when cards need each other to pass validation. Warn if accepting a combination introduces errors such as assigning one interlock to multiple nodes.</p>
+        </article>
+        <article>
+          <h3>Enough context to propose the right edit</h3>
+          <p>Give the fix-up model a list of tagged equipment on the sheet so it can resolve a named item beyond the question’s local drawing area. Add node fields for level setpoints and overflow level.</p>
+        </article>
+        <article>
+          <h3>Clear outcomes and retries</h3>
+          <p>Keep the answer and give a reason when no change is needed. Suppress rejected proposals until the answer or relevant context changes. After three unresolved tries, the question locks for manual editing.</p>
+        </article>
+      </div>
+      <p class="note">The roadmap also calls for isolating single-card preview errors so one bad preview can’t fail the batch. Stricter schemas for each change type are optional.</p>
+    </section>
+    <section id="baseline-hx" aria-labelledby="baseline-hx-title">
+      <h2 id="baseline-hx-title">Review the live DG-004 run</h2>
+      <ol class="setup">
+        <li>Run DG-004 through the normal viewer with <strong>Harness</strong> selected. When it finishes, capture the new job ID and the generated open questions.</li>
+        <li>Pick questions you can answer from the drawing, an approved source document or information you can verify. If a source is missing, leave the question open and record what evidence would answer it.</li>
+        <li>Use the question topics below to choose the first round. Use the IDs from this new run. After each Send, capture the cards, findings and unresolved outcomes before deciding on the proposals.</li>
+      </ol>
+      <div class="cases">
+        <details open>
+          <summary>HX1 · Interlock assignment</summary>
+          <p>Choose a generated interlock question with a verifiable cause-and-effect answer. If the answer implies a new table row and a node assignment, capture the proposed cards and check whether the viewer identifies the dependency. Record any extra assignment or conflicting card.</p>
+        </details>
+        <details open>
+          <summary>HX2 · Level values and answer scope</summary>
+          <p>Choose a generated level question if you have a verified source. Give the applicable tank tags, operating mode, level values, units and datum. Check whether the cards preserve those details. Compare any follow-up in the same HSD scope and the separate MS question if the run produced them.</p>
+        </details>
+        <details>
+          <summary>HX3 · Answer that confirms the current data</summary>
+          <p>If the run flags a repeated tag, compare the drawing and extracted items. When you can verify that the existing records are already correct, answer accordingly and see whether the viewer records a clear outcome. Choose another verifiable answer if this run has no repeated-tag case.</p>
+        </details>
+        <details>
+          <summary>HX4 · A connection to a distant item</summary>
+          <p>Choose a generated connection question where the actual answer names an identifiable, tagged item outside the local crop. Check whether the model resolves both endpoints. Capture incorrect or unresolved destinations. If you reject an incorrect proposal and retry the same answer, check whether the proposal returns.</p>
+        </details>
+      </div>
+      <div class="grid">
+        <article><h3>Fix in Q2</h3><p>Answer entry and Send eligibility, answer scope and reuse, missing context in a proposal, unsupported answer fields, card dependencies, invalid selections, retries and clear outcomes.</p></article>
+        <article><h3>Record in Review Ideas</h3><p>Drawing extraction gaps, question-generation issues outside answering, broader overlay or navigation changes and worksheet editing or regeneration. Log the drawing, question or item, and observed behavior. <a href="review-ideas.md">Review Ideas</a></p></article>
+      </div>
+      <p class="note"><strong>Close out Q2.</strong> Capture the job ID, the actual question and answer source, batch or card IDs, expected behavior and what happened. Fix Q2 findings and verify them against the real run outputs. If the run offers no verifiable case for a behavior, record that coverage gap separately.</p>
+    </section>
+    <section id="drawing-answers" aria-labelledby="drawing-answers-title">
+      <h2 id="drawing-answers-title">DG-004 answers and drawing evidence</h2>
+      <p class="intro">Start with D2 for a concrete reviewer request based on the actual extraction. The shorter replies for H1, H2 and H17 use the information a reviewer has from the sheet. These cases show how the app handles a precise edit request and answers that still need a supporting document.</p>
+
+      <div class="worked" id="answer-d2">
+        <h3>D2 · Flag the repeated FA-004 tag</h3>
+        <p>In the later DG-004 job ending <code>h20261201t110608z</code>, expand <strong>Helps clarify (3)</strong> at the bottom of <strong>Open questions</strong>. Look for <strong>D2</strong>, the question about the two FA-004 items.</p>
+        <div class="output good">
+          <h4>Answer used in the live run</h4>
+          <p>They’re two different flame arrestors. One is on TK-01 and the other is on TK-05. Keep them separate and flag the FA-004 on TK-05 for a tag check.</p>
+        </div>
+        <div class="example-layout">
+          <figure class="figure">
+            <div class="crop">
+              <img src="phase-2-assets/dg004-fa004-tk01.png" width="532" height="645" alt="First FA-004 is on the roof vent drawn above tank 350-TK-01.">
+              <span class="mark" style="--x:33%;--y:9%;--w:13%;--h:14%" aria-hidden="true"><b>1</b></span>
+            </div>
+            <figcaption><strong>1</strong> FA-004 on the TK-01 roof vent.</figcaption>
+          </figure>
+          <figure class="figure">
+            <div class="crop">
+              <img src="phase-2-assets/dg004-fa004-tk05.png" width="573" height="730" alt="Second FA-004 is on a separate roof vent above tank 350-TK-05.">
+              <span class="mark blue" style="--x:26%;--y:8%;--w:13%;--h:13%" aria-hidden="true"><b>2</b></span>
+            </div>
+            <figcaption><strong>2</strong> FA-004 on the TK-05 roof vent. This is the item to flag.</figcaption>
+          </figure>
+        </div>
+        <p class="note"><strong>What to look for.</strong> A flag card targeting the TK-05 occurrence specifically. Both occurrences should keep their drawn tag and remain separate. If the model flags TK-01, picks both occurrences or proposes changing the tag, capture the card and its drawing highlight.</p>
+        <p class="note"><strong>Live result.</strong> D2 returned one flag for TK-05, with no drops or warnings. The card displayed raw Before and Proposed JSON. The future R2.7 fix will show the full change message in plain language. <a href="review-ideas.md">Review Ideas</a></p>
+      </div>
+
+      <div class="worked" id="answer-d1">
+        <h3>Next test · D1 confirms the two N9 items</h3>
+        <div class="output good">
+          <h4>Answer to enter under Helps clarify</h4>
+          <p>Those are two separate roof nozzles on TK-05. The drawing calls both N9. Keep both records as they are.</p>
+        </div>
+        <p class="note"><strong>What to look for.</strong> The extraction already has two separate N9 records. The Q2 target is a clear “No change needed” outcome that keeps the answer. Capture what the current app shows, including any unresolved outcome or proposed edit.</p>
+        <p class="note"><strong>Live result.</strong> D1 returned a pending flag on N5 and surfaced the confirmation as a validation warning. The nozzles were left separate. Q2 should save this as a no-change outcome. The R2.7 sidebar redesign will define where reviewers find that outcome alongside proposals and decisions. <a href="review-ideas.md">Review Ideas</a></p>
+      </div>
+
+      <div class="worked" id="answer-h1">
+        <h3>H1 · What do I-01 through I-04 actually do?</h3>
+        <div class="output good">
+          <h4>Answer to enter</h4>
+          <p>I can trace I-04 to XV-008 and XV-009 on TK-02. I don’t have the C&amp;E for what triggers it, what those valves do on a trip, or whether anything else stops. Leave that open for the C&amp;E check.</p>
+        </div>
+        <div class="example-layout">
+          <figure class="figure">
+            <div class="crop">
+              <img src="phase-2-assets/dg004-tk02-signals.png" width="659" height="719" alt="TK-02 instrument loops showing I-01 at LI-005 and LI-006, I-03 at PI-016, and I-02 at LSA-003.">
+              <span class="mark" style="--x:7%;--y:7%;--w:48%;--h:44%" aria-hidden="true"><b>1</b></span>
+              <span class="mark blue" style="--x:56%;--y:63%;--w:39%;--h:33%" aria-hidden="true"><b>2</b></span>
+            </div>
+            <figcaption><strong>1</strong> I-01 and the two level indications. <strong>2</strong> PI-016 with I-03 and LSA-003 with I-02. The dashed signal lines identify associations.</figcaption>
+          </figure>
+          <figure class="figure">
+            <div class="crop">
+              <img src="phase-2-assets/dg004-tk02-valves.png" width="608" height="587" alt="TK-02 valve detail showing I-02 and I-03 beside XV-007 and I-04 linked to XV-008 and XV-009.">
+              <span class="mark" style="--x:16%;--y:7%;--w:55%;--h:22%" aria-hidden="true"><b>3</b></span>
+              <span class="mark blue" style="--x:9%;--y:32%;--w:61%;--h:37%" aria-hidden="true"><b>4</b></span>
+            </div>
+            <figcaption><strong>3</strong> I-02/I-03 at XV-007. <strong>4</strong> I-04 at XV-008/009. The “FC” labels indicate fail-closed positions. The cause-and-effect matrix is needed to establish commanded actions.</figcaption>
+          </figure>
+        </div>
+        <p class="note"><strong>What to expect after Send.</strong> The app should retain the drawing associations and leave the logic unresolved. Flag a card for review if it creates a verified interlock row or assigns a trip action solely from these references.</p>
+      </div>
+
+      <div class="worked" id="answer-h2">
+        <h3>H2 · What are the HSD alarm, trip and overflow levels?</h3>
+        <div class="output good">
+          <h4>Answer to enter</h4>
+          <p>TK-02 has the HH, H, L and LL indications on the drawing. I don’t have the setpoint sheet. The 18 m is the tank height, so leave the alarm, trip and overflow levels blank for now.</p>
+        </div>
+        <div class="example-layout">
+          <figure class="figure">
+            <div class="crop">
+              <img src="phase-2-assets/dg004-level-data.png" width="1401" height="264" alt="HSD design data table for 350-TK-01, 02 and 03 lists tank capacity and dimensions, alongside a separate MS table.">
+              <span class="mark" style="--x:4.6%;--y:10.3%;--w:24.7%;--h:81%" aria-hidden="true"><b>1</b></span>
+            </div>
+            <figcaption><strong>1</strong> The HSD block gives capacity and tank dimensions. The 18,000 mm dimension is labeled tank height.</figcaption>
+          </figure>
+          <figure class="figure">
+            <div class="crop">
+              <img src="phase-2-assets/dg004-tk02-signals.png" width="659" height="719" alt="TK-02 radar level indication shows lettered HH, H, L and LL marks beside LI-005 and LI-006.">
+              <span class="mark blue" style="--x:7%;--y:25%;--w:49%;--h:27%" aria-hidden="true"><b>2</b></span>
+              <span class="mark" style="--x:68%;--y:84%;--w:16%;--h:13%" aria-hidden="true"><b>3</b></span>
+            </div>
+            <figcaption><strong>2</strong> HH/H/L/LL labels beside LI-005 and LI-006. <strong>3</strong> HH/LL at LSA-003. These are level labels, with the actual thresholds supplied separately.</figcaption>
+          </figure>
+        </div>
+        <p class="note"><strong>What to expect after Send.</strong> The question should retain the drawing evidence and stay open for values. Flag any proposal that fills in a numeric threshold or uses tank height as the overflow elevation.</p>
+      </div>
+
+      <div class="worked" id="answer-h17">
+        <h3>H17 · Where do the N7 and local manifold drains go?</h3>
+        <div class="output good">
+          <h4>Answer to enter</h4>
+          <p>N7 on TK-02 is the low-point draw-off. The note about OWS is for pump drains. I can’t trace where this draw-off or the nearby manifold drains go from this sheet. Flag the destination for a check against the drain drawing.</p>
+        </div>
+        <div class="example-layout">
+          <figure class="figure">
+            <div class="crop">
+              <img src="phase-2-assets/dg004-tk02-n7-drains.png" width="1501" height="590" alt="TK-02 lower drawing detail shows the N7 draw-off on the left and D and V terminations by the manifold valves on the right.">
+              <span class="mark" style="--x:3.5%;--y:66%;--w:10.4%;--h:15%" aria-hidden="true"><b>1</b></span>
+              <span class="mark blue" style="--x:82.1%;--y:32%;--w:13%;--h:57%" aria-hidden="true"><b>2</b></span>
+            </div>
+            <figcaption><strong>1</strong> N7 and its Note 1 callout. <strong>2</strong> D/V branches and their end symbols near the manifold.</figcaption>
+          </figure>
+          <figure class="figure">
+            <div class="crop">
+              <img src="phase-2-assets/dg004-general-notes-5-6.png" width="1032" height="200" alt="General Notes 5 and 6 specify end caps for drains and OWS routing for pump or casing drains.">
+              <span class="mark dashed" style="--x:1%;--y:34%;--w:94%;--h:64%" aria-hidden="true"><b>3</b></span>
+            </div>
+            <figcaption><strong>3</strong> General Note 6 names an oily water sewer destination for pump and casing drains. General Note 5 immediately above specifies end caps.</figcaption>
+          </figure>
+        </div>
+        <p class="note"><strong>What to expect after Send.</strong> A destination-check flag or a clear unresolved outcome. A new connection needs a source that identifies the actual destination.</p>
+      </div>
+
+      <ol class="diagram" aria-label="Flowchart for reviewing the outcome of each drawing-based answer">
+        <li><strong>Record the drawing evidence</strong><span>Use the visible tags and the notes that apply to the item.</span></li>
+        <li><strong>Name the missing source</strong><span>Cause-and-effect matrix, level schedule or drain documentation.</span></li>
+        <li><strong>Review the outcome</strong><span>Capture any unsupported field, assignment or connection that the app proposes.</span></li>
+      </ol>
+    </section>
+    <section id="worked-examples" aria-labelledby="worked-title">
+      <h2 id="worked-title">What you should see on DG-004</h2>
+      <p class="intro">These mockups pair real Rev B drawing excerpts with proposed Q2 output. Values, card decisions and the example connection are test scenarios.</p>
+
+      <div class="worked">
+        <h3>H2 and H7 · Reuse an HSD level answer within its scope</h3>
+        <figure class="figure">
+          <div class="crop">
+            <img src="phase-2-assets/dg004-level-data.png" width="1401" height="264" alt="DG-004 shows a shared HSD data block for tanks 01 through 03 on the left and a separate MS block for tanks 04 and 05 on the right.">
+            <span class="mark" style="--x:4.6%;--y:10.3%;--w:24.7%;--h:81%" aria-hidden="true"><b>1</b></span>
+            <span class="mark dashed" style="--x:71.5%;--y:10.8%;--w:24.8%;--h:81%" aria-hidden="true"><b>2</b></span>
+          </div>
+          <figcaption><strong>1</strong> HSD block for TK-01 through TK-03. <strong>2</strong> Separate MS block for TK-04 and TK-05. The example level values come from the fixture answer.</figcaption>
+        </figure>
+        <ol class="diagram" aria-label="Flowchart for reusing an answer">
+          <li><strong>Save the H2 answer</strong><span>Capture the source, HSD receipt mode and tanks covered.</span></li>
+          <li><strong>Check the follow-up</strong><span>Compare the need, equipment, source, data block and mode.</span></li>
+          <li><strong>Show the outcome</strong><span>Offer the matched answer or leave the question open.</span></li>
+        </ol>
+        <div class="grid">
+          <div class="output good">
+            <span class="status-text">Matching follow-up · TK-02 · HSD receipt</span>
+            <h4>Earlier answer available from H2</h4>
+            <p>TEST ONLY, DG-004 level schedule fixture. Scope covers TK-01, TK-02 and TK-03.</p>
+            <ul class="result">
+              <li><strong>Cards after Send.</strong> Set N2 high alarm to 12.0 m and overflow elevation to 13.0 m above tank floor.</li>
+              <li><strong>After acceptance.</strong> N2 shows the accepted values and source. Its existing worksheet is flagged for review.</li>
+            </ul>
+          </div>
+          <div class="output review">
+            <span class="status-text">H7 · TK-04 and TK-05 · MS</span>
+            <h4>Answer still needed</h4>
+            <p>The TK-04 and TK-05 question belongs to the MS data block. It stays open and asks for its own level source.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="worked">
+        <h3>H1 · Review two dependent interlock cards</h3>
+        <div class="example-layout">
+          <figure class="figure">
+            <div class="crop">
+              <img src="phase-2-assets/dg004-interlock-i01.png" width="1401" height="639" alt="DG-004 detail of the I-01 interlock diamond beside a dashed signal line to LI-001.">
+              <span class="mark" style="--x:46.3%;--y:32.4%;--w:13.9%;--h:30.5%" aria-hidden="true"><b>1</b></span>
+            </div>
+            <figcaption><strong>1</strong> I-01 as drawn. The fixture supplies the cause-and-effect row and its proposed node assignment.</figcaption>
+          </figure>
+          <div>
+            <div class="output">
+              <span class="status-text">Pending proposals · H1</span>
+              <h4>Review Interlock I-01</h4>
+              <ul class="result">
+                <li><strong>A</strong> Add I-01 to the cause-and-effect table.</li>
+                <li><strong>B</strong> Assign I-01 to N1 · 350-TK-01.</li>
+                <li><strong>C</strong> Also assign I-01 to N2 · 350-TK-02.</li>
+              </ul>
+            </div>
+            <div class="output good"><h4>A + B · Accept together</h4><p>I-01 has one table row and one node assignment.</p></div>
+            <div class="output review"><h4>A + B + C · Duplicate assignment</h4><p>I-01 would be assigned to both N1 and N2. Remove C from the selection to proceed.</p></div>
+          </div>
+        </div>
+        <ol class="diagram" aria-label="Flowchart for checking interlock cards together">
+          <li><strong>Select A and B</strong><span>Preview the table row and node assignment together.</span></li>
+          <li><strong>Try including C</strong><span>The preview identifies the duplicate before saving.</span></li>
+          <li><strong>Apply the clean pair</strong><span>Save A and B in one decision and leave C pending.</span></li>
+        </ol>
+      </div>
+
+      <div class="worked">
+        <h3>HT3 · Resolve a destination outside the question crop</h3>
+        <div class="example-layout">
+          <figure class="figure">
+            <div class="crop">
+              <img src="phase-2-assets/dg004-connection.png" width="1281" height="1051" alt="DG-004 tank area with the TK-02 N7 draw-off at the lower left and tank 350-TK-03 at the upper right.">
+              <span class="mark" style="--x:3.3%;--y:91.9%;--w:5.1%;--h:3.6%" aria-hidden="true"><b>1</b></span>
+              <span class="mark blue" style="--x:62.6%;--y:10.5%;--w:31.7%;--h:29.6%" aria-hidden="true"><b>2</b></span>
+            </div>
+            <figcaption><strong>1</strong> TK-02 N7 draw-off, where the test question is pinned. <strong>2</strong> 350-TK-03, the distant fixture target.</figcaption>
+          </figure>
+          <div>
+            <div class="output">
+              <span class="status-text">Pending change · test fixture</span>
+              <h4>Proposed connection</h4>
+              <ul class="result">
+                <li><strong>From</strong> TK-02 · N7 draw-off</li>
+                <li><strong>To</strong> 350-TK-03</li>
+                <li><strong>Evidence</strong> TEST ONLY reviewer answer, resolved to the tagged item on the sheet.</li>
+              </ul>
+            </div>
+            <div class="output review">
+              <h4>After Reject</h4>
+              <p>The drawing network stays at its baseline. The answer and rejection remain in review history. Sending the same answer again suppresses the same proposed edit.</p>
+            </div>
+          </div>
+        </div>
+        <ol class="diagram" aria-label="Flowchart for proposing a connection to a named item">
+          <li><strong>Pin the question at N7</strong><span>The answer names 350-TK-03 as the fixture target.</span></li>
+          <li><strong>Look up the tag</strong><span>Resolve the target from the sheet-wide equipment list.</span></li>
+          <li><strong>Show the card</strong><span>The reviewer sees both endpoints by name before deciding.</span></li>
+        </ol>
+      </div>
+      <p class="note">See the hand tests for <a href="#ht2">level values and reuse</a>, <a href="#ht4">interlock cards</a> and <a href="#ht3">distant connections</a>.</p>
+    </section>
+    <section id="examples" aria-labelledby="examples-title">
+      <h2 id="examples-title">What the DG-010 test exposed</h2>
+      <details open>
+        <summary>H6 · Two interlock cards need to be accepted together</summary>
+        <p><strong>Observed.</strong> One card added I-10 to the interlock table and another assigned it to node N2. The pair validated together, but the live cards showed no dependency hint. Accepting all six H6 proposals together produced duplicate assignments for I-10 and I-12, with no advance warning.</p>
+        <p><strong>Expected after Q2.</strong> The two I-10 cards point to each other. The reviewer sees a warning when the selected combination would create duplicate assignments.</p>
+      </details>
+      <details open>
+        <summary>H15 · The answer names a pit outside the local drawing area</summary>
+        <p><strong>Observed.</strong> A test answer named 350-PIT-01 as the destination for the gauge drains. The model returned four valid attribute proposals, but the connection stayed unresolved because the pit was outside its local context.</p>
+        <p><strong>Expected after Q2.</strong> The equipment list lets the model resolve 350-PIT-01 by tag and propose a connection for review. The R2 viewer work covers showing both ends of a long connection.</p>
+      </details>
+      <p class="note test-note">DG-010 used invented answers for these checks. The resulting test study must never be issued.</p>
+    </section>
+    <section id="decisions" aria-labelledby="decisions-title">
+      <h2 id="decisions-title">Design decisions to discuss</h2>
+      <p class="intro">These are proposed defaults for Q2. They keep the review workflow usable as the checks get stricter.</p>
+      <div class="grid">
+        <article>
+          <h3>What should Accept together do?</h3>
+          <p>Show the exact cards and apply the selection in one decision. Recheck it on the server before writing. My proposed default is to block newly introduced validation errors, show warnings for review and allow existing unrelated findings to remain in the study. The alternative is an override after the warning. That needs an explicit decision about who can override and how it is recorded.</p>
+        </article>
+        <article>
+          <h3>How should an answer be reused?</h3>
+          <p>Show the matched answer, source and scope in the question. Require a match for the same information need, covered items or interlocks, source revision, data block and mode. If an HSD level answer names only TK-02, it covers only TK-02. If it expressly covers TK-01 through TK-03, it can cover matching level questions for those tanks. The reviewer still sends the answer explicitly.</p>
+        </article>
+        <article>
+          <h3>What counts as an outcome?</h3>
+          <p>“I don’t know” is a saved reviewer response held out of Send. “No change needed” is a processed answer with a reason and no edit to accept. An unresolved answer can be sent again while it has tries left. A dropped or suppressed proposal alone does not resolve the question.</p>
+        </article>
+        <article>
+          <h3>When is an answer ready to send?</h3>
+          <p>Keep the explicit batch Send action. For Q2, keep the current draft save behavior and show clearly which answers are eligible. An explicit Save or Queue button is a separate UX choice from the review-ideas backlog and can be folded in if draft eligibility becomes confusing in the hand test.</p>
+        </article>
+        <article>
+          <h3>How should level values be stored?</h3>
+          <p>Use separate node fields for named level setpoints and physical overflow elevation. Retain values as supplied, with units, any elevation datum and source. The reviewer can accept a field independently. Calculating margins or assigning safeguard credit would require its own verified basis.</p>
+        </article>
+      </div>
+      <p class="note">Keep full drawing navigation, stale findings on decided cards and the broader card layout in R2. Q2 includes the card controls needed to inspect and accept a proposed set.</p>
+    </section>
+    <section id="implementation" aria-labelledby="implementation-title">
+      <h2 id="implementation-title">Implementation plan</h2>
+      <p class="intro">Start with the live DG-004 outputs. Prioritize the Q2 gaps they expose, then use those cases to verify each fix and guard against regressions.</p>
+      <ol class="tasks">
+        <li>
+          <h3>T0 · Capture the actual DG-004 outputs</h3>
+          <p>Save the new job ID, questions, answer sources, batch replies and cards. Record which Q2 behaviors were exercised and which cases are unavailable. Preserve the real cases that exhibit defects so they can be used to verify fixes and, where useful, seed regression tests.</p>
+          <p class="detail"><strong>Done when</strong> each reported gap is traceable to the drawing, question and observed output, and the Q2 work is prioritized. <a href="#baseline-hx">Live run checklist</a></p>
+        </li>
+        <li>
+          <h3>T1 · Answer choices and “I don’t know”</h3>
+          <p>Have question generation return two to four suggested choices. Add “Other” for free text and persist “I don’t know” as an open, unsendable state. Preserve existing answer text and default older questions without choices to the text input. Derive Send eligibility in the server for estimates and batching, then render the same state in the viewer.</p>
+          <p class="detail"><strong>Done when</strong> reload and reseeding preserve the saved response, clearing or replacing it updates eligibility, and failed sends return the try. Update the harness question instructions, <code>review/questions.py</code>, <code>review/store.py</code>, <code>review/api.py</code>, <code>reviewApi.ts</code> and <code>ReviewAccordion.tsx</code>. <a href="#ht1">HT1</a></p>
+        </li>
+        <li>
+          <h3>T2 · Reuse answers within their scope</h3>
+          <p>Store explicit answer scope and provenance alongside the text. Match against the target question’s item or interlock coverage, source, data block and operating mode. Keep the existing answer as the source of the reused answer, and mark a reused response for review if that source changes. For older records with missing scope, keep the saved text and leave reuse to the reviewer.</p>
+          <p class="detail"><strong>Done when</strong> a covered HSD question finds the original answer and the MS, other-document and other-mode cases remain open. Depends on T1’s answer fields. <a href="#ht2">HT2</a></p>
+        </li>
+        <li>
+          <h3>T3 · Extend the context and supported node fields</h3>
+          <p>Include the sheet’s tagged equipment IDs, tags and types in fix-up context and its cost estimate. Use entity IDs for proposed connections. If a tag maps to several items and the answer cannot distinguish them, report an unresolved outcome. Carry level setpoints and overflow elevation through change validation, the accepted node rebuild and worksheet input. Preserve the reviewer’s units, elevation datum where given, source and tank scope.</p>
+          <p class="detail"><strong>Done when</strong> the named DG-004 target is available outside the local crop and accepted N2 values survive rebuild, reload and undo. Use <code>review/fixup.py</code>, <code>review/changes.py</code>, the harness node adapter and step 4 inputs. <a href="#ht2">HT2</a>, <a href="#ht3">HT3</a></p>
+        </li>
+        <li>
+          <h3>T4 · Validate dependent cards and combinations</h3>
+          <p>Use interlock references and affected nodes to find candidate pairs. Compare structured findings by their subjects and check code against one accepted-state snapshot. Preview the exact selected cards. Extend the review API with selection preview and grouped acceptance. Recheck under the existing job lock, stage the accepted cards and rebuilt artifacts together, and preserve the existing review state if the group fails. Record which cards were accepted together so undo can reverse the group consistently.</p>
+          <p class="detail"><strong>Done when</strong> the row and correct assignment apply together, adding a competing assignment is caught, and a stale selection fails before any card is accepted. Cover both an empty C&amp;E table and one with a prior accepted row. Use <code>review/effective.py</code>, <code>review/rebuild.py</code>, <code>review/api.py</code> and <code>ChangeCard.tsx</code>. <a href="#ht4">HT4</a></p>
+        </li>
+        <li>
+          <h3>T5 · Record outcomes and avoid repeat proposals</h3>
+          <p>Add a read-only “No change needed” card with a reason and retain the answer. Resolve the question on a valid no-change-only reply. If the reply mixes it with edits, report the conflicting outcome and leave the edits for review. Snapshot the sent answer and relevant inputs for each proposal. Compare rejected edits using normalized targets and effects, excluding prose and card IDs. Preserve old decisions when their original context is unavailable. Keep the three-try lock for unresolved answers.</p>
+          <p class="detail"><strong>Done when</strong> no-change resolves without an edit, wording alone cannot revive a rejected proposal, and a changed target or answer can be reviewed while tries remain. Uses T1’s answer state. <a href="#ht5">HT5</a>, <a href="#ht6">HT6</a></p>
+        </li>
+        <li>
+          <h3>T6 · Isolate preview failures and verify DG-004</h3>
+          <p>Isolate single-card preview failures as soon as the fix-up preview is touched for T3 or T4. Record which proposal failed and keep the rest of the batch available. Finish with the DG-004 replay hand test and a live check of the connection and interlock cases. Keep per-change-type reply schemas optional.</p>
+          <p class="detail"><strong>Done when</strong> one broken preview leaves valid cards reviewable, targeted agent tests and the viewer review suite pass, and the DG-004 results show which behaviors passed in replay and which passed live. <a href="#ht4">HT4</a>, <a href="#ht7">HT7</a></p>
+        </li>
+      </ol>
+      <p class="note"><strong>Build order.</strong> After T0, T4 can start independently of T1. T2 and T5 build on T1’s answer state. T3 can proceed once the level-field shape is chosen. Run T6’s final verification after the implementation paths converge.</p>
+      <p><strong>Verification order.</strong> For each fix, run targeted tests against the captured behavior, then check the viewer with the actual DG-004 case. Use <code>npm run build</code> and <code>npm run e2e:fast</code> for regressions. Record whether a retest used the original saved reply or a new live reply.</p>
+    </section>
+    <section id="hand-test" aria-labelledby="hand-test-title">
+      <h2 id="hand-test-title">Post-fix checks on DG-004</h2>
+      <p class="note">These are implementation acceptance checks. Start with the <a href="#baseline-hx">live DG-004 review</a>. Use matching real cases and save their outputs for retesting. The fixture examples below illustrate edge cases for regression coverage.</p>
+      <p class="intro">Use HW037-350-E-PR-DG-004 Rev B, a different sheet from the DG-010 answering checks. The saved DG-004 Phase 1 run ending in <code>h20261201t110608z</code> has five tank nodes, 22 review items, no prior answer batches or cards, and a worksheet for N2. Use that run as the baseline for a fresh review copy.</p>
+      <ol class="setup">
+        <li>Open the fresh DG-004 review copy in the viewer and confirm the drawing title and blank answer state. Load the Q2 question fixtures for replay. Leave the original saved questions available for the compatibility check.</li>
+        <li>Locate the questions by topic. The H-numbers below come from the saved run and may change if questions are regenerated.</li>
+        <li>Run HT1 and the normal review checks in the viewer. Use recorded replies wherever a case calls for a specific model outcome. When ready for a paid check, review the Send estimate and run a live batch for the named connection and interlock cases.</li>
+      </ol>
+      <p class="note test-note">Keep fixture sources and answers labeled “TEST ONLY” in the review copy. Use reviewer-verified sources for real study values or routes. Record replay and live results separately so a replay pass can’t be mistaken for live model evidence.</p>
+      <div class="cases">
+        <details id="ht1" open>
+          <summary>HT1 · Choices, custom answers and “I don’t know”</summary>
+          <dl>
+            <dt>What you do</dt>
+            <dd>Open H4, the HSD vent-capacity question. Check the suggested choices, select “I don’t know” and reload the page. On H2, choose “Other,” enter a test answer and check the Send selection.</dd>
+            <dt>What passes</dt>
+            <dd>H4 offers two to four suggested choices, “Other” and “I don’t know.” It stays open and marked after reload, has zero tries and is excluded from Send. H2 retains the custom answer and is eligible to send.</dd>
+          </dl>
+        </details>
+        <details id="ht2" open>
+          <summary>HT2 · HSD answer reuse and tank level fields</summary>
+          <dl>
+            <dt>What you do</dt>
+            <dd>In H2, provide test alarm and trip setpoints and a test overflow elevation with units, a source label and explicit scope for TK-01, TK-02 and TK-03 in HSD receipt mode. Send it and inspect the proposed node edits. Open H7, the equivalent MS question for TK-04 and TK-05. Use a recorded follow-up question for an HSD tank in the same scope, then another with a changed source or operating mode, to check reuse directly.</dd>
+            <dt>What passes</dt>
+            <dd>The proposed fields use the supplied values, units and source. The matching follow-up uses the saved answer. The changed-source or changed-mode question still needs an answer, as does H7. Accept the TK-02 proposal and reload. Its values persist in N2 and the existing worksheet is flagged for review in the study state. Undo the change and verify the prior node values return.</dd>
+          </dl>
+        </details>
+        <details id="ht3" open>
+          <summary>HT3 · Connect a local item to a distant tagged item</summary>
+          <dl>
+            <dt>What you do</dt>
+            <dd>Use H17, the N7 draw-off and manifold drain destination question, if you have a confirmed on-sheet destination outside its local context. For a repeatable fixture, create a drawing-pinned review item on TK-02’s N7 draw-off only. Enter a test-only answer naming 350-TK-03 as the target and replay the matching connection proposal. Confirm the target tag is outside the item’s pinned and one-hop entities.</dd>
+            <dt>What passes</dt>
+            <dd>The proposed connection names the correct source and resolves the exact destination entity. The network stays at its baseline until you decide. Reject the fixture proposal and verify the network stays at baseline after reload. Record whether the exact proposal came from replay or a live batch.</dd>
+          </dl>
+        </details>
+        <details id="ht4" open>
+          <summary>HT4 · Accept a dependent pair and spot an invalid group</summary>
+          <dl>
+            <dt>What you do</dt>
+            <dd>Use H1, the I-01 through I-04 cause-and-effect question. Replay a DG-004 test reply that adds one I-01 table row, assigns it to N1 and separately proposes a conflicting assignment to N2. Inspect the I-01 row with N1 selected, then inspect the selection with N2 added. Accept the clean pair on the review copy.</dd>
+            <dt>What passes</dt>
+            <dd>The card UI identifies the applicable “Accept together with” relationship. The N1 pair passes the interlock check together. Adding N2 shows a duplicate-assignment warning before changes are applied. After accepting the pair and reloading, I-01 has one row and one correct assignment. Undo the group and check that both edits are reversed. Record whether the live model also produced an equivalent dependent pair.</dd>
+          </dl>
+        </details>
+        <details id="ht5" open>
+          <summary>HT5 · Keep the answer when there is no edit</summary>
+          <dl>
+            <dt>What you do</dt>
+            <dd>Open D1, the repeated N9 tag question. Confirm the baseline already represents the two openings separately. Answer that they are separate and both retain the drawn tag. Use a recorded no-change reply for the repeatable check.</dd>
+            <dt>What passes</dt>
+            <dd>A “No change needed” card explains that the current records already match. The answer persists after reload and the two existing items stay separate.</dd>
+          </dl>
+        </details>
+        <details id="ht6" open>
+          <summary>HT6 · Reject a proposal and retry</summary>
+          <dl>
+            <dt>What you do</dt>
+            <dd>Continue with the rejected HT3 proposal. Resend the same answer on the same context using a reply that rewords the same edit. For the lock check, replay unresolved replies until that question reaches three used tries. On a fresh test branch, change the named destination and verify a materially different proposal can appear.</dd>
+            <dt>What passes</dt>
+            <dd>The rejected edit does not reappear and remains in the review record. A genuinely new answer or relevant context can produce a new proposal while tries remain. At three unresolved tries, the question locks and offers manual editing.</dd>
+          </dl>
+        </details>
+        <details id="ht7" open>
+          <summary>HT7 · One bad preview leaves the rest of the batch usable</summary>
+          <dl>
+            <dt>What you do</dt>
+            <dd>Open a DG-004 test batch prepared by the developer with one forced preview error and one valid proposal. Inspect the batch, then review the valid card.</dd>
+            <dt>What passes</dt>
+            <dd>The batch reports which proposal could not be previewed, and the valid card is still available to review. The failure itself applies no changes.</dd>
+          </dl>
+        </details>
+      </div>
+      <p class="note"><strong>Record the result.</strong> For each check, note Pass, Fail or Blocked, the DG-004 job and batch IDs, whether the run was replay or live, and a screenshot or the exact finding text. If the live reply omits the required connection or interlock cards, record the live case as unverified even when its replay passes.</p>
+    </section>
+    <section id="roadmap" aria-labelledby="roadmap-title">
+      <h2 id="roadmap-title">Where Q2 fits</h2>
+      <div class="grid">
+        <article>
+          <h3>Q2 · Answering</h3>
+          <p>The second review-quality phase follows Q1 Questions, completed 3 December 2026. Q3 covers node comparisons, Q4 covers worksheet review and regeneration, and Q5 brings their history together.</p>
+        </article>
+        <article>
+          <h3>R2 · Viewer revamp</h3>
+          <p>The product roadmap’s R2 covers live extraction traces, drawing overlays and an item inspector. Its card UI work includes current validation results on decided cards, plain-language findings and a view that makes distant connections visible.</p>
+        </article>
+      </div>
+      <p class="note">The roadmap snapshot lists both Q2 and R2 as planned and leaves their order open. This explainer uses Q2 as the continuation of Q1.</p>
+    </section>
+  </main>
+  <footer class="wrap">
+    <h3>Project references</h3>
+    <ul>
+      <li><a href="ROADMAP.md">Roadmap and phase status</a></li>
+      <li><a href="superpowers/specs/2026-12-01-question-quality-and-review-design.md">Review workflow decisions</a></li>
+      <li><a href="review-ideas.md">DG-010 findings and follow-up ideas</a></li>
+      <li><a href="superpowers/plans/2026-12-01-phase1-question-quality.md">DG-004 Phase 1 baseline and checks</a></li>
+    </ul>
+  </footer>
+</body>
+</html>

@@ -29,3 +29,24 @@ agent/src/hazop_agent/docs/hazop_samples/*
 
 # Drawings, results, worksheets and chats (PIPELINE_JOBS_DIR)
 data/
+
+
+.env
+# Browser test output
+test-results/
+playwright-report/
+
+# Playwright e2e tmp root (imported jobs, recorded replies), rebuilt by e2e/global-setup.ts
+.e2e-tmp/
+
+# Local tooling and scratch, not part of the app
+.claude/
+.superpowers/
+.render-tools/
+.lavish/pdf-renderer/
+.lavish/tmp-pdf/
+.lavish/*.log
+*.zip
+vite.*.config.mjs
+__pycache__/
+.pytest_cache/

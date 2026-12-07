@@ -1,0 +1,385 @@
+N1 Collection Pit with tank-farm drains TK-01 to TK-05
+page 1
+To collect oily/storm water drained from the TK-01 to TK-05 dykes in the Collection Pit and route it either to 350-PIT-01 (oily) or to the storm water drain (clean), by gravity at atmospheric pressure and ambient temperature.
+
+drain · 16 entities · 2 processes · 16 traced lines
+HAZOP node sheet
+Boundary from
+4"-OWS-006-A25A (line, From TK-01 drain, off-sheet; source drawing not referenced); 4"-OWS-007-A25A (line, From TK-02 drain, off-sheet); 4"-OWS-008-A25A (line, From TK-03 drain, off-sheet); 4"-OWS-009-A25A (line, From TK-04 drain, off-sheet); 4"-OWS-010-A25A (line, From TK-05 drain, off-sheet)
+Boundary to
+6" GV on 6"-OWS-001-A25A (p0-vl-7) (valve, Collection Pit outlet to 350-PIT-01 (N2)); To Storm Water Drain (6"-SWS-001-A25A) (connector, Battery limit; storm drain beyond is out of scope)
+Equipment
+Collection Pit (untagged)
+Design conditions
+Atmospheric (open pit) - UNVERIFIED, no data block · Ambient - UNVERIFIED · UNVERIFIED (pit construction not stated); lines A25A (No data block for Collection Pit; line spec from line numbers)
+Controls
+—
+Interlocks
+—
+Relief devices
+—
+Drain flow into and out of the Collection Pit
+HIGH: p0-vl-6 6" BF to storm drain, p0-vl-7 6" GV to 350-PIT-01; LOW: —
+Collection Pit level
+HIGH: p0-vl-6 diversion to storm, p0-vl-7 route to 350-PIT-01; LOW: —
+Collection Pit pressure (open pit)
+HIGH: Open pit to atmosphere; LOW: Open pit to atmosphere
+Drain water temperature
+HIGH: —; LOW: —
+Oil content of water sent to storm drain
+HIGH: Gas detectors in tank farm (General Note 2, UNVERIFIED location); LOW: —
+Vacuum
+Open pit to atmosphere - vacuum not credible
+Operating modes
+Dyke drainage - oily water to 350-PIT-01, Dyke drainage - clean storm water to SWD
+Utilities (safeguards)
+—
+UNVERIFIED
+Collection Pit dimensions, capacity and construction (no data block), Drawing numbers for the TK-01 to TK-05 drain sources, Gas detector locations (General Note 2)
+Key deviations
+NO Drain flow from TK-01 to TK-05 dykes into the pit
+Dyke drain valves p0-vl-5/10/11/12/13 closed or header/channel blocked. Oily rainwater is retained in the dyke.
+→ consequence to describe · safeguards: Note 12 proximity switch on dyke drain valves
+MORE Drain flow into the pit
+Heavy rainfall, fire water or a tank leak with all dyke drains open.
+→ consequence to describe · safeguards: p0-vl-6, p0-vl-7
+LESS Drain flow into the pit
+Partial blockage of the drain channel by silt or debris.
+REVERSE Backflow from the storm drain through 6"-SWS-001-A25A
+Storm drain surcharged during heavy rain. No check valve is shown.
+OTHER THAN Oily water misrouted to the storm water drain
+p0-vl-6 left open, or opened instead of p0-vl-7, while oil-contaminated dyke water is drained. Oil reaches the storm drain.
+→ consequence to describe · safeguards: Manual valve operation only
+MORE Collection Pit overflow
+Inflow exceeds outlet capacity, or both outlets closed. No level instrument is shown.
+→ consequence to describe · safeguards: p0-vl-6, p0-vl-7
+LESS Collection Pit empty
+Not credible as a hazard: gravity pit with no pump drawing from it.
+MORE Pit pressure
+Not credible: open pit, atmospheric.
+LESS Pit pressure / vacuum
+Not credible: open pit, atmospheric.
+MORE Drain temperature
+Not credible in normal service (no heat source). Only hot drainage from a dyke fire.
+LESS Drain temperature
+Not credible: ambient service, no cold source.
+OTHER THAN Hydrocarbon (MS/HSD/ethanol) in drained water
+Tank leak or spill in the dyke drained as storm water. This creates a flammable layer in the pit and contaminates the storm drain.
+→ consequence to describe · safeguards: Gas detectors (General Note 2, UNVERIFIED)
+AS WELL AS Silt/debris with the drain water
+Debris carried in from the dyke blocks the outlets.
+Justification
+O1 The Collection Pit is a holding entity with its own disposal routes.
+O2 The five TK-01 to TK-05 drain inlets carry the same material to the same pit, so they are grouped whole in this node. The storm water outlet is a single line to an off-page sink.
+G6 This containment pit has disposal routes of its own (storm drain and 350-PIT-01) and serves five storages, so it is its own node.
+R4 The boundary to N2 is at the positive isolation valve p0-vl-7.
+Accept
+Reject
+HAZOP worksheet (15)
+N2 OWS sump pit 350-PIT-01 with remote-area drain header
+page 1
+To receive oily water from the pump houses, TLF area and Collection Pit and hold it in 350-PIT-01 (20 KL) at atmospheric pressure and ambient temperature for pump-out to 350-TK-06.
+
+drain · storage · control-loop · 25 entities · 3 processes · 15 traced lines
+HAZOP node sheet
+Boundary from
+4"-OWS-011-A25A (line, From Ethanol Pump House, off-sheet); 4"-OWS-012-A25A (line, From wagon unloading pump house, off-sheet); 4"-OWS-013-A25A (line, From Tanker Dispatch Pump House, off-sheet); 4"-OWS-005-A25A (line, From TLF area, off-sheet); 6" GV on 6"-OWS-001-A25A (p0-vl-7) (valve, Inlet from Collection Pit (N1))
+Boundary to
+P-13A / P-13B suction (equipment, Vertical sump pumps inside the pit; transfer node N3 starts at the pump suction)
+Equipment
+350-PIT-01
+Design conditions
+FULL LIQUID + 50MM WC (operating ATM) · 65 °C design / AMB operating · RCC underground (350-PIT-01 data block)
+Controls
+L-025 (LT-025 / LI-025)
+Interlocks
+—
+Relief devices
+—
+Inflow from area drains and Collection Pit
+HIGH: LT-025/LI-025, I-10/I-11 pump start (UNVERIFIED logic); LOW: —
+350-PIT-01 level
+HIGH: LT-025/LI-025, I-10/I-11 to P-13A/B (UNVERIFIED), P-13B standby; LOW: LT-025/LI-025, I-10/I-11 pump stop (UNVERIFIED)
+350-PIT-01 pressure / vacuum
+HIGH: N1A-4" to N1F-4" gooseneck vents; LOW: N1A-4" to N1F-4" gooseneck vents
+Pit contents temperature
+HIGH: —; LOW: —
+Pit contents (oily water, flammable vapour)
+HIGH: Gooseneck vents N1A-N1F, Gas detectors (General Note 2, UNVERIFIED); LOW: —
+Vacuum
+N1A-4" to N1F-4" gooseneck vents (p0-ft-13, -14, -16, -17, -18, -19)
+Operating modes
+OWS collection
+Utilities (safeguards)
+Instrument power to LT-025
+UNVERIFIED
+I-10/I-11 logic (no C&E table on sheet), Gas detector locations
+Key deviations
+NO Drain flow into 350-PIT-01
+Area drain valves p0-vl-1 to -4 or header valve p0-vl-8 closed, or the U/G header blocked. Oily water backs up in the pump houses and TLF area.
+MORE Drain flow into 350-PIT-01
+Product spill at TLF or a pump house, fire water, or Collection Pit storm water routed via p0-vl-7.
+→ consequence to describe · safeguards: LT-025/LI-025, I-10/I-11, P-13A/B
+LESS Drain flow into 350-PIT-01
+Partial blockage of the 6"-OWS-005-A25A U/G header.
+REVERSE Backflow up the drain header
+Pit full while pumps are unavailable. Oily water backs up the U/G header to the area drains. No check valve is shown.
+→ consequence to describe · safeguards: LT-025/LI-025
+OTHER THAN Clean storm water routed into PIT-01
+p0-vl-7 opened instead of p0-vl-6 during heavy rain, which overloads the 20 KL pit and the 10 m3/h pumps.
+→ consequence to describe · safeguards: LT-025/LI-025
+MORE 350-PIT-01 level
+Inflow above pump capacity, pump failure, or a closed discharge in N3. The pit overflows underground.
+→ consequence to describe · safeguards: LT-025/LI-025, I-10/I-11 (UNVERIFIED), P-13B standby
+LESS 350-PIT-01 level
+Pump left running, so P-13A/B run dry.
+→ consequence to describe · safeguards: LT-025/LI-025, I-10/I-11 (UNVERIFIED)
+MORE Pit vapour space pressure
+Gooseneck vents blocked during rapid filling. Design is only liquid head + 50 mm WC.
+→ consequence to describe · safeguards: N1A-N1F vents
+LESS Pit vapour space vacuum
+Vents blocked while pumping out.
+→ consequence to describe · safeguards: N1A-N1F vents
+MORE Pit temperature
+Not credible in normal service: no heat source. Hot drainage only in a fire case (design 65 °C).
+LESS Pit temperature
+Not credible: underground ambient service.
+OTHER THAN Volatile product (MS/ethanol) in the pit
+Product spill drained to OWS. This gives a flammable atmosphere in the enclosed pit and at the vents.
+→ consequence to describe · safeguards: Gooseneck vents, Gas detectors (General Note 2, UNVERIFIED)
+AS WELL AS Sludge/silt accumulation
+Silt carried in from the drains blocks the pump suction.
+→ consequence to describe · safeguards: Internal baffles, Pit drain valves p0-vl-24/-25/-26
+Justification
+O1 350-PIT-01 is the holding entity, with its level loop and vents.
+O2 The four remote-area OWS drains share the capped 6"-OWS-005-A25A header to the same pit, so they are taken whole in this node.
+G1 Loop L-025 is kept whole.
+G3 The gooseneck vents and pit drains are auxiliaries of the pit.
+Accept
+Reject
+HAZOP worksheet (13)
+N3 OWS pit pumps P-13A/B transfer to 350-TK-06
+page 1
+To pump oily water from 350-PIT-01 to slop tank 350-TK-06 via 2"-OWS-002-A21A at 10 m3/h, 10.06 m head, ambient temperature, with one pump working and one standby.
+
+control-loop · drain · 38 entities · 3 processes · 19 traced lines
+HAZOP node sheet
+Boundary from
+P-13A / P-13B suction (equipment, Pumps submerged in 350-PIT-01)
+Boundary to
+3" GV p0-vl-9 at 350-TK-06 N1 (valve, Tank inlet nozzle N1); To Storm Water Drain (4"-SWS-002-A25A) (connector, Via NC 2" GV p0-vl-23); D (drain at PG-058 / PG-059) (connector, NC 1/2" drains to OWS)
+Equipment
+P-13A, P-13B
+Design conditions
+UNVERIFIED (rated head 10.06 m; shut-off not shown) · AMB operating (65 °C design per connected vessels) · CS (pump); A21A piping (PUMP-13 A/B data table (clipped))
+Controls
+PB-036 / SS-036 / XL-036 (P-13A start/stop), PB-037 / SS-037 / XL-037 (P-13B start/stop)
+Interlocks
+—
+Relief devices
+—
+P-13A/B discharge flow to 350-TK-06
+HIGH: LT-026/LI-026 with I-10/I-11 (UNVERIFIED), Pump capacity 10 m3/h; LOW: XL-036/XL-037, PG-058/PG-059, LI-025, Standby pump
+P-13A/B discharge pressure
+HIGH: PG-058, PG-059; LOW: PG-058, PG-059
+Operating modes
+Pit pump-out to slop tank, Diversion to storm water drain (NC valve)
+Utilities (safeguards)
+Electrical power to P-13A/B motors
+UNVERIFIED
+P-13A/B shut-off pressure, I-10/I-11/I-12 functions (no C&E table)
+Key deviations
+NO Flow from 350-PIT-01 to 350-TK-06
+Running pump trips or is not started, or p0-vl-14/-18, p0-vl-22 or p0-vl-9 is closed. The pit overflows.
+→ consequence to describe · safeguards: XL-036/037, LI-025, PG-058/059, Standby pump
+MORE Flow to 350-TK-06
+Both P-13A and P-13B running (D4), which fills 350-TK-06 faster than expected.
+→ consequence to describe · safeguards: LT-026/LI-026, I-10/I-11 (UNVERIFIED)
+LESS Flow to 350-TK-06
+Worn impeller, partly closed valve, or silt at the suction.
+→ consequence to describe · safeguards: PG-058/059, LI-025
+REVERSE Backflow through standby pump or from 350-TK-06
+Standby pump backflows from the common header, or the tank siphons back via the N1 dip pipe after the pump stops.
+→ consequence to describe · safeguards: Check valves p0-vl-15, p0-vl-19
+OTHER THAN Oily water misrouted to the storm water drain
+NC 2" GV p0-vl-23 opened or passing. Oily water discharges via 4"-SWS-002-A25A to the storm drain. Wrong pump selected by SS-036/037 is also credible.
+→ consequence to describe · safeguards: p0-vl-23 NC status (administrative)
+MORE Discharge pressure
+Deadheading against a closed p0-vl-22 or p0-vl-9. The pump overheats. No PSV is shown; shut-off head is low.
+→ consequence to describe · safeguards: PG-058/059
+LESS Discharge pressure
+Low pit level or loss of prime, or a leak at the PG drain valves p0-vl-17/-21.
+→ consequence to describe · safeguards: PG-058/059, LI-025
+Justification
+O3 The pump transfer has its own local/remote controls and interlocks I-10/I-11/I-12.
+R2 The node owns the pump suction in the pit.
+D4 A/B spares are studied in one node: both running, wrong pump selected, standby backflow.
+R4 The node ends at the tank inlet valve p0-vl-9 and the NC diversion valve to the SWD connector.
+G2 I-10/I-11/I-12 act on the P-13A/B motors, so they are assigned here (no C&E row refs exist).
+Accept
+Reject
+HAZOP worksheet (7)
+N4 Slop tank 350-TK-06
+page 1
+To store slop/oily water in the horizontal above-ground tank 350-TK-06 (80 KL) at atmospheric pressure and ambient temperature.
+
+storage · control-loop · 20 entities · 2 processes · 1 traced line
+HAZOP node sheet
+Boundary from
+N1 (3" GV p0-vl-9) (nozzle, OWS inlet from N3); N6 (nozzle, Recirculation return from N5 via 2"-SLP-008-A21A)
+Boundary to
+N2 (3" GV p0-vl-30) (nozzle, Outlet with vortex breaker to slop pump suction (N5))
+Equipment
+350-TK-06
+Design conditions
+FULL LIQUID + 0.51 kg/cm2g (operating ATM) · 65 °C design / AMB operating · UNVERIFIED (not given in data block) (350-TK-06 data block)
+Controls
+L-026 (LT-026 / LI-026)
+Interlocks
+—
+Relief devices
+—
+350-TK-06 level
+HIGH: LT-026/LI-026, I-10 (UNVERIFIED stop of P-13A/B), Dip hatch N4; LOW: LT-026/LI-026, I-11 (UNVERIFIED stop of P-14A/B), Vortex breaker at N2
+350-TK-06 vapour space pressure / vacuum
+HIGH: N5 4" gooseneck vent; LOW: N5 4" gooseneck vent
+Slop temperature
+HIGH: —; LOW: —
+Slop composition (water / volatile hydrocarbon)
+HIGH: N3 bottom drain, Gas detectors (General Note 2, UNVERIFIED); LOW: —
+Flow through tank nozzles / dip pipes
+HIGH: LT-026/LI-026; LOW: LT-026/LI-026
+Vacuum
+N5 4" gooseneck open vent (p0-ft-7); no PVRV or flame arrestor shown
+Operating modes
+Slop receipt, Slop storage, Recirculation
+Utilities (safeguards)
+Instrument power to LT-026
+UNVERIFIED
+350-TK-06 MOC, I-10/I-11 logic, Gas detector locations
+Key deviations
+MORE 350-TK-06 overfill
+P-13A/B continue pumping (or both run), or recirculation from P-14 continues while tanker loading is stopped. No independent high-high trip is shown.
+→ consequence to describe · safeguards: LT-026/LI-026, I-10 (UNVERIFIED)
+LESS 350-TK-06 low level
+P-14A/B pump the tank down to the outlet, leading to vortexing and dry running.
+→ consequence to describe · safeguards: LT-026/LI-026, I-11 (UNVERIFIED), Vortex breaker p0-ft-24
+MORE Vapour space overpressure
+N5 vent blocked while P-13A/B (10.06 m head) or P-14 recirculation fill the tank. Design is only liquid + 0.51 kg/cm2g on a flat-ended horizontal tank (V7).
+→ consequence to describe · safeguards: N5 gooseneck vent
+LESS Vacuum in 350-TK-06
+N5 vent blocked while P-14A/B pump out. The flat ends may collapse.
+→ consequence to describe · safeguards: N5 gooseneck vent
+MORE Slop temperature
+Not credible in normal service: no heat source, ambient storage (design 65 °C). Only external fire or solar gain.
+LESS Slop temperature
+Not credible: ambient storage, no cold source.
+OTHER THAN Volatile product (MS/ethanol) in slop
+A product spill drained to OWS reaches the tank. Flammable vapour is released at the open vent.
+→ consequence to describe · safeguards: Gas detectors (General Note 2, UNVERIFIED)
+AS WELL AS Free water / sludge in slop
+Water settles out and sludge builds up, so water-rich slop is loaded to the tanker.
+→ consequence to describe · safeguards: N3 bottom nozzle, Manholes M1/M2
+NO Flow in/out of tank nozzles
+Inlet/outlet isolation closed; studied as transfer deviations in N3 and N5.
+→ consequence to describe · safeguards: LT-026/LI-026
+MORE Inflow via N1/N6
+Both P-13 pumps running plus recirculation via N6; leads to level MORE.
+→ consequence to describe · safeguards: LT-026/LI-026
+LESS Inflow via N1
+Restricted inlet; no hazard to the tank itself.
+REVERSE Siphon back through N1 dip pipe
+The dip pipe siphons back to 350-PIT-01 when P-13 stops; studied in N3.
+→ consequence to describe · safeguards: Check valves p0-vl-15/-19
+Justification
+O1 350-TK-06 is the holding entity, with its level loop, vent, manholes and nozzles.
+G1 Loop L-026 is kept whole.
+R2 The boundary to the slop transfer is at outlet nozzle N2 / first valve p0-vl-30.
+R4 Inlet boundaries are at nozzle N1 (p0-vl-9) and nozzle N6.
+Accept
+Reject
+HAZOP worksheet (13)
+N5 Slop pumps P-14A/B transfer to tanker loading and recirculation
+page 1
+To pump slop from 350-TK-06 through Y-strainers to the road tanker loading point, or back to the tank via 2"-SLP-008-A21A, at 10 m3/h, 12.04 m head, ambient temperature, with one pump working and one standby.
+
+transfer · unloading · control-loop · relief-safety · 45 entities · 7 processes · 44 traced lines
+HAZOP node sheet
+Boundary from
+350-TK-06 N2 / 3" GV p0-vl-30 (valve, Tank outlet; suction owned by this node (R2))
+Boundary to
+Flexible hose p0-ft-32 at road tanker (other, Tanker loading point); 350-TK-06 N6 (nozzle, Recirculation return via 2" globe p0-vl-27 and 2"-SLP-008-A21A)
+Equipment
+P-14A, P-14B, Road tanker (untagged), ES-09
+Design conditions
+UNVERIFIED (rated head 12.04 m; shut-off not shown) · AMB operating (65 °C design per 350-TK-06) · CS (pump); A21A piping (PUMP-14 A/B data table)
+Controls
+PB-038 / SS-038 / XL-038 (P-14A start/stop), PB-039 / SS-039 / XL-039 (P-14B start/stop), ES-09 tanker earthing relay
+Interlocks
+—
+Relief devices
+—
+Slop flow to tanker / recirculation
+HIGH: Pump capacity 10 m3/h, PB-038/PB-039 local stop; LOW: LT-026/LI-026 with I-11 (UNVERIFIED), XL-038/XL-039, PG-060/PG-061
+P-14A/B discharge pressure and Y-strainer differential pressure
+HIGH: PG-060, PG-061; LOW: PG-060, PG-061, Vortex breaker p0-ft-24
+Road tanker compartment level
+HIGH: PB-038/PB-039 local stop (operator); LOW: —
+Slop temperature in pumps/hose
+HIGH: PG-060/061 (indirect, deadhead detection); LOW: —
+Slop loaded to tanker
+HIGH: —; LOW: —
+Static charge during tanker loading
+HIGH: ES-09 with I-11 loading permissive, Note 8 direct earthing, Note 9 flange earthing jumpers; LOW: —
+Operating modes
+Tanker loading, Recirculation to 350-TK-06
+Utilities (safeguards)
+Electrical power to P-14A/B motors, Earthing system (ES-09)
+UNVERIFIED
+P-14A/B shut-off pressure, Whether ES-09/I-11 also inhibits P-14A (only drawn at XL-039)
+Key deviations
+NO Flow from 350-TK-06 to tanker
+p0-vl-30/-31/-36 closed, Y-strainer blocked, low tank level, p0-vl-29 closed, or ES-09 permissive not made.
+→ consequence to describe · safeguards: LI-026, I-11 (UNVERIFIED), XL-038/039, PG-060/061
+MORE Flow to tanker
+Both P-14A and P-14B running (D4). The tanker fills faster than expected. No flow meter or totaliser is shown.
+→ consequence to describe · safeguards: PB-038/039
+LESS Flow to tanker
+Y-strainer p0-ft-25/p0-ft-28 partly clogged, recirculation globe p0-vl-27 open too far, or undersized 2" suction valve p0-vl-36 on P-14B.
+→ consequence to describe · safeguards: PG-060/061
+REVERSE Backflow through standby pump or from tanker
+Standby pump backflows from the common header, or the tanker drains back through the hose when pumps stop.
+→ consequence to describe · safeguards: Check valves p0-vl-34, p0-vl-39
+OTHER THAN Slop misrouted
+NC 3" drain p0-vl-28 opened, causing a spill at the loading area. Or loading proceeds with recirculation left open, or recirculation is selected with the hose connected.
+→ consequence to describe · safeguards: End cap p0-ft-20 (Note 10), p0-vl-28 NC
+MORE Discharge pressure / deadhead
+p0-vl-29 and p0-vl-27 both closed with the pump running. No PSV or minimum-flow protection is shown.
+→ consequence to describe · safeguards: PG-060/061
+MORE Y-strainer differential pressure
+Sludge from slop clogs the strainer. No DPI is shown; only discharge PGs.
+→ consequence to describe · safeguards: PG-060/061 (indirect)
+LESS Suction / discharge pressure
+Low tank level, vortexing or a clogged strainer causes cavitation.
+→ consequence to describe · safeguards: Vortex breaker p0-ft-24, PG-060/061, LI-026
+MORE Road tanker overfill
+Pump not stopped in time; no tanker high-level or batch control is shown. Slop spills at the TLF.
+→ consequence to describe · safeguards: PB-038/039
+LESS Road tanker underfilled
+Not credible as a safety hazard (commercial only).
+MORE Slop temperature in pump
+Prolonged deadhead heats the casing; otherwise not credible (no heat source, ambient).
+→ consequence to describe · safeguards: PG-060/061
+LESS Slop temperature
+Not credible: ambient service.
+OTHER THAN Wrong material loaded
+Water-rich bottoms or volatile product loaded, or the tanker contains incompatible residue.
+MORE Static accumulation at tanker
+Tanker not earthed during loading.
+→ consequence to describe · safeguards: ES-09, I-11, Note 8, Note 9
+Justification
+O3 The pump transfer has its own controls and the earthing interlock.
+R2 The node owns the suction from TK-06 nozzle N2 / p0-vl-30, including the Y-strainers.
+G3 The recirculation line p0-vl-27 / 2"-SLP-008-A21A stays with the pumps.
+D4 A/B spares are studied in one node.
+O2 The single tanker loading outlet stays in this node up to the hose.
