@@ -160,3 +160,45 @@ def test_trace_page_skips_autocad_shx_lettering():
     net = trace_page(page, 0, [], [])
     assert len(net['spans']) == 1
     assert net['spans'][0]['points'][0]['y'] == 0.5
+
+
+def test_a_page_the_tracer_cannot_handle_is_skipped_not_fatal(monkeypatch):
+    from hazop_agent.pipeline import network
+
+    def fake_trace(page, index, entities, text_items):
+        if index == 1:
+            raise IndexError('list index out of range')
+        return {'pageIndex': index, 'links': [], 'spans': [], 'pipes': [], 'contacts': [],
+                'diagnostics': {'spans': 2, 'pipes': 1, 'spansWithFlow': 1}}
+
+    monkeypatch.setattr(network, 'trace_page', fake_trace)
+    step1 = {'fileName': 'x.pdf', 'pages': [{'pageIndex': i, 'entities': [], 'textItems': []} for i in range(3)]}
+    result = network.trace_document([None, None, None], step1)
+    assert [p['pageIndex'] for p in result['pages']] == [0, 2]
+    assert result['failedPages'] == [{'pageIndex': 1, 'error': 'IndexError: list index out of range'}]
+    assert result['totals'] == {'spans': 4, 'pipes': 2, 'spansWithFlow': 2}
+
+
+def test_a_stub_shorter_than_the_snap_distance_is_a_dead_end_not_a_crash():
+    # Cut down from a real sheet (page 7 of a merged P&ID) that crashed with IndexError.
+    # The 2.3 pt horizontal stub at y 279 is kept because it reaches the tank's box, but
+    # both its ends snap to ONE vertex, so that vertex's two entries are the same piece.
+    W, H = 1684.0, 1191.0
+
+    def stroke(o, c, lo, hi):
+        return {'o': o, 'c': c, 'lo': lo, 'hi': hi, 'w': 0.72, 'red': False, 'symbol': False, 'path': None}
+
+    straight = [
+        stroke('V', 945.76, 390.52, 391.72),
+        stroke('V', 945.76, 392.92, 394.12),
+        stroke('V', 947.56, 1064.56, 1069.36),
+        stroke('V', 948.16, 265.48, 268.48),
+        stroke('V', 946.72, 276.16, 280.72),
+        stroke('H', 279.16, 948.52, 950.80),
+    ]
+    triangles = [{'pts': [(946.60, 597.64), (943.84, 597.64), (945.16, 605.80)], 'filled': True}]
+    box = {'x': 0.5682, 'y': 0.19712, 'width': 0.0615867, 'height': 0.0336}
+    tank = {'id': 'eq-1', 'category': 'equipment', 'tag': 'T-1113', 'type': 'dosing tank', 'bbox': box, 'symbolBbox': box, 'attributes': []}
+
+    net = build_network(0, W, H, straight, [], triangles, [tank], [], [])
+    assert net['spans']  # traced, with the stub as a span of its own

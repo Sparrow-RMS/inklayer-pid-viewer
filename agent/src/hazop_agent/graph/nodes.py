@@ -226,6 +226,9 @@ async def trace(state: HazopState):
         'step_status': {'network': status},
         'summaries': {'network': result['totals']},
         'upstream_changed': state.get('upstream_changed', False) or changed,
+        # A page the tracer could not handle is skipped, not fatal: the later steps read it without traced pipes.
+        'issues': [{'step': 'network', 'page': f['pageIndex'], 'problem': f"pipe tracing skipped on this page ({f['error']}); "
+                    'nodes there are drawn from the model\'s own reading'} for f in result.get('failedPages', [])],
     }
 
 

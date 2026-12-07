@@ -27,12 +27,15 @@ across the whole page with no model:
 Pure apart from `trace_page`, which reads the PDF page. Coordinates in the
 output are page fractions, top-left origin, like everything else.
 """
+import logging
 import math
 import re
 from collections import defaultdict
 
 from .dsu import DisjointSet
 from .pdf import _normalizer
+
+log = logging.getLogger(__name__)
 
 # Stroke widths (pt) of pipes on the sheets seen so far: 0.48 normal, 0.72 revised.
 PIPE_WIDTHS = (0.48, 0.72)
@@ -715,8 +718,11 @@ def build_network(page_index, W, H, straight, diagonals, triangles, entities, te
             v = vertex_of[(n, 1 if direction else 0)]
             cur = n
             while not is_stop(v):
-                nxt = [(w, m) for w, m in adj[v] if m != cur][0]
-                if nxt[1] in seen:
+                # Normally the vertex's other piece. A piece whose two ends snapped
+                # to the same vertex (a short looped stroke) is both of that
+                # vertex's entries, so there is no other piece: a dead end.
+                nxt = next(((w, m) for w, m in adj[v] if m != cur), None)
+                if nxt is None or nxt[1] in seen:
                     break
                 seen.add(nxt[1])
                 if direction:
@@ -916,15 +922,25 @@ def build_network(page_index, W, H, straight, diagonals, triangles, entities, te
 # ──────────────────────────────────────────────── document, prompts, nodes
 
 def trace_document(doc, step1_result):
-    """The network for every page step 1 extracted. Free and deterministic."""
-    pages = []
+    """The network for every page step 1 extracted. Free and deterministic.
+
+    The trace is a hint, not a requirement: a page whose drawn geometry the
+    tracer can't handle is left out (with the reason in `failedPages`) rather
+    than stopping the run. Every reader of the network already treats a page
+    without one as "not traced" and falls back to the model's own reading."""
+    pages, failed = [], []
     for page in step1_result['pages']:
         i = page['pageIndex']
-        pages.append(trace_page(doc[i], i, page['entities'], page['textItems']))
+        try:
+            pages.append(trace_page(doc[i], i, page['entities'], page['textItems']))
+        except Exception as err:  # noqa: BLE001 — one odd drawing must not cost the whole run
+            log.warning('network trace of page %d failed; continuing without it', i, exc_info=True)
+            failed.append({'pageIndex': i, 'error': f'{type(err).__name__}: {err}'})
     return {
         'step': 'network',
         'fileName': step1_result['fileName'],
         'pages': pages,
+        'failedPages': failed,
         'totals': {k: sum(p['diagnostics'][k] for p in pages) for k in ('spans', 'pipes', 'spansWithFlow')},
     }
 

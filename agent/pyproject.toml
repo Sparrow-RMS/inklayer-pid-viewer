@@ -27,6 +27,7 @@ dependencies = [
 
 [project.scripts]
 hazop-agent = "hazop_agent.cli:main"
+hazop-survey = "hazop_agent.survey.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.10.6,<0.11.0"]

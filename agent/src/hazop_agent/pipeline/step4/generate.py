@@ -75,8 +75,10 @@ def node_inputs(job_id, node, page_index, pdf=None):
         text_part('C&E / interlock table (rows assigned to this node: '
                   + (', '.join(hazop.get('interlockRefs') or []) or 'none') + '):\n' + format_interlocks(sheet['interlockTable'])),
     ]
-    if jobs.has_artifact(job_id, 'step1-network'):
-        network = _page(jobs.read_artifact(job_id, 'step1-network'), page_index)
+    # A page the tracer could not handle has no network (network.trace_document): no links, then.
+    network = (next((p for p in jobs.read_artifact(job_id, 'step1-network')['pages'] if p['pageIndex'] == page_index), None)
+               if jobs.has_artifact(job_id, 'step1-network') else None)
+    if network:
         links = [link for link in network['links'] if {link['from'], link['to'], *link['via']} & mine]
         parts.append(text_part('Pipe links traced from the drawing through this node (-> is the flow direction where drawn):\n'
                                + format_links({'links': links}, entities)))
