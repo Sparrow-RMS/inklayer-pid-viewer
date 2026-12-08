@@ -1,0 +1,315 @@
+/* Cells that can carry pins: the pins are absolutely placed inside, so they scroll with the table. */
+.hazop-table [data-anchor] {
+  position: relative;
+}
+
+.hazop-table [data-anchor][data-cm] {
+  background-color: rgba(59, 130, 246, 0.12);
+  box-shadow: inset 0 0 0 2px rgba(59, 130, 246, 0.55);
+}
+
+.hazop-table-wrap[data-moving] [data-anchor] {
+  cursor: crosshair;
+}
+
+.cm-pins {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: flex;
+}
+
+.hazop-ws .cm-pin {
+  display: grid;
+  padding: 2px;
+  border: 0;
+  border-radius: 50% 50% 50% 0;
+  background: #1c1c1e;
+  cursor: pointer;
+}
+
+.hazop-ws .cm-pin + .cm-pin {
+  margin-left: -6px;
+}
+
+.hazop-ws .cm-pin.cm-resolved {
+  opacity: 0.5;
+}
+
+.hazop-ws .cm-toggle {
+  position: sticky;
+  bottom: 8px;
+  left: 8px;
+  margin: 8px;
+  background: var(--ws-bg);
+}
+
+/* Popovers sit above the worksheet (z-index 20) and are dark in both themes. */
+.cm-pop {
+  position: fixed;
+  z-index: 60;
+  box-sizing: border-box;
+  width: 340px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #1c1c1e;
+  color: #f2f2f5;
+  font: 13px/1.4 system-ui, sans-serif;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45);
+}
+
+.cm-pop button,
+.cm-pop textarea {
+  font: inherit;
+  color: inherit;
+}
+
+.cm-av {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.cm-card .cm-av,
+.cm-preview .cm-av {
+  width: 28px;
+  height: 28px;
+  font-size: 11px;
+}
+
+.cm-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cm-time {
+  color: #8e8e93;
+  font-size: 12px;
+}
+
+.cm-spacer {
+  flex: 1;
+}
+
+.cm-body {
+  margin: 6px 0 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cm-preview {
+  pointer-events: none;
+  width: 280px;
+}
+
+.cm-card {
+  max-height: min(70vh, 480px);
+  overflow: auto;
+}
+
+.cm-pop .cm-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.cm-pop .cm-icon:hover:not(:disabled) {
+  background: #3a3a3c;
+}
+
+.cm-pop button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.cm-menu-wrap {
+  position: relative;
+}
+
+.cm-menu {
+  position: absolute;
+  top: 32px;
+  right: 0;
+  z-index: 1;
+  color: #f2f2f5;
+  font: 13px/1.4 system-ui, sans-serif;
+  display: flex;
+  flex-direction: column;
+  min-width: 150px;
+  padding: 6px;
+  border-radius: 12px;
+  background: #2c2c2e;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+.cm-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cm-menu button:hover {
+  background: #3a3a3c;
+}
+
+.cm-menu .cm-danger {
+  color: #ff7b7b;
+}
+
+.cm-reply,
+.cm-edit textarea,
+.cm-composer textarea {
+  border-radius: 10px;
+  background: #2c2c2e;
+}
+
+.cm-reply {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 6px 6px 6px 10px;
+  margin-top: 4px;
+}
+
+.cm-pop textarea {
+  flex: 1;
+  width: 100%;
+  box-sizing: border-box;
+  resize: none;
+  border: 0;
+  padding: 6px 8px;
+  outline: none;
+}
+
+.cm-reply textarea {
+  padding: 4px 0;
+  background: transparent;
+}
+
+.cm-composer textarea:focus,
+.cm-edit textarea:focus {
+  box-shadow: 0 0 0 1px #3b82f6;
+}
+
+.cm-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.cm-row button {
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: #3a3a3c;
+  cursor: pointer;
+}
+
+.cm-row .cm-primary {
+  background: #3b82f6;
+}
+
+.cm-quote {
+  color: #9a9aa3;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.cm-quotes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 96px;
+  margin-bottom: 8px;
+  overflow: auto;
+}
+
+.cm-chip {
+  display: inline-block;
+  margin: 8px 0;
+  padding: 3px 10px;
+  border-radius: 8px;
+  background: #1e2c46;
+  color: #7db3ff;
+}
+
+.cm-foot {
+  display: flex;
+  align-items: center;
+}
+
+.cm-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.cm-send:not(:disabled) {
+  color: #3b82f6;
+}
+
+.cm-error {
+  margin-top: 8px;
+  color: #ff7b7b;
+  font-size: 12px;
+}
+
+.cm-bubble {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.cm-hint {
+  top: auto;
+  bottom: 24px;
+  left: 50%;
+  width: auto;
+  transform: translateX(-50%);
+}
+
+.cm-comment + .cm-comment {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #333336;
+}
+
+/* Delete-thread confirmation: replaces the browser's confirm() box. */
+.cm-modal-backdrop { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; background: rgba(10, 12, 20, 0.5); }
+.cm-modal { box-sizing: border-box; width: min(380px, calc(100vw - 32px)); padding: 20px 22px; border-radius: 14px; background: #1c1c1e; color: #f2f2f5; font: 13px/1.5 system-ui, sans-serif; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55); }
+.cm-modal h3 { margin: 0 0 6px; font-size: 16px; }
+.cm-modal p { margin: 0 0 16px; color: #b9b9c2; }
+.cm-modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.cm-modal-actions button { border: 0; border-radius: 8px; padding: 8px 14px; font: inherit; font-weight: 600; cursor: pointer; background: #2c2c30; color: #f2f2f5; }
+.cm-modal-actions .cm-modal-danger { background: #e5484d; color: #fff; }
+
+/* The actions menu lives on <body>, so the scrolling thread card can't clip or stretch it. */
+.cm-menu-scrim { position: fixed; inset: 0; z-index: 69; }
+.cm-menu.cm-menu-fixed { position: fixed; right: auto; z-index: 70; width: 160px; box-sizing: border-box; }
+.cm-menu button { color: inherit; font: inherit; }

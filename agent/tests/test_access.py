@@ -84,3 +84,11 @@ def test_the_real_server_checks_keys_and_documents_them(keys):
     schema = client.get('/agent/openapi.json').json()
     assert set(schema['components']['securitySchemes']) == {'bearer', 'apiKey'}
     assert 'application/pdf' in schema['paths']['/agent/run']['post']['requestBody']['content']
+
+
+def test_x_api_key_is_read_before_the_bearer_token(keys):
+    # Authorization: Bearer carries the user's session token; the app key must still be found.
+    client = small_app()
+    assert client.get('/agent/thing', headers={'X-API-Key': 'key-one', 'Authorization': 'Bearer some-session-jwt'}).status_code == 200
+    assert client.get('/agent/thing', headers={'X-API-Key': 'wrong', 'Authorization': 'Bearer key-one'}).status_code == 401
+    assert client.get('/agent/thing', headers={'Authorization': 'Bearer key-one'}).status_code == 200

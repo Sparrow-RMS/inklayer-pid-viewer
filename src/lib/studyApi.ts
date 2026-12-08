@@ -4,7 +4,7 @@
  * for before it starts, attached to the open drawing, and the readiness
  * checklist built from them.
  */
-import { agentFetch, agentUrl } from './agentClient'
+import { agentError, agentFetch, agentUrl } from './agentClient'
 
 const HAZOP_API = import.meta.env.VITE_HAZOP_API_URL || agentUrl('/agent/hazop')
 
@@ -55,9 +55,7 @@ export const ACCEPTED_FILES = '.pdf,.xlsx,.xls,.xlsm,.csv,.docx,.doc,.txt,.png,.
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await agentFetch(`${HAZOP_API}${path}`, init)
   if (!response.ok) {
-    const body = await response.json().catch(() => null)
-    const detail = typeof body?.detail === 'string' ? body.detail : body?.detail?.[0]?.msg
-    throw new Error(detail || `Study package request failed (${response.status})`)
+    throw new Error(await agentError(response, 'Study package request failed'))
   }
   return (response.status === 204 ? undefined : await response.json()) as T
 }

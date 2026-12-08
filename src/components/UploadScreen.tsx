@@ -1,5 +1,6 @@
 import { useRef, useState, type DragEvent } from 'react'
 import type { SavedDrawing } from '../lib/libraryApi'
+import { DENIED, useRole } from '../lib/role'
 import RecentDrawings from './RecentDrawings'
 import './UploadScreen.css'
 
@@ -29,12 +30,13 @@ export interface UploadScreenProps {
 export default function UploadScreen({ onFile, onOpenSaved, openingSaved = null, openSavedError = null, onManageBots }: UploadScreenProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
+  const { isAdmin } = useRole()
 
   const onDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault()
     setDragging(false)
     const file = e.dataTransfer.files[0]
-    if (file) onFile(file)
+    if (file && isAdmin) onFile(file)
   }
 
   return (
@@ -48,11 +50,13 @@ export default function UploadScreen({ onFile, onOpenSaved, openingSaved = null,
         </header>
 
         <div
+          aria-disabled={!isAdmin}
+          title={isAdmin ? undefined : DENIED}
           className={`upload-dropzone${dragging ? ' dragging' : ''}`}
-          onClick={() => inputRef.current?.click()}
+          onClick={() => isAdmin && inputRef.current?.click()}
           onDragEnter={() => setDragging(true)}
           onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false) }}
-          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); inputRef.current?.click() } }}
+          onKeyDown={(e) => { if (isAdmin && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); inputRef.current?.click() } }}
           role="button"
           tabIndex={0}
         >
@@ -63,7 +67,7 @@ export default function UploadScreen({ onFile, onOpenSaved, openingSaved = null,
           </div>
           <strong>{dragging ? 'Release to open' : 'Drag & drop your P&ID here'}</strong>
           <span className="upload-hint">or <u>browse your files</u> · PDF only</span>
-          <button className="upload-button" onClick={(e) => { e.stopPropagation(); inputRef.current?.click() }} type="button">
+          <button className="upload-button" disabled={!isAdmin} title={isAdmin ? undefined : DENIED} onClick={(e) => { e.stopPropagation(); inputRef.current?.click() }} type="button">
             <Icon name="folder_open" />Choose PDF
           </button>
         </div>

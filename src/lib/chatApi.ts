@@ -2,7 +2,7 @@
 // drawing's thread id is its study / job id: the chat and the pipeline runs
 // for a drawing share it, so the conversation comes back with the drawing.
 
-import { agentFetch, agentUrl } from './agentClient'
+import { agentError, agentFetch, agentUrl } from './agentClient'
 
 const AGENT_CHAT_URL = import.meta.env.VITE_AGENT_CHAT_URL || agentUrl('/agent/chat')
 
@@ -25,8 +25,7 @@ export async function sendChat(threadId: string, message: string, onEvent: (even
     body: JSON.stringify({ threadId, message }),
   })
   if (!response.ok || !response.body) {
-    const body = await response.json().catch(() => null)
-    throw new Error(body?.detail || `Chat request failed (${response.status})`)
+    throw new Error(await agentError(response, 'Chat request failed'))
   }
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
   let buffered = ''

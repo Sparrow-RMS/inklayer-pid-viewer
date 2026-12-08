@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { pickNodeColor } from '../lib/annotationFromNode'
 import { worksheetNodeId } from '../lib/hazopApi'
+import { DENIED, useRole } from '../lib/role'
 import './ChatPanel.css'
 
 export interface BBox {
@@ -230,11 +231,13 @@ function NodeCard({
   node,
   onStatusChange,
   onOpenWorksheet,
+  canReview,
   worksheetCount,
 }: {
   node: ReviewedNode
   onStatusChange: (status: NodeStatus) => void
   onOpenWorksheet: () => void
+  canReview: boolean
   worksheetCount: number
 }) {
   return (
@@ -270,9 +273,9 @@ function NodeCard({
       </div>
       {node.shapeType === 'hazop' && node.hazop && <HazopSheet h={node.hazop} />}
       <div className="node-card-actions">
-        {node.status !== 'accepted' && <button onClick={() => onStatusChange('accepted')}>Accept</button>}
-        {node.status !== 'rejected' && <button onClick={() => onStatusChange('rejected')}>Reject</button>}
-        {node.status !== 'pending' && <button onClick={() => onStatusChange('pending')}>Undo</button>}
+        {node.status !== 'accepted' && <button onClick={() => onStatusChange('accepted')} disabled={!canReview} title={canReview ? undefined : DENIED}>Accept</button>}
+        {node.status !== 'rejected' && <button onClick={() => onStatusChange('rejected')} disabled={!canReview} title={canReview ? undefined : DENIED}>Reject</button>}
+        {node.status !== 'pending' && <button onClick={() => onStatusChange('pending')} disabled={!canReview} title={canReview ? undefined : DENIED}>Undo</button>}
         {node.status !== 'rejected' && (
           <button className="node-card-worksheet" onClick={onOpenWorksheet}>
             HAZOP worksheet{worksheetCount ? ` (${worksheetCount})` : ''}
@@ -293,6 +296,7 @@ export default function ChatPanel({
   onOpenWorksheet,
   worksheetCounts,
 }: ChatPanelProps) {
+  const { isAdmin } = useRole()
   const [draft, setDraft] = useState('')
   const listRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -311,7 +315,7 @@ export default function ChatPanel({
 
   const submit = () => {
     const text = draft.trim()
-    if (!text || isSending) return
+    if (!text || isSending || !isAdmin) return
     onSend(text)
     setDraft('')
   }
@@ -341,6 +345,7 @@ export default function ChatPanel({
                     node={node}
                     onStatusChange={(status) => onNodeStatusChange(m.id, i, node, status)}
                     onOpenWorksheet={() => onOpenWorksheet(node)}
+                    canReview={isAdmin}
                     worksheetCount={worksheetCounts[worksheetNodeId(node)] ?? 0}
                   />
                 ))}
@@ -362,10 +367,13 @@ export default function ChatPanel({
         )}
       </div>
 
+      {!isAdmin && <div className="chat-panel-readonly" role="note">Read-only: only admins can chat with the assistant or accept and reject nodes.</div>}
       <div className="chat-panel-input-row">
         <textarea
           ref={textareaRef}
           value={draft}
+          disabled={!isAdmin}
+          title={isAdmin ? undefined : DENIED}
           placeholder="Message the assistant…"
           rows={1}
           onChange={(e) => setDraft(e.target.value)}
@@ -376,7 +384,7 @@ export default function ChatPanel({
             }
           }}
         />
-        <button onClick={submit} disabled={!draft.trim() || isSending} aria-label="Send message">
+        <button onClick={submit} disabled={!draft.trim() || isSending || !isAdmin} title={isAdmin ? undefined : DENIED} aria-label="Send message">
           ↑
         </button>
       </div>

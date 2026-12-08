@@ -1,5 +1,5 @@
 import type { ProposedNode } from '../components/ChatPanel'
-import { agentFetch, agentUrl } from './agentClient'
+import { agentError, agentFetch, agentUrl } from './agentClient'
 
 /**
  * Client for the agent server's HAZOP worksheet routes
@@ -110,9 +110,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
   })
   if (!response.ok) {
-    const body = await response.json().catch(() => null)
-    const detail = typeof body?.detail === 'string' ? body.detail : body?.detail?.[0]?.msg
-    throw new Error(detail || `HAZOP request failed (${response.status})`)
+    throw new Error(await agentError(response, 'HAZOP request failed'))
   }
   return (response.status === 204 ? undefined : await response.json()) as T
 }

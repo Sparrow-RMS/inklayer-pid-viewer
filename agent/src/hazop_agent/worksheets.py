@@ -32,10 +32,12 @@ from contextlib import closing
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from .auth import _SCHEMA as _USERS_SCHEMA
+from .auth import require
 from .pipeline import jobs
 from .streaming import STREAM_HEADERS, json_when_done
 
@@ -62,6 +64,20 @@ CREATE TABLE IF NOT EXISTS hazop_recommendations (
     id TEXT PRIMARY KEY, consequence_id TEXT NOT NULL REFERENCES hazop_consequences(id) ON DELETE CASCADE,
     text TEXT NOT NULL DEFAULT '', owner TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'open',
     position REAL NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS comment_threads (
+    id TEXT PRIMARY KEY, study_id TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'comment',
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')), resolved_by TEXT, resolved_at TEXT,
+    created_by TEXT REFERENCES users(id) ON DELETE SET NULL, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS comment_threads_study ON comment_threads (study_id);
+CREATE TABLE IF NOT EXISTS comments (
+    id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES comment_threads(id) ON DELETE CASCADE,
+    author_id TEXT REFERENCES users(id) ON DELETE SET NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, edited_at TEXT);
+CREATE TABLE IF NOT EXISTS comment_anchors (
+    id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES comment_threads(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL, item_id TEXT NOT NULL, field TEXT, quote TEXT, quote_start INTEGER, quote_end INTEGER);
+CREATE INDEX IF NOT EXISTS comment_anchors_item ON comment_anchors (kind, item_id);
+CREATE INDEX IF NOT EXISTS comment_anchors_thread ON comment_anchors (thread_id);
+CREATE INDEX IF NOT EXISTS comments_thread ON comments (thread_id);
 """
 
 # kind -> (table, parent column, parent kind, editable fields)
@@ -101,7 +117,7 @@ def _connect():
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
-    conn.executescript(_SCHEMA)
+    conn.executescript(_USERS_SCHEMA + _SCHEMA)  # comments reference users
     conn.execute('PRAGMA foreign_keys = ON')
     _migrate_flat_rows(conn)
     return conn
@@ -181,6 +197,14 @@ def _to_json(item):
         key = re.sub(r'_([a-z])', lambda m: m.group(1).upper(), k)
         out[key] = [_to_json(x) for x in v] if isinstance(v, list) else v
     return out
+
+
+def sweep_anchors(conn):
+    """Comment anchors point at items by (kind, id) with no foreign key, so after any delete
+    (cascades included) drop the anchors whose item is gone, then the threads left with none."""
+    for kind, (table, *_) in KINDS.items():
+        conn.execute(f'DELETE FROM comment_anchors WHERE kind = ? AND item_id NOT IN (SELECT id FROM {table})', (kind,))
+    conn.execute('DELETE FROM comment_threads WHERE id NOT IN (SELECT thread_id FROM comment_anchors)')
 
 
 def _get(conn, kind, item_id):
@@ -329,7 +353,7 @@ class GenerateIn(BaseModel):
 _drafts = {}
 
 
-@router.post('/studies/{study_id}/nodes/{node_id}/generate', response_class=StreamingResponse)
+@router.post('/studies/{study_id}/nodes/{node_id}/generate', response_class=StreamingResponse, dependencies=[Depends(require('admin'))])
 async def generate_node_worksheet(study_id: str, node_id: str, body: GenerateIn | None = None):
     """Step 4: drafts the node's worksheet (one model call, ~1-3 min) and adds
     it. A drafted deviation already in the worksheet (same guide word and
@@ -365,6 +389,7 @@ async def _draft_and_save(study_id, node_id, replace):
         with closing(_connect()) as conn, conn:
             if replace:
                 conn.execute('DELETE FROM hazop_deviations WHERE study_id = ? AND node_id = ?', (study_id, node_id))
+                sweep_anchors(conn)
             have = {(r['guideword'].upper(), r['deviation'].strip().lower()) for r in conn.execute(
                 'SELECT guideword, deviation FROM hazop_deviations WHERE study_id = ? AND node_id = ?', (study_id, node_id))}
             added = skipped = 0
@@ -445,6 +470,7 @@ def _delete(kind, item_id):
     with closing(_connect()) as conn, conn:
         _get(conn, kind, item_id)
         conn.execute(f'DELETE FROM {KINDS[kind][0]} WHERE id = ?', (item_id,))  # children go with it (ON DELETE CASCADE)
+        sweep_anchors(conn)
 
 
 # One explicit route per kind (not /{kind}/{id}), so other /agent/hazop routes

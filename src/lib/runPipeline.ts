@@ -3,7 +3,7 @@
 // consolidation when maxNodes is set) in one request, and streams progress
 // back as newline-delimited JSON until the final nodes document arrives.
 
-import { agentFetch, agentUrl } from './agentClient'
+import { agentError, agentFetch, agentUrl } from './agentClient'
 
 const AGENT_RUN_URL = import.meta.env.VITE_AGENT_RUN_URL || agentUrl('/agent/run')
 
@@ -53,8 +53,7 @@ export async function runPipeline(
     body: pdf,
   })
   if (!response.ok || !response.body) {
-    const body = await response.json().catch(() => null)
-    throw new Error(body?.detail || `Pipeline request failed (${response.status})`)
+    throw new Error(await agentError(response, 'Pipeline request failed'))
   }
 
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()

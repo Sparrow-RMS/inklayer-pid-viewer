@@ -9,11 +9,13 @@
     uv run hazop-agent graph                           # print the graph as Mermaid
     uv run hazop-agent serve                           # HTTP endpoint for the viewer (AGENT_PORT, default 4002)
     uv run hazop-agent list                            # jobs on disk
+    uv run hazop-agent create-admin --email you@x.com  # create the admin (or reset its password); prompts for it
 
 Artifacts live in data/jobs/<jobId>/ at the repo root (PIPELINE_JOBS_DIR moves it).
 """
 import argparse
 import asyncio
+import getpass
 import json
 import os
 from pathlib import Path
@@ -186,6 +188,8 @@ def main(argv=None):
     cmp.add_argument('job', help='job id under data/jobs, run on both providers')
     cmp.add_argument('--consolidated', action='store_true', help='compare the consolidated (max nodes) breakdowns')
     cmp.add_argument('--json', action='store_true', help='print the comparison as JSON')
+    admin = sub.add_parser('create-admin', help='create the admin user, or reset its password if it exists')
+    admin.add_argument('--email', required=True)
     serve = sub.add_parser('serve', parents=[provider], help='serve the graph over HTTP for the viewer')
     # No defaults here: .env isn't loaded yet when the parser is built. Resolved below.
     serve.add_argument('--host', help='address to listen on (default: AGENT_HOST, else 127.0.0.1)')
@@ -202,6 +206,18 @@ def main(argv=None):
         print(json.dumps(report, indent=2) if args.json else format_report(report))
         return 1 if report.get('missing') else 0
 
+    if args.command == 'create-admin':
+        from .auth import create_admin
+        password = getpass.getpass('Password: ')
+        if password != getpass.getpass('Repeat password: '):
+            print('The passwords differ.')
+            return 1
+        try:
+            print(f'Admin {args.email}: {create_admin(args.email, password)}.')
+        except ValueError as err:
+            print(err)
+            return 1
+        return 0
     if args.command == 'graph':
         print(graph.get_graph().draw_mermaid())
         return 0

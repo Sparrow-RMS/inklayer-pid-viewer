@@ -20,6 +20,7 @@ import {
   type McpTool,
   type Turn,
 } from '../lib/botsApi'
+import { DENIED, useRole } from '../lib/role'
 import './BotsPanel.css'
 
 export interface BotsPanelProps {
@@ -497,6 +498,8 @@ function ServerEditor(props: {
 }
 
 export default function BotsPanel({ studyId, rightOffset, onClose, onNodesChanged }: BotsPanelProps) {
+  const { isAdmin } = useRole()
+  const lockTitle = isAdmin ? undefined : DENIED
   const [bots, setBots] = useState<Bot[]>([])
   const [servers, setServers] = useState<McpServer[]>([])
   const [drawingTools, setDrawingTools] = useState<DrawingTool[]>([])
@@ -567,7 +570,7 @@ export default function BotsPanel({ studyId, rightOffset, onClose, onNodesChange
           <nav className="bots-nav">
             <div className="bots-nav-head">
               <h4>Bots</h4>
-              <button onClick={() => setSelected({ kind: 'bot', id: null })}>+ New</button>
+              <button onClick={() => setSelected({ kind: 'bot', id: null })} disabled={!isAdmin} title={lockTitle}>+ New</button>
             </div>
             <ul>
               {bots.map((b) => (
@@ -587,7 +590,7 @@ export default function BotsPanel({ studyId, rightOffset, onClose, onNodesChange
             </ul>
             <div className="bots-nav-head">
               <h4>MCP servers</h4>
-              <button onClick={() => setSelected({ kind: 'server', id: null })}>+ Add</button>
+              <button onClick={() => setSelected({ kind: 'server', id: null })} disabled={!isAdmin} title={lockTitle}>+ Add</button>
             </div>
             <ul>
               {servers.map((s) => (
@@ -605,6 +608,8 @@ export default function BotsPanel({ studyId, rightOffset, onClose, onNodesChange
             </ul>
           </nav>
           <div className="bots-body" ref={body}>
+            {/* Every write, Try and tool load is inside: one disabled fieldset covers them all for non-admins. */}
+            <fieldset className="bots-lock" disabled={!isAdmin} title={lockTitle}>
             {selected?.kind === 'bot' && loaded && (
               <BotEditor
                 key={editorKey}
@@ -632,6 +637,7 @@ export default function BotsPanel({ studyId, rightOffset, onClose, onNodesChange
                 onError={setError}
               />
             )}
+            </fieldset>
           </div>
         </div>
       </div>

@@ -20,10 +20,11 @@ import json
 from typing import Literal
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from ..auth import require
 from ..streaming import STREAM_HEADERS, with_heartbeat
 from . import mcp, runner, store, tools
 
@@ -210,7 +211,8 @@ def delete_server(server_id: str):
         raise _not_found('MCP server', server_id) from None
 
 
-@router.get('/mcp-servers/{server_id}/tools')
+# Opens a connection with the server's stored secret, so admin only even though it is a GET.
+@router.get('/mcp-servers/{server_id}/tools', dependencies=[Depends(require('admin'))])
 async def server_tools(server_id: str):
     try:
         server = store.get_server(server_id, with_secret=True)

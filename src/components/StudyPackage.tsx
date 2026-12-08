@@ -11,6 +11,7 @@ import {
   type StudyPackage as Package,
 } from '../lib/studyApi'
 import { openAgentFile } from '../lib/agentClient'
+import { DENIED, useRole } from '../lib/role'
 import './StudyPackage.css'
 
 export interface StudyPackageProps {
@@ -41,6 +42,9 @@ function ChecklistRow({
   onDelete: (id: string, name: string) => void
   onRetype: (id: string, docType: string) => void
 }) {
+  const { isAdmin } = useRole()
+  const locked = busy || !isAdmin
+  const lockTitle = isAdmin ? undefined : DENIED
   const input = useRef<HTMLInputElement>(null)
   const [dragOver, setDragOver] = useState(false)
   const files = pkg.documents.filter((d) => d.docType === item.id)
@@ -55,13 +59,13 @@ function ChecklistRow({
       onDrop={(e) => {
         e.preventDefault()
         setDragOver(false)
-        if (e.dataTransfer.files.length) onUpload(item.id, e.dataTransfer.files)
+        if (isAdmin && e.dataTransfer.files.length) onUpload(item.id, e.dataTransfer.files)
       }}
     >
       <div className="pkg-item-head">
         <span className={`pkg-status pkg-status-${item.status}`}>{STATUS_LABEL[item.status]}</span>
         <span className="pkg-item-name">{item.name}</span>
-        <button className="pkg-attach" onClick={() => input.current?.click()} disabled={busy}>
+        <button className="pkg-attach" onClick={() => input.current?.click()} disabled={locked} title={lockTitle}>
           Attach…
         </button>
         <input
@@ -95,14 +99,14 @@ function ChecklistRow({
               <span className="pkg-muted">
                 {formatSize(d.size)} · {new Date(d.uploadedAt).toLocaleDateString()}
               </span>
-              <select aria-label={`Document type of ${d.fileName}`} value={d.docType} onChange={(e) => onRetype(d.id, e.target.value)} disabled={busy}>
+              <select aria-label={`Document type of ${d.fileName}`} value={d.docType} onChange={(e) => onRetype(d.id, e.target.value)} disabled={locked} title={lockTitle}>
                 {pkg.documentTypes.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.name}
                   </option>
                 ))}
               </select>
-              <button onClick={() => onDelete(d.id, d.fileName)} disabled={busy} aria-label={`Remove ${d.fileName}`}>
+              <button onClick={() => onDelete(d.id, d.fileName)} disabled={locked} title={lockTitle} aria-label={`Remove ${d.fileName}`}>
                 Remove
               </button>
             </li>

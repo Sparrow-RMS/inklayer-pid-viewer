@@ -368,3 +368,15 @@
   margin: 2px 0 0;
   padding-left: 16px;
 }
+
+.chat-panel-readonly {
+  padding: 8px 12px;
+  border-top: 1px solid var(--chat-border);
+  font-size: 12.5px;
+  color: var(--chat-muted, #6b6b76);
+  background: rgba(0, 0, 0, 0.03);
+  flex-shrink: 0;
+}
+
+.chat-panel-input-row textarea:disabled { opacity: 0.55; cursor: not-allowed; }
+.node-card-actions button:disabled { opacity: 0.5; cursor: not-allowed; }

@@ -2,7 +2,7 @@
 // the pipeline's own entities and traced pipes, with the model's sizing of the
 // equipment, keyed by the ids the HAZOP nodes list.
 
-import { agentFetch, agentUrl } from './agentClient'
+import { agentError, agentFetch, agentUrl } from './agentClient'
 
 const PLANT_SCENE_URL = import.meta.env.VITE_PLANT_SCENE_URL || agentUrl('/agent/plant-scene')
 
@@ -60,8 +60,7 @@ export class SceneNotReadyError extends Error { }
 
 async function read(response: Response): Promise<PlantScene> {
   if (response.ok) return response.json()
-  const body = await response.json().catch(() => null)
-  const message = body?.detail || `3D nodes request failed (${response.status})`
+  const message = await agentError(response, '3D nodes request failed')
   throw response.status === 404 ? new SceneNotReadyError(message) : new Error(message)
 }
 

@@ -5,10 +5,12 @@ Set in agent/.env (read when the server starts):
     AGENT_API_KEYS=key-for-viewer,key-for-erp     # comma-separated; empty = no key needed (local dev only)
     AGENT_CORS_ORIGINS=https://hazop.example.com  # comma-separated origins allowed to call from a browser
 
-With keys set, every /agent/* request must carry one, as either header:
+With keys set, every /agent/* request must carry one in a header:
 
-    Authorization: Bearer <key>
     X-API-Key: <key>
+
+(`Authorization: Bearer <key>` is still accepted when X-API-Key is absent, but
+the viewer sends Bearer as the signed-in user's session token, see auth.py.)
 
 except the health check and the API docs (/agent/docs, /agent/openapi.json),
 so a load balancer and an integrator can reach those without one. Browser
@@ -43,10 +45,12 @@ def cors_origins():
 
 
 def presented_key(headers):
+    # X-API-Key first: Authorization: Bearer now carries the signed-in user's token (auth.py).
+    key = headers.get('x-api-key', '').strip()
+    if key:
+        return key
     auth = headers.get('authorization', '')
-    if auth[:7].lower() == 'bearer ':
-        return auth[7:].strip()
-    return headers.get('x-api-key', '').strip()
+    return auth[7:].strip() if auth[:7].lower() == 'bearer ' else ''
 
 
 def key_is_valid(key, keys):
@@ -93,8 +97,9 @@ def install(app: FastAPI):
             return app.openapi_schema
         schema = get_openapi(title=app.title, version=app.version, description=app.description, routes=app.routes)
         schema.setdefault('components', {})['securitySchemes'] = {
-            'bearer': {'type': 'http', 'scheme': 'bearer', 'description': 'Authorization: Bearer <AGENT_API_KEYS entry>'},
-            'apiKey': {'type': 'apiKey', 'in': 'header', 'name': 'X-API-Key'},
+            'bearer': {'type': 'http', 'scheme': 'bearer', 'bearerFormat': 'JWT',
+                       'description': "The signed-in user's session token from POST /agent/auth/login"},
+            'apiKey': {'type': 'apiKey', 'in': 'header', 'name': 'X-API-Key', 'description': 'An AGENT_API_KEYS entry (the app key)'},
         }
         schema['security'] = [{'bearer': []}, {'apiKey': []}]
         app.openapi_schema = schema

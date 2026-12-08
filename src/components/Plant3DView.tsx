@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { fetchPlant3dPage, generatePlant3d, openPlant3dInNewTab } from '../lib/plant3dApi'
+import { DENIED, useRole } from '../lib/role'
 import ConstructionSite from './ConstructionSite'
 import { progressFor, siteStage, SITE_STAGES } from '../lib/constructionProgress'
 // The building state reuses the pipeline run dialog's header, progress bar,
@@ -10,6 +11,8 @@ import './Plant3DView.css'
 export interface Plant3DViewProps {
   pdf: ArrayBuffer
   fileName: string
+  /** The drawing's id: Members and Viewers can't generate, so they load the cached page by it. */
+  studyId: string | null
   /** Hidden rather than unmounted when closed, so a generation in flight keeps going. */
   open: boolean
   /** Room to leave on the right for the chat panel, in px. */
@@ -51,7 +54,8 @@ function Icon({ name }: { name: string }) {
 // The drawing as a 3D plant, drawn by Sparrow (agent/src/hazop_agent/plant3d.py).
 // The page is model-written code, so its iframe gets scripts only: no access to
 // this app's origin, storage or cookies.
-export default function Plant3DView({ pdf, fileName, open, rightOffset, onClose, onBusyChange }: Plant3DViewProps) {
+export default function Plant3DView({ pdf, fileName, studyId, open, rightOffset, onClose, onBusyChange }: Plant3DViewProps) {
+  const { isAdmin } = useRole()
   const [state, setState] = useState<State>({ phase: 'idle' })
   const [now, setNow] = useState(() => Date.now())
   // Bumped per page load, so a regenerated page remounts its iframe.
@@ -111,10 +115,25 @@ export default function Plant3DView({ pdf, fileName, open, rightOffset, onClose,
     [pdf, fileName],
   )
 
-  // First open: show the cached page if there is one, else start drawing it.
+  // Not an admin: only the cached page can be shown, and POSTing generate would be refused.
+  const loadCached = useCallback(async () => {
+    try {
+      const html = await fetchPlant3dPage(`/agent/plant3d/${encodeURIComponent(studyId ?? '')}`)
+      setVersion((v) => v + 1)
+      setState({ phase: 'ready', html })
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err)
+      setState({ phase: 'failed', message: `No 3D view to show (${reason}). An admin has to generate it first.` })
+    }
+  }, [studyId])
+  const start = isAdmin ? () => generate(false) : loadCached
+
+  // First open: show the cached page if there is one, else (admins only) start drawing it.
   useEffect(() => {
-    if (open && state.phase === 'idle') void generate(false)
-  }, [open, state.phase, generate])
+    if (open && studyId && state.phase === 'idle') void start()
+    // start changes with its inputs; the phase guard keeps this to one run per mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, studyId, state.phase, isAdmin, generate, loadCached])
 
   useEffect(() => () => abortRef.current?.abort(), [])
 
@@ -159,7 +178,8 @@ export default function Plant3DView({ pdf, fileName, open, rightOffset, onClose,
                 void generate(true)
               }
             }}
-            disabled={running}
+            disabled={running || !isAdmin}
+            title={isAdmin ? undefined : DENIED}
           >
             Regenerate
           </button>
@@ -193,7 +213,7 @@ export default function Plant3DView({ pdf, fileName, open, rightOffset, onClose,
           {state.phase === 'failed' && (
             <div className="p3d-status">
               <p className="p3d-error">{state.message}</p>
-              <button className="p3d-button" onClick={() => void generate(false)}>
+              <button className="p3d-button" onClick={() => void start()}>
                 Try again
               </button>
             </div>
