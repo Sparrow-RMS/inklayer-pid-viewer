@@ -115,7 +115,7 @@ function LoginScreen({ onSignIn }: { onSignIn: (user: AuthUser) => void }) {
     {notice && <p className="auth-notice" role="status">{notice}</p>}
     <form className="sign-in-form" onSubmit={submit}>
       <label htmlFor="email">Email</label>
-      <div className="login-input-wrap"><Symbol>person</Symbol><input autoComplete="email" id="email" name="email" onChange={(event) => setEmail(event.target.value)} placeholder="name@company.com" required type="email" value={email} /></div>
+      <div className="login-input-wrap"><Symbol>person</Symbol><input autoComplete="email" id="email" name="email" onChange={(event) => setEmail(event.target.value)} placeholder="name@company.com" required type="text" value={email} /></div>
       <label htmlFor="password">Password</label>
       <PasswordField id="password" onChange={setPassword} value={password} />
       {error && <p className="auth-error" role="alert">{error}</p>}

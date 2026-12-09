@@ -39,6 +39,25 @@ npm run dev             # http://localhost:5173
 Vite forwards `/agent/*` to the agent server. Restart the agent server after
 changing any Python code: it keeps the code it started with.
 
+## Sign-in, roles and comments
+
+Every `/agent` route needs a signed-in user. Roles are enforced on the server:
+**Admin** has full control and manages people, **Member** can edit the worksheet
+and comment but cannot chat, upload, run HAZOP or save drawing changes,
+**Viewer** is read-only (CSV export allowed, no comments).
+
+- First Admin, from the agent folder: `uv run hazop-agent create-admin --email you@x.com`
+  (also resets that user's password).
+- Set `AGENT_SESSION_SECRET` in `agent/.env` (long random string), or sessions
+  end on every restart.
+- Admins invite people on the Team page (`/team`); the invite link lasts 7 days.
+  The invitee signs up from the link, then logs in.
+- Worksheet comments are threads anchored to rows or cells, with replies.
+  Deleting a row deletes its comment threads.
+- Production: `VITE_AGENT_URL` is baked into the build (empty = same-origin
+  `/agent`); with a separate backend host also set `AGENT_CORS_ORIGINS`. See
+  [`docs/DEPLOY-HANDOFF.md`](docs/DEPLOY-HANDOFF.md).
+
 ## Data
 
 Everything is stored under `data/jobs/` (set `PIPELINE_JOBS_DIR` in
