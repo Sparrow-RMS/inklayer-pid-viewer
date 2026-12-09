@@ -172,6 +172,18 @@ export function deleteItem(kind: ItemKind, id: string): Promise<void> {
   return request(`/${kind}/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
+/** The whole drawing as an XLSX (one sheet per node), styled by a server-side template. Saves it through the browser. */
+export async function downloadWorksheetXlsx(studyId: string, template?: string): Promise<void> {
+  const query = template ? `?${new URLSearchParams({ template })}` : ''
+  const response = await agentFetch(`${HAZOP_API}/studies/${encodeURIComponent(studyId)}/worksheet.xlsx${query}`)
+  if (!response.ok) throw new Error(await agentError(response, 'XLSX export failed'))
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(await response.blob())
+  a.download = `${studyId}-hazop.xlsx`
+  a.click()
+  URL.revokeObjectURL(a.href)
+}
+
 /** One CSV row per consequence (or per cause / deviation with none), numbered like the worksheet. */
 export function worksheetToCsv(nodeLabel: string, deviations: Deviation[]): string {
   const cell = (v: string | number | null) => {

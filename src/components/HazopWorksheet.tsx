@@ -17,6 +17,7 @@ import {
   updateItem,
   worksheetNodeId,
   worksheetToCsv,
+  downloadWorksheetXlsx,
   type Cause,
   type Consequence,
   type Deviation,
@@ -352,6 +353,9 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
           )}
           <button onClick={exportCsv} disabled={deviations.length === 0}>
             Export CSV
+          </button>
+          <button onClick={() => studyId && downloadWorksheetXlsx(studyId).catch((e) => setError(e.message))} disabled={!studyId} title="Every node of this drawing, one sheet each">
+            Export XLSX
           </button>
           <span className="hazop-summary">
             {deviations.length} deviations · {consequences.length} consequences · {openRecs} open recommendations · {highRisk} high risk

@@ -1,0 +1,114 @@
+{
+  "name": "Sparrow RMS",
+  "font": "Arial",
+  "title": "HAZOP WORKSHEET",
+  "logo": "logo.png",
+  "logoHeight": 34,
+  "footer": "Created by Inklayer by Sparrow RMS",
+  "meta": [
+    "node",
+    "study",
+    "exported"
+  ],
+  "colors": {
+    "band": "0F2A2E",
+    "bandText": "FFFFFF",
+    "header": "14532D",
+    "headerText": "FFFFFF",
+    "accent": "14532D",
+    "soft": "E7F5EE",
+    "text": "1F2937",
+    "muted": "6B7280",
+    "line": "C9D3CF"
+  },
+  "columns": [
+    {
+      "key": "parameter",
+      "header": "Parameter",
+      "width": 12
+    },
+    {
+      "key": "guideword",
+      "header": "Guide word",
+      "width": 12
+    },
+    {
+      "key": "deviation",
+      "header": "Deviation",
+      "width": 28
+    },
+    {
+      "key": "cause",
+      "header": "Cause",
+      "width": 34
+    },
+    {
+      "key": "consequence",
+      "header": "Consequence",
+      "width": 36
+    },
+    {
+      "key": "safeguards",
+      "header": "Safeguards",
+      "width": 38
+    },
+    {
+      "key": "severity",
+      "header": "S",
+      "width": 5
+    },
+    {
+      "key": "likelihood",
+      "header": "L",
+      "width": 5
+    },
+    {
+      "key": "risk",
+      "header": "Risk",
+      "width": 8
+    },
+    {
+      "key": "recommendation",
+      "header": "Recommendations",
+      "width": 40
+    },
+    {
+      "key": "owner",
+      "header": "Owner",
+      "width": 14
+    },
+    {
+      "key": "status",
+      "header": "Status",
+      "width": 12
+    }
+  ],
+  "risk": {
+    "bands": [
+      {
+        "max": 4,
+        "label": "L",
+        "fill": "BBF7D0",
+        "text": "14532D"
+      },
+      {
+        "max": 9,
+        "label": "M",
+        "fill": "FEF08A",
+        "text": "713F12"
+      },
+      {
+        "max": 16,
+        "label": "H",
+        "fill": "FDBA74",
+        "text": "7C2D12"
+      },
+      {
+        "max": null,
+        "label": "VH",
+        "fill": "FCA5A5",
+        "text": "7F1D1D"
+      }
+    ]
+  }
+}

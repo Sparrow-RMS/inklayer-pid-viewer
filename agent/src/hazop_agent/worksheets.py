@@ -8,6 +8,8 @@
 Numbered 1 / 1.1 / 1.1.1 / 1.1.1.1 by position, as worksheets are read.
 
     GET    /agent/hazop/studies/{study}/worksheet[?nodeId=]       the tree (one node or the whole drawing)
+    GET    /agent/hazop/studies/{study}/worksheet.xlsx[?nodeId=&template=]   XLSX, one sheet per node, styled by a template
+    GET    /agent/hazop/xlsx-templates                            template names
     GET    /agent/hazop/studies/{study}/summary                   deviation counts per node
     POST   /agent/hazop/studies/{study}/deviations                add a deviation
     POST   /agent/hazop/studies/{study}/deviations/bulk           add deviations with their whole subtree
@@ -24,6 +26,7 @@ the earlier flat format (one row per cause) are migrated on first use and the
 old table is kept as hazop_rows_legacy.
 """
 import asyncio
+import io
 import os
 import re
 import sqlite3
@@ -33,13 +36,15 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .auth import _SCHEMA as _USERS_SCHEMA
 from .auth import require
 from .pipeline import jobs
 from .streaming import STREAM_HEADERS, json_when_done
+from .worksheet_xlsx import DEFAULT as DEFAULT_TEMPLATE
+from .worksheet_xlsx import build_xlsx, list_templates
 
 RecommendationStatus = Literal['open', 'in progress', 'closed']
 
@@ -321,6 +326,26 @@ router = APIRouter(prefix='/agent/hazop')
 def get_worksheet(study_id: str, nodeId: str | None = None):
     with closing(_connect()) as conn:
         return _tree(conn, study_id, nodeId)
+
+
+XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+
+
+@router.get('/xlsx-templates')
+def get_xlsx_templates():
+    return list_templates()
+
+
+@router.get('/studies/{study_id}/worksheet.xlsx')
+def get_worksheet_xlsx(study_id: str, nodeId: str | None = None, template: str = DEFAULT_TEMPLATE):
+    with closing(_connect()) as conn:
+        tree = _tree(conn, study_id, nodeId)
+    out = io.BytesIO()
+    try:
+        build_xlsx(study_id, tree, out, template)
+    except ValueError as e:  # unknown template, or nothing to export
+        raise HTTPException(404 if 'no deviations' in str(e) else 400, str(e))
+    return Response(out.getvalue(), media_type=XLSX, headers={'Content-Disposition': f'attachment; filename="{re.sub(r"[^A-Za-z0-9._-]+", "_", study_id)}-hazop.xlsx"'})
 
 
 @router.get('/studies/{study_id}/summary')
