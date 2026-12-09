@@ -134,7 +134,7 @@ export type NodeStatus = 'pending' | 'accepted' | 'rejected'
 export type ReviewedNode = ProposedNode & { status: NodeStatus; colorIndex: number; nodeNumber: number; mergedInto?: number }
 
 export type ChatMessage =
-  | { id: string; role: 'user' | 'assistant'; kind: 'text'; text: string }
+  | { id: string; role: 'user' | 'assistant'; kind: 'text'; text: string; /** Set for a worksheet comment: shown as this line, the full text folded under it. */ display?: string }
   | { id: string; role: 'assistant'; kind: 'nodes'; nodes: ReviewedNode[] }
 
 export interface ChatPanelProps {
@@ -353,8 +353,15 @@ export default function ChatPanel({
             )
           }
           return (
-            <div key={m.id} className={`chat-bubble chat-bubble-${m.role}`}>
-              {m.text}
+            <div key={m.id} className={`chat-bubble chat-bubble-${m.role}${m.display ? ' chat-bubble-folded' : ''}`}>
+              {m.display ? (
+                <details>
+                  <summary>{m.display}</summary>
+                  <pre>{m.text}</pre>
+                </details>
+              ) : (
+                m.text
+              )}
             </div>
           )
         })}

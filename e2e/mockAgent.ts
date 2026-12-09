@@ -43,6 +43,7 @@ export async function mockAgent(page: Page, role: Role, threads: MockThread[] = 
   const user = userOf(role)
   const calls: string[] = []
   const chatMessages: string[] = []
+  const chatDisplays: (string | undefined)[] = []
   let seq = 0
   const invitations: { id: string; email: string; role: string; expiresAt: string; createdAt: string }[] = []
   await page.route('**/agent/**', (route) => {
@@ -78,7 +79,9 @@ export async function mockAgent(page: Page, role: Role, threads: MockThread[] = 
       return json(route, t)
     }
     if (path === '/agent/chat' && request.method() === 'POST') {
-      chatMessages.push(request.postDataJSON().message)
+      const sent = request.postDataJSON()
+      chatMessages.push(sent.message)
+      chatDisplays.push(sent.display)
       return route.fulfill({ status: 200, contentType: 'application/x-ndjson', body: '{"type":"message","text":"Noted."}\n' })
     }
     if (path === '/agent/auth/me') return json(route, { user: userOf(current.role) })
@@ -109,7 +112,7 @@ export async function mockAgent(page: Page, role: Role, threads: MockThread[] = 
     if (path === '/agent/auth/signup') return json(route, { id: 'u3' }, 201)
     return json(route, { detail: 'not mocked' }, 404)
   })
-  return { user, calls, current, threads, chatMessages }
+  return { user, calls, current, threads, chatMessages, chatDisplays }
 }
 
 /** Signs in through the login page, then opens the viewer's saved drawing. */

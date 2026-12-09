@@ -44,7 +44,7 @@ export interface HazopWorksheetProps {
   /** Viewers: editable cells render as plain text and the add / delete buttons are gone. CSV export stays. */
   readOnly?: boolean
   /** Admin ticked "Send to Sparrow" on a comment: the message to put in the chat. */
-  onSendToAgent?: (message: string) => void
+  onSendToAgent?: (message: string, display: string) => void
   /** The chat is mid-run, so "Send to Sparrow" is off. */
   agentBusy?: boolean
 }
@@ -172,6 +172,7 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
 
   const hazop = node.shapeType === 'hazop' ? node.hazop : undefined
   const rows = useMemo(() => layout(deviations), [deviations])
+  const sorted = useMemo(() => ordered(deviations), [deviations])
   const comments = useThreads(studyId, nodeId)
   /** data-anchor -> row number, for the comment quote line and the message to Sparrow. */
   const anchorLabels = useMemo(() => {
@@ -395,7 +396,7 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
           </div>
         )}
 
-        <CommentsLayer comments={comments} studyId={studyId} nodeTitle={`Node ${node.nodeNumber} · ${node.label}`} labels={anchorLabels} onSendToAgent={onSendToAgent} agentBusy={agentBusy}>
+        <CommentsLayer comments={comments} studyId={studyId} nodeTitle={`Node ${node.nodeNumber} · ${node.label}`} labels={anchorLabels} deviations={sorted} onSendToAgent={onSendToAgent} agentBusy={agentBusy}>
           <ReadOnlyContext.Provider value={readOnly}>
           <datalist id="hazop-parameters">
             {PARAMETERS.map((p) => (

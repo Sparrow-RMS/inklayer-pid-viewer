@@ -16,16 +16,18 @@ export type ChatEvent =
 export interface ChatTurn {
   role: 'user' | 'assistant'
   text: string
+  /** Worksheet comments: the short line the chat shows; `text` is the full message the model got. */
+  display?: string
 }
 
-export async function sendChat(threadId: string, message: string, onEvent: (event: ChatEvent) => void): Promise<void> {
+export async function sendChat(threadId: string, message: string, onEvent: (event: ChatEvent) => void, display?: string): Promise<void> {
   const response = await agentFetch(AGENT_CHAT_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ threadId, message }),
+    body: JSON.stringify({ threadId, message, display }),
   })
   if (!response.ok || !response.body) {
-    throw new Error(await agentError(response, 'Chat request failed'))
+    throw Object.assign(new Error(await agentError(response, 'Chat request failed')), { status: response.status })
   }
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
   let buffered = ''

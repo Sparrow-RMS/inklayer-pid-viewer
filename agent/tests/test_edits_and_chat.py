@@ -126,3 +126,57 @@ def test_the_chat_merges_on_the_drawings_thread_and_keeps_the_conversation(jobs_
 
 def test_the_chat_needs_a_thread_and_a_message(jobs_dir):
     assert client.post('/agent/chat', json={'message': 'hi'}).status_code == 422
+
+
+def test_a_worksheet_comment_keeps_its_display_line_beside_the_full_message(jobs_dir, monkeypatch):
+    make_job()
+    scripted(monkeypatch, AIMessage('Noted.'))
+    r = client.post('/agent/chat', json={'threadId': JOB, 'message': 'FULL ROW JSON', 'display': '  Comment on 1.1 cause  '})
+    assert r.status_code == 200, r.text
+    history = client.get(f'/agent/chat/{JOB}').json()['messages']
+    assert history[0] == {'role': 'user', 'text': 'FULL ROW JSON', 'display': 'Comment on 1.1 cause'}
+    assert history[1]['role'] == 'assistant'
+
+
+def test_a_long_display_is_cut_and_a_non_string_one_ignored(jobs_dir, monkeypatch):
+    make_job()
+    scripted(monkeypatch, AIMessage('a'), AIMessage('b'))
+    client.post('/agent/chat', json={'threadId': JOB, 'message': 'one', 'display': 'x' * 500})
+    client.post('/agent/chat', json={'threadId': JOB, 'message': 'two', 'display': {'a': 1}})
+    users = [m for m in client.get(f'/agent/chat/{JOB}').json()['messages'] if m['role'] == 'user']
+    assert users[0]['display'] == 'x' * 300 and users[1]['display'] is None
+
+
+def test_a_message_over_20000_characters_is_refused(jobs_dir, monkeypatch):
+    scripted(monkeypatch)
+    r = client.post('/agent/chat', json={'threadId': JOB, 'message': 'x' * 20001})
+    assert r.status_code == 422
+    assert client.get(f'/agent/chat/{JOB}').json()['messages'] == []
+
+
+def test_a_turn_saved_before_display_existed_still_loads(jobs_dir, monkeypatch):
+    make_job()
+    scripted(monkeypatch, AIMessage('Noted.'))
+    stream('plain old message')  # no display key at all
+    history = client.get(f'/agent/chat/{JOB}').json()['messages']
+    assert history[0]['text'] == 'plain old message' and not history[0]['display']
+
+
+def test_only_the_newest_three_worksheet_comments_keep_their_row_data_in_the_prompt(monkeypatch):
+    from langchain_core.messages import HumanMessage
+    msgs = [HumanMessage('plain question', id='p')]
+    msgs += [HumanMessage(f'ROW DATA {i}', additional_kwargs={'display': f'short {i}'}, id=f'm{i}') for i in range(5)]
+    msgs.append(AIMessage('reply'))
+    # _prompt needs the drawing's manifest; the compaction is all that is under test
+    monkeypatch.setattr(chat.jobs, 'read_manifest', lambda job_id: {})
+    monkeypatch.setattr(chat, 'nodes_summary', lambda job_id: '')
+    out = chat._prompt({'messages': msgs}, {'configurable': {'thread_id': JOB}})
+    assert [m.content for m in out[1:]] == ['plain question', 'short 0', 'short 1', 'ROW DATA 2', 'ROW DATA 3', 'ROW DATA 4', 'reply']
+    assert msgs[1].content == 'ROW DATA 0'  # the stored thread is untouched
+
+
+def test_the_display_line_is_not_sent_to_the_model_api():
+    from langchain_core.messages import HumanMessage
+    from langchain_openai.chat_models.base import _convert_message_to_dict
+    m = HumanMessage('row data', additional_kwargs={'display': 'Comment on 1.1 cause'})
+    assert 'display' not in _convert_message_to_dict(m)

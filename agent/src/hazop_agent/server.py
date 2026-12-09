@@ -183,10 +183,14 @@ async def chat(body: dict):
     message = ((body or {}).get('message') or '').strip()
     if not thread_id or not message:
         raise HTTPException(422, 'threadId and message are required')
+    if len(message) > 20000:
+        raise HTTPException(422, 'message is too long (20000 characters at most)')
+    display = body.get('display')
+    display = display.strip()[:300] or None if isinstance(display, str) else None
 
     async def stream():
         try:
-            async for event in chat_agent.chat(thread_id, message):
+            async for event in chat_agent.chat(thread_id, message, display):
                 yield _line(event)
         except Exception as err:  # noqa: BLE001 — reported to the viewer instead of a dropped stream
             yield _line({'type': 'error', 'message': f'{type(err).__name__}: {err}'})

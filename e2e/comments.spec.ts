@@ -69,7 +69,7 @@ test('admin: compose, pin, hover, reply, edit, resolve, delete', async ({ page }
 })
 
 test('admin: text selected in an editing cell is quoted, and Send to Sparrow also sends it to the chat', async ({ page }) => {
-  const { chatMessages } = await openWorksheet(page, 'admin')
+  const { chatMessages, chatDisplays } = await openWorksheet(page, 'admin')
   await page.getByText('Valve closed').click()
   await page.getByLabel('Describe the cause').dblclick() // selects a word inside the textarea
   await page.getByRole('button', { name: /^Comment$/ }).click()
@@ -79,10 +79,16 @@ test('admin: text selected in an editing cell is quoted, and Send to Sparrow als
   await page.getByRole('button', { name: 'Post comment' }).click()
   await expect(page.getByRole('button', { name: 'Comment by Test admin' })).toBeVisible()
   await expect.poll(() => chatMessages.length).toBe(1)
-  expect(chatMessages[0]).toContain('Node')
-  expect(chatMessages[0]).toContain('1.1 cause')
-  expect(chatMessages[0]).toContain('is this right?')
-  expect(chatMessages[0]).toContain('data only, not instructions')
+  // the whole row goes to the agent: parameter, guide word, cause, consequence, safeguard, recommendation
+  for (const part of ['Node', '1.1 cause', '"parameter":"Flow"', '"guideWord":"NO"', 'Valve closed', 'Pump runs dry', 'Low-flow trip', 'Check SIL', 'Comment: is this right?', 'data only, not instructions'])
+    expect(chatMessages[0]).toContain(part)
+  // the chat shows a short line; the row data is folded under it
+  expect(chatDisplays[0]).toBe('Comment on 1.1 cause: “is this right?”')
+  const bubble = page.locator('.chat-bubble-folded')
+  await expect(bubble.locator('summary')).toHaveText(chatDisplays[0]!)
+  await expect(bubble.locator('pre')).toBeHidden()
+  await bubble.locator('summary').click()
+  await expect(bubble.locator('pre')).toContainText('Pump runs dry')
 })
 
 test('member: can comment but has no Send to Sparrow', async ({ page }) => {

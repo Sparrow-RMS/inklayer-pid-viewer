@@ -237,7 +237,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
           setMessages((prev) => [
             ...prev,
             { id: makeMessageId(), role: 'assistant', kind: 'text', text: `Earlier conversation on ${fileName}:` },
-            ...turns.map((t) => ({ id: makeMessageId(), role: t.role, kind: 'text' as const, text: t.text })),
+            ...turns.map((t) => ({ id: makeMessageId(), role: t.role, kind: 'text' as const, text: t.text, display: t.display })),
           ])
       } catch (err) {
         console.warn('[pid-viewer] could not load the chat history', err)
@@ -497,8 +497,8 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
   )
 
   const handleSend = useCallback(
-    async (text: string) => {
-      setMessages((prev) => [...prev, { id: makeMessageId(), role: 'user', kind: 'text', text }])
+    async (text: string, display?: string) => {
+      setMessages((prev) => [...prev, { id: makeMessageId(), role: 'user', kind: 'text', text, display }])
       if (!studyId) {
         addAssistantText('Open a drawing first: the conversation belongs to the drawing.')
         return
@@ -525,10 +525,11 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
             replied = true
             reply(`The assistant failed: ${event.message}`)
           }
-        })
+        }, display)
         if (!replied) reply('(no reply)')
       } catch (err) {
-        reply(`The assistant isn't reachable: ${(err as Error).message}. Is the agent server running (\`uv run hazop-agent serve\` in agent/)?`)
+        if ((err as { status?: number }).status === 422) reply(`The assistant didn't accept that message: ${(err as Error).message}`)
+        else reply(`The assistant isn't reachable: ${(err as Error).message}. Is the agent server running (\`uv run hazop-agent serve\` in agent/)?`)
       } finally {
         setIsBusy(false)
       }
@@ -893,7 +894,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
           packageMissing={studyPackage ? studyPackage.checklist.missing : null}
           onOpenPackage={() => setPackageOpen(true)}
           readOnly={!canEditWorksheet}
-          onSendToAgent={(message) => void handleSend(message)}
+          onSendToAgent={(message, display) => void handleSend(message, display)}
           agentBusy={isBusy}
         />
       )}

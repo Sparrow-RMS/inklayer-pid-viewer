@@ -108,6 +108,52 @@
   border-bottom-right-radius: 4px;
 }
 
+/* A worksheet comment: the short line, with the row context the model got folded under it. */
+.chat-bubble-folded {
+  background: var(--chat-bubble-assistant);
+  color: var(--chat-text);
+  border: 1px solid var(--chat-border);
+  white-space: normal;
+}
+
+.chat-bubble-folded summary {
+  cursor: pointer;
+  min-height: 40px;
+  list-style: none;
+}
+
+.chat-bubble-folded summary::-webkit-details-marker {
+  display: none;
+}
+
+.chat-bubble-folded summary::after {
+  content: 'Show row context';
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--chat-muted);
+}
+
+.chat-bubble-folded details[open] summary::after {
+  content: 'Hide row context';
+}
+
+.chat-bubble-folded summary:focus-visible {
+  outline: 2px solid var(--chat-bubble-user);
+  outline-offset: 2px;
+}
+
+.chat-bubble-folded pre {
+  margin: 8px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--chat-border);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--chat-muted);
+}
+
 .chat-bubble-typing {
   display: flex;
   align-items: center;
