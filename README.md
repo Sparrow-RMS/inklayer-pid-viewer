@@ -55,8 +55,7 @@ and comment but cannot chat, upload, run HAZOP or save drawing changes,
 - Worksheet comments are threads anchored to rows or cells, with replies.
   Deleting a row deletes its comment threads.
 - Production: `VITE_AGENT_URL` is baked into the build (empty = same-origin
-  `/agent`); with a separate backend host also set `AGENT_CORS_ORIGINS`. See
-  [`docs/DEPLOY-HANDOFF.md`](docs/DEPLOY-HANDOFF.md).
+  `/agent`); with a separate backend host also set `AGENT_CORS_ORIGINS`.
 
 ## Data
 
