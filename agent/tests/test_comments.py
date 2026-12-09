@@ -3,12 +3,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from hazop_agent import worksheets
-from hazop_agent.auth import _connect as auth_connect
 from hazop_agent.auth import current_user
 from hazop_agent.pipeline import edits
 from hazop_agent.server import app
 
-from .conftest import user_as
+from .conftest import add_test_user, user_as
 
 client = TestClient(app)
 STUDY = 'pid-sample-8c299cdeb0b7'
@@ -19,9 +18,9 @@ def sign_in(role, name=None):
     user = user_as(role)
     if name:
         user = {**user, 'id': f'test-{name}', 'name': name}
-    with auth_connect() as conn:
-        conn.execute("INSERT OR IGNORE INTO users (id, email, name, role, password_hash, created_at) VALUES (?,?,?,?,'x','now')",
-                     (user['id'], user['email'] if not name else f'{name}@example.com', user['name'], role))
+    if name:
+        user['email'] = f'{name}@example.com'
+    add_test_user(user)
     app.dependency_overrides[current_user] = lambda: user
 
 

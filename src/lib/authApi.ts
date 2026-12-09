@@ -4,7 +4,9 @@
 import { agentError, agentFetch, agentUrl, clearToken, getToken, setToken, USER_KEY } from './agentClient'
 
 export type Role = 'admin' | 'member' | 'viewer'
-export interface AuthUser { id: string; email: string; name: string; role: Role }
+export interface Organisation { id: string; name: string }
+/** organisation comes with sign-in and /auth/me only; team lists leave it out. */
+export interface AuthUser { id: string; email: string; name: string; role: Role; organisation?: Organisation }
 export interface Invitation { id: string; email: string; role: Role; expiresAt: string; createdAt: string }
 export interface CreatedInvitation extends Invitation { token: string }
 
@@ -46,7 +48,7 @@ export async function refreshUser(): Promise<AuthUser> {
 }
 
 // POST, not GET: the token stays out of URLs and so out of access logs.
-export const checkInvitation = (token: string) => request<{ email: string; role: Role }>('/invitations/check', json('POST', { token }))
+export const checkInvitation = (token: string) => request<{ email: string; role: Role; organisation: string }>('/invitations/check', json('POST', { token }))
 export const signup = (token: string, name: string, password: string) => request<unknown>('/auth/signup', json('POST', { token, name, password }))
 
 export const createInvitation = (email: string, role: 'member' | 'viewer') => request<CreatedInvitation>('/invitations', json('POST', { email, role }))

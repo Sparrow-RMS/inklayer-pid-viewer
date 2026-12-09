@@ -82,8 +82,12 @@ other systems. Settings in `.env` (see `.env.example`):
   There is no service account, so a key alone no longer works for server-to-server calls.
 - `AGENT_SESSION_SECRET`: signs the session tokens. Set it to a long random string,
   or everyone is signed out whenever the agent restarts.
-- First admin (and any password reset): `uv run hazop-agent create-admin --email you@x.com`.
-  Run it once after deploying; everyone else joins by invitation.
+- Organisations and their first admins are made by platform operators from the CLI
+  (`create-operator`, `create-tenant`, `add-admin`, `set-tenant-status`, `list-tenants`;
+  see `cli.py`). Everyone else joins an organisation by invitation. The session token
+  carries the user's organisation (`tid`), and `auth.signed_in` sets it for the request
+  (`tenancy.py`); code that needs it calls `tenancy.current_tenant_id()`, which raises
+  when none is set.
 - `AGENT_CORS_ORIGINS`: browser origins allowed to call it from another site.
 
 Interactive API docs are at `/agent/docs` (OpenAPI: `/agent/openapi.json`).
@@ -149,6 +153,12 @@ type text. It needs the pipeline to have run on the drawing first.
 `langgraph.json` is included, so `langgraph dev` opens the graph in LangGraph Studio.
 
 ## Bots
+
+**Parked.** Bots and MCP servers are switched off during the multi-tenant rollout:
+`server.py` doesn't mount their routes and the viewer hides them (`src/lib/features.ts`),
+because their store and secret key are shared by every organisation. The code and its
+tests (`tests/test_bots.py`, on an app of its own) stay for when Bots are made per
+organisation. What follows describes them as they were.
 
 The members of a HAZOP team, made and changed in the viewer (**Bots** in the
 toolbar, or **Manage Bots** before a drawing is open). The standard team is

@@ -129,7 +129,7 @@ function SignupScreen() {
   const [params] = useSearchParams()
   const token = params.get('token') ?? ''
   const navigate = useNavigate()
-  const [invite, setInvite] = useState<{ email: string; role: Role } | 'invalid' | null>(null)
+  const [invite, setInvite] = useState<{ email: string; role: Role; organisation: string } | 'invalid' | null>(null)
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
@@ -163,7 +163,7 @@ function SignupScreen() {
     {invite && invite !== 'invalid' && <form className="sign-in-form" onSubmit={submit}>
       <label htmlFor="signup-email">Email</label>
       <div className="login-input-wrap read-only"><Symbol>alternate_email</Symbol><input id="signup-email" readOnly value={invite.email} /></div>
-      <p className="signup-email">Role: <span className={`role-badge role-${invite.role}`}>{roleLabel(invite.role)}</span></p>
+      <p className="signup-email">Joining <strong>{invite.organisation}</strong> as <span className={`role-badge role-${invite.role}`}>{roleLabel(invite.role)}</span></p>
       <label htmlFor="signup-name">Name</label>
       <div className="login-input-wrap"><Symbol>person</Symbol><input autoComplete="name" id="signup-name" onChange={(event) => setName(event.target.value)} placeholder="Your name" required value={name} /></div>
       <label htmlFor="signup-password">Password</label>
@@ -314,8 +314,8 @@ function DashboardFrame({ children, memberCount, user, section, onSectionChange,
   return <div className="dashboard-shell">
     <header className="dashboard-header">
       <div className="header-product"><Brand compact /><span className="header-divider" /><nav aria-label="Breadcrumb" className="breadcrumb"><span>Workspace</span><Symbol>chevron_right</Symbol>{section === 'Team' ? <strong>Team</strong> : <button className="breadcrumb-link" onClick={() => window.dispatchEvent(new Event('inklayer:new-file'))} title="Back to the upload page" type="button"><strong>P&amp;ID Viewer</strong></button>}</nav></div>
-      <div className="profile-wrap"><button aria-expanded={profileOpen} className="profile-button" onClick={() => setProfileOpen(!profileOpen)} type="button"><Avatar className="profile-avatar" name={user.name} /><span><strong>{user.name}</strong><small>{roleLabel(user.role)}</small></span><Symbol>expand_more</Symbol></button>
-        {profileOpen && <div className="profile-menu"><div className="profile-menu-head"><Avatar name={user.name} /><span><strong>{user.name}</strong><small>{user.email}</small></span></div><button onClick={() => { setProfileOpen(false); onSignOut() }} type="button"><Symbol>logout</Symbol>Sign out</button></div>}
+      <div className="profile-wrap"><button aria-expanded={profileOpen} className="profile-button" onClick={() => setProfileOpen(!profileOpen)} type="button"><Avatar className="profile-avatar" name={user.name} /><span><strong>{user.name}</strong><small>{roleLabel(user.role)}{user.organisation ? ` · ${user.organisation.name}` : ''}</small></span><Symbol>expand_more</Symbol></button>
+        {profileOpen && <div className="profile-menu"><div className="profile-menu-head"><Avatar name={user.name} /><span><strong>{user.name}</strong><small>{user.email}</small>{user.organisation && <small>{user.organisation.name}</small>}</span></div><button onClick={() => { setProfileOpen(false); onSignOut() }} type="button"><Symbol>logout</Symbol>Sign out</button></div>}
       </div>
     </header>
     <div className="dashboard-body">

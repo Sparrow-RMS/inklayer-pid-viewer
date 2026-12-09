@@ -9,7 +9,14 @@
     uv run hazop-agent graph                           # print the graph as Mermaid
     uv run hazop-agent serve                           # HTTP endpoint for the viewer (AGENT_PORT, default 4002)
     uv run hazop-agent list                            # jobs on disk
-    uv run hazop-agent create-admin --email you@x.com  # create the admin (or reset its password); prompts for it
+
+Platform operators (Sparrow's sales and ops) manage organisations; passwords are prompted for:
+
+    uv run hazop-agent create-operator --email you@sparrow.example     # an operator (or reset its password)
+    uv run hazop-agent create-tenant --name "Acme" --admin-email a@acme.example --operator you@sparrow.example [--seats 10 --region eu --contract-end 2027-12-31]
+    uv run hazop-agent add-admin --tenant "Acme" --email b@acme.example  # another admin (or reset an admin's password)
+    uv run hazop-agent set-tenant-status --tenant "Acme" --status suspended|active
+    uv run hazop-agent list-tenants
 
 Artifacts live in data/jobs/<jobId>/ at the repo root (PIPELINE_JOBS_DIR moves it).
 """
@@ -28,6 +35,53 @@ from .pipeline import jobs
 from .pipeline.llm import PROVIDERS, model_name, provider as current_provider
 
 _AGENT_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _new_password(label='Password'):
+    password = getpass.getpass(f'{label}: ')
+    if password != getpass.getpass(f'Repeat {label.lower()}: '):
+        raise ValueError('The passwords differ.')
+    return password
+
+
+def _create_operator(args):
+    from .auth import create_operator
+    print(f'Operator {args.email}: {create_operator(args.email, _new_password())}.')
+    return 0
+
+
+def _create_tenant(args):
+    from .auth import create_tenant
+    password = _new_password(f'Password for {args.admin_email}')
+    tenant_id = create_tenant(args.name, args.operator, args.admin_email, password, seats=args.seats,
+                              region=args.region, tier=args.tier, contract_end=args.contract_end)
+    print(f'Organisation {args.name!r} created ({tenant_id}), with admin {args.admin_email}.')
+    return 0
+
+
+def _add_admin(args):
+    from .auth import add_admin
+    print(f'Admin {args.email} in {args.tenant!r}: {add_admin(args.tenant, args.email, _new_password())}.')
+    return 0
+
+
+def _set_tenant_status(args):
+    from .auth import set_tenant_status
+    set_tenant_status(args.tenant, args.status)
+    print(f'{args.tenant!r} is now {args.status}.')
+    return 0
+
+
+def _list_tenants(args):
+    from .auth import list_tenants
+    for t in list_tenants():
+        seats = f"{t['users']}/{t['seat_limit']}" if t['seat_limit'] else str(t['users'])
+        print(f"{t['name']:<32} {t['status']:<10} users {seats:<8} {t['tier']:<7} {t['region'] or '-':<8} contract end {t['contract_end'] or '-'}")
+    return 0
+
+
+_ACCOUNT_COMMANDS = {'create-operator': _create_operator, 'create-tenant': _create_tenant, 'add-admin': _add_admin,
+                     'set-tenant-status': _set_tenant_status, 'list-tenants': _list_tenants}
 
 
 def _load_env():
@@ -188,8 +242,23 @@ def main(argv=None):
     cmp.add_argument('job', help='job id under data/jobs, run on both providers')
     cmp.add_argument('--consolidated', action='store_true', help='compare the consolidated (max nodes) breakdowns')
     cmp.add_argument('--json', action='store_true', help='print the comparison as JSON')
-    admin = sub.add_parser('create-admin', help='create the admin user, or reset its password if it exists')
+    op = sub.add_parser('create-operator', help='create a platform operator (Sparrow sales/ops), or reset its password')
+    op.add_argument('--email', required=True)
+    tenant = sub.add_parser('create-tenant', help='create an organisation and its first admin')
+    tenant.add_argument('--name', required=True)
+    tenant.add_argument('--admin-email', required=True)
+    tenant.add_argument('--operator', required=True, help="the operator's email, recorded as who created it")
+    tenant.add_argument('--seats', type=int, help='most users the organisation may have (default: no limit)')
+    tenant.add_argument('--region')
+    tenant.add_argument('--tier', choices=['pooled', 'silo'], default='pooled')
+    tenant.add_argument('--contract-end', help='YYYY-MM-DD; access stops after this day')
+    admin = sub.add_parser('add-admin', help="add an admin to an organisation, or reset an admin's password")
+    admin.add_argument('--tenant', required=True, help="the organisation's name")
     admin.add_argument('--email', required=True)
+    status = sub.add_parser('set-tenant-status', help='suspend an organisation, or make it active again')
+    status.add_argument('--tenant', required=True, help="the organisation's name")
+    status.add_argument('--status', required=True, choices=['active', 'suspended'])
+    sub.add_parser('list-tenants', help='list organisations')
     serve = sub.add_parser('serve', parents=[provider], help='serve the graph over HTTP for the viewer')
     # No defaults here: .env isn't loaded yet when the parser is built. Resolved below.
     serve.add_argument('--host', help='address to listen on (default: AGENT_HOST, else 127.0.0.1)')
@@ -206,18 +275,12 @@ def main(argv=None):
         print(json.dumps(report, indent=2) if args.json else format_report(report))
         return 1 if report.get('missing') else 0
 
-    if args.command == 'create-admin':
-        from .auth import create_admin
-        password = getpass.getpass('Password: ')
-        if password != getpass.getpass('Repeat password: '):
-            print('The passwords differ.')
-            return 1
+    if args.command in _ACCOUNT_COMMANDS:
         try:
-            print(f'Admin {args.email}: {create_admin(args.email, password)}.')
+            return _ACCOUNT_COMMANDS[args.command](args)
         except ValueError as err:
             print(err)
             return 1
-        return 0
     if args.command == 'graph':
         print(graph.get_graph().draw_mermaid())
         return 0

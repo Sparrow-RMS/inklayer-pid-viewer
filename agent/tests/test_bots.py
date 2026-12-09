@@ -9,17 +9,33 @@ import time
 import httpx
 import pytest
 import uvicorn
+from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from mcp.server.fastmcp import FastMCP
 
+from hazop_agent import access
+from hazop_agent.auth import current_user, writes_need
 from hazop_agent.bots import runner
-from hazop_agent.server import app
+from hazop_agent.bots.routes import router as bots_router
 from hazop_agent.worksheets import db_path
 
+from .conftest import user_as
 from .test_edits_and_chat import JOB, ScriptedModel, make_job
 
+# Bots are parked: the server doesn't mount their routes (test_tenants.py checks that), so the
+# parked code is tested on an app of its own, mounted the way server.py used to.
+app = FastAPI()
+access.install(app)
+app.include_router(bots_router, dependencies=[Depends(writes_need('admin'))])
 client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def bots_admin():
+    app.dependency_overrides[current_user] = lambda: user_as('admin')
+    yield
+    app.dependency_overrides.clear()
 
 
 def bots():

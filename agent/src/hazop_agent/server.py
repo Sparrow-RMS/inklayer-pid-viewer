@@ -26,7 +26,8 @@ documents and readiness checklist) in study_package.py; both under /agent/hazop/
 The 3D plant view (Claude draws the P&ID as a Three.js page) is in plant3d.py,
 under /agent/plant3d. The 3D nodes view (the pipeline's own entities and
 pipes in 3D, so nodes map onto it) is in plant_scene.py, under /agent/plant-scene.
-Bots and MCP servers (bots/routes.py) are under /agent/bots and /agent/mcp-servers.
+Bots and MCP servers (bots/) are parked for the multi-tenant rollout: their routes are not
+mounted, because their store and secret key are shared by every organisation.
 
 Threads: a drawing's job id is its thread id. A pipeline run and the chat
 assistant (chat.py) run under the same thread, so they share one
@@ -51,9 +52,8 @@ from fastapi.responses import StreamingResponse
 
 from . import access
 from . import chat as chat_agent
-from .auth import current_user, require, writes_need
+from .auth import require, signed_in, writes_need
 from .auth import router as auth_router
-from .bots.routes import router as bots_router
 from .comments import router as comments_router
 from .graph.builder import graph
 from .pipeline import edits, jobs, llm
@@ -78,11 +78,12 @@ app = FastAPI(
 )
 access.install(app)
 # Sign-in, invitations and users (auth.py) check their own roles; the rest need a signed-in user:
-# reads for anyone, writes for the roles listed (worksheet edits: members too).
+# reads for anyone, writes for the roles listed (worksheet edits: members too). Every check goes
+# through auth.signed_in, which sets the user's organisation for the request (tenancy.py).
 app.include_router(auth_router)
 app.include_router(worksheets_router, dependencies=[Depends(writes_need('admin', 'member'))])
 app.include_router(comments_router, dependencies=[Depends(writes_need('admin', 'member'))])
-for _router in (study_package_router, plant3d_router, plant_scene_router, library_router, bots_router):
+for _router in (study_package_router, plant3d_router, plant_scene_router, library_router):
     app.include_router(_router, dependencies=[Depends(writes_need('admin'))])
 
 
@@ -198,6 +199,6 @@ async def chat(body: dict):
     return StreamingResponse(with_heartbeat(stream()), media_type='application/x-ndjson', headers=STREAM_HEADERS)
 
 
-@app.get('/agent/chat/{thread_id}', dependencies=[Depends(current_user)])
+@app.get('/agent/chat/{thread_id}', dependencies=[Depends(signed_in)])
 async def chat_history(thread_id: str):
     return {'threadId': thread_id, 'messages': await chat_agent.history(thread_id)}

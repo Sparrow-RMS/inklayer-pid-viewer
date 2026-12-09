@@ -39,7 +39,6 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from .auth import _SCHEMA as _USERS_SCHEMA
 from .auth import require
 from .pipeline import jobs
 from .streaming import STREAM_HEADERS, json_when_done
@@ -47,6 +46,18 @@ from .worksheet_xlsx import DEFAULT as DEFAULT_TEMPLATE
 from .worksheet_xlsx import build_xlsx, list_templates
 
 RecommendationStatus = Literal['open', 'in progress', 'closed']
+
+# Comment authors are user ids from the accounts database (auth.py), so these columns
+# have no foreign key: a removed user's comments keep the id and show as "Removed user".
+_COMMENT_COLUMNS = {
+    'comment_threads': """
+    id TEXT PRIMARY KEY, study_id TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'comment',
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')), resolved_by TEXT, resolved_at TEXT,
+    created_by TEXT, created_at TEXT NOT NULL""",
+    'comments': """
+    id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES comment_threads(id) ON DELETE CASCADE,
+    author_id TEXT, body TEXT NOT NULL, created_at TEXT NOT NULL, edited_at TEXT""",
+}
 
 _SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -69,21 +80,16 @@ CREATE TABLE IF NOT EXISTS hazop_recommendations (
     id TEXT PRIMARY KEY, consequence_id TEXT NOT NULL REFERENCES hazop_consequences(id) ON DELETE CASCADE,
     text TEXT NOT NULL DEFAULT '', owner TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'open',
     position REAL NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS comment_threads (
-    id TEXT PRIMARY KEY, study_id TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'comment',
-    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')), resolved_by TEXT, resolved_at TEXT,
-    created_by TEXT REFERENCES users(id) ON DELETE SET NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS comment_threads ({threads});
 CREATE INDEX IF NOT EXISTS comment_threads_study ON comment_threads (study_id);
-CREATE TABLE IF NOT EXISTS comments (
-    id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES comment_threads(id) ON DELETE CASCADE,
-    author_id TEXT REFERENCES users(id) ON DELETE SET NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, edited_at TEXT);
+CREATE TABLE IF NOT EXISTS comments ({comments});
 CREATE TABLE IF NOT EXISTS comment_anchors (
     id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES comment_threads(id) ON DELETE CASCADE,
     kind TEXT NOT NULL, item_id TEXT NOT NULL, field TEXT, quote TEXT, quote_start INTEGER, quote_end INTEGER);
 CREATE INDEX IF NOT EXISTS comment_anchors_item ON comment_anchors (kind, item_id);
 CREATE INDEX IF NOT EXISTS comment_anchors_thread ON comment_anchors (thread_id);
 CREATE INDEX IF NOT EXISTS comments_thread ON comments (thread_id);
-"""
+""".format(threads=_COMMENT_COLUMNS['comment_threads'], comments=_COMMENT_COLUMNS['comments'])
 
 # kind -> (table, parent column, parent kind, editable fields)
 KINDS = {
@@ -122,10 +128,42 @@ def _connect():
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
-    conn.executescript(_USERS_SCHEMA + _SCHEMA)  # comments reference users
+    conn.executescript(_SCHEMA)
+    _drop_user_foreign_keys(conn)
     conn.execute('PRAGMA foreign_keys = ON')
     _migrate_flat_rows(conn)
     return conn
+
+
+def _drop_user_foreign_keys(conn):
+    """One-time rebuild of the comment tables made when users lived in this database:
+    their author columns referenced users(id), and users now live in the accounts
+    database (auth.py). Rows, ids and order are kept. The old users table is left
+    alone, as a backup of the accounts moved out of it."""
+    def stale():
+        return [t for t in _COMMENT_COLUMNS
+                if any(fk['table'] == 'users' for fk in conn.execute(f'PRAGMA foreign_key_list({t})'))]
+    if not stale():
+        return
+    conn.execute('PRAGMA foreign_keys = OFF')  # only takes effect outside a transaction
+    conn.execute('BEGIN IMMEDIATE')
+    try:
+        for table in stale():  # checked again under the lock: another connection may have just done it
+            columns = [c['name'] for c in conn.execute(f'PRAGMA table_info({table})')]
+            conn.execute(f'CREATE TABLE {table}_rebuilt ({_COMMENT_COLUMNS[table]})')
+            conn.execute(f"INSERT INTO {table}_rebuilt ({','.join(columns)}) SELECT {','.join(columns)} FROM {table} ORDER BY rowid")
+            conn.execute(f'DROP TABLE {table}')
+            conn.execute(f'ALTER TABLE {table}_rebuilt RENAME TO {table}')
+        conn.execute('CREATE INDEX IF NOT EXISTS comment_threads_study ON comment_threads (study_id)')
+        conn.execute('CREATE INDEX IF NOT EXISTS comments_thread ON comments (thread_id)')
+        if conn.execute('PRAGMA foreign_key_check').fetchall():
+            raise RuntimeError('rebuilding the comment tables broke a foreign key; nothing was changed')
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        conn.execute('PRAGMA foreign_keys = ON')
 
 
 def _migrate_flat_rows(conn):

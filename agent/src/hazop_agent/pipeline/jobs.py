@@ -31,9 +31,15 @@ from .llm import provider
 DEFAULT_JOBS_ROOT = Path(__file__).resolve().parents[4] / 'data' / 'jobs'
 
 
-def jobs_root():
-    # PIPELINE_JOBS_DIR is read at call time so tests and callers can redirect it.
+def data_root():
+    """The top of the data directory, shared by every organisation: the accounts
+    database (auth.py) lives here. Read at call time so tests and callers can redirect it."""
     return Path(os.environ.get('PIPELINE_JOBS_DIR') or DEFAULT_JOBS_ROOT)
+
+
+def jobs_root():
+    # Still data_root() itself: drawings move into a folder per organisation in phase 2 of the multi-tenant rollout.
+    return data_root()
 
 
 def now_iso():

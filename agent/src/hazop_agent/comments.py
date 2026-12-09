@@ -20,7 +20,8 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints, model_validator
 
-from .auth import current_user
+from . import tenancy
+from .auth import people, signed_in
 from .pipeline import jobs
 from .worksheets import KINDS, _connect, _deviation_of, _get, _tree
 
@@ -28,7 +29,7 @@ Body = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 Kind = Literal['deviations', 'causes', 'consequences', 'safeguards', 'recommendations']
 assert set(Kind.__args__) == set(KINDS)
 
-REMOVED = 'Removed user'  # the author's account was deleted: author_id is NULL, so only an admin can edit or delete
+REMOVED = 'Removed user'  # the author's account was deleted: shown with no id, so only an admin can edit or delete
 
 router = APIRouter(prefix='/agent/hazop')
 
@@ -78,22 +79,24 @@ class StatusIn(BaseModel):
 # ───────────────────────────────────────────────────────────── reading
 
 def _threads(conn, where='', args=()):
-    rows = conn.execute(
-        'SELECT t.*, u.name AS creator_name FROM comment_threads t LEFT JOIN users u ON u.id = t.created_by '
-        f'{where} ORDER BY t.created_at, t.rowid', args).fetchall()
-    out = {r['id']: {'id': r['id'], 'kind': r['kind'], 'status': r['status'], 'resolvedBy': r['resolved_by'],
-                     'resolvedAt': r['resolved_at'], 'createdBy': {'id': r['created_by'], 'name': r['creator_name'] or '' if r['created_by'] else REMOVED},
-                     'createdAt': r['created_at'], 'anchors': [], 'comments': []} for r in rows}
-    if not out:
+    rows = conn.execute(f'SELECT t.* FROM comment_threads t {where} ORDER BY t.created_at, t.rowid', args).fetchall()
+    if not rows:
         return []
-    marks = ','.join('?' * len(out))
-    for a in conn.execute(f'SELECT * FROM comment_anchors WHERE thread_id IN ({marks}) ORDER BY rowid', list(out)):
+    marks = ','.join('?' * len(rows))
+    ids = [r['id'] for r in rows]
+    comments = conn.execute(f'SELECT * FROM comments WHERE thread_id IN ({marks}) ORDER BY created_at, rowid', ids).fetchall()
+    # Names and roles come from the accounts database; an id that isn't there is a removed user.
+    known = people([r['created_by'] for r in rows] + [c['author_id'] for c in comments], tenancy.current_tenant_id())
+    out = {r['id']: {'id': r['id'], 'kind': r['kind'], 'status': r['status'], 'resolvedBy': r['resolved_by'],
+                     'resolvedAt': r['resolved_at'],
+                     'createdBy': {'id': r['created_by'], 'name': known[r['created_by']]['name']} if r['created_by'] in known else {'id': None, 'name': REMOVED},
+                     'createdAt': r['created_at'], 'anchors': [], 'comments': []} for r in rows}
+    for a in conn.execute(f'SELECT * FROM comment_anchors WHERE thread_id IN ({marks}) ORDER BY rowid', ids):
         out[a['thread_id']]['anchors'].append({'id': a['id'], 'kind': a['kind'], 'itemId': a['item_id'], 'field': a['field'],
                                                'quote': a['quote'], 'quoteStart': a['quote_start'], 'quoteEnd': a['quote_end']})
-    for c in conn.execute(
-            'SELECT c.*, u.name, u.role FROM comments c LEFT JOIN users u ON u.id = c.author_id '
-            f'WHERE c.thread_id IN ({marks}) ORDER BY c.created_at, c.rowid', list(out)):
-        out[c['thread_id']]['comments'].append({'id': c['id'], 'author': {'id': c['author_id'], 'name': c['name'] or '' if c['author_id'] else REMOVED, 'role': c['role']},
+    for c in comments:
+        author = {'id': c['author_id'], **known[c['author_id']]} if c['author_id'] in known else {'id': None, 'name': REMOVED, 'role': None}
+        out[c['thread_id']]['comments'].append({'id': c['id'], 'author': author,
                                                 'body': c['body'], 'createdAt': c['created_at'], 'editedAt': c['edited_at']})
     return list(out.values())
 
@@ -161,7 +164,7 @@ def _add_comment(conn, thread_id, user, body):
 
 
 @router.post('/studies/{study_id}/comments', status_code=201)
-def create_thread(study_id: str, body: CommentIn, user=Depends(current_user)):
+def create_thread(study_id: str, body: CommentIn, user=Depends(signed_in)):
     with closing(_connect()) as conn, conn:
         _lock(conn)
         _check_anchors(conn, study_id, body.anchors)
@@ -174,7 +177,7 @@ def create_thread(study_id: str, body: CommentIn, user=Depends(current_user)):
 
 
 @router.post('/comment-threads/{thread_id}/replies')
-def reply(thread_id: str, body: ReplyIn, user=Depends(current_user)):
+def reply(thread_id: str, body: ReplyIn, user=Depends(signed_in)):
     with closing(_connect()) as conn, conn:
         _thread(conn, thread_id)
         _add_comment(conn, thread_id, user, body.body)
@@ -194,7 +197,7 @@ def _comment(conn, comment_id):
 
 
 @router.patch('/comments/{comment_id}')
-def edit_comment(comment_id: str, body: ReplyIn, user=Depends(current_user)):
+def edit_comment(comment_id: str, body: ReplyIn, user=Depends(signed_in)):
     with closing(_connect()) as conn, conn:
         row = _comment(conn, comment_id)
         _author_or_admin(user, row['author_id'])
@@ -203,7 +206,7 @@ def edit_comment(comment_id: str, body: ReplyIn, user=Depends(current_user)):
 
 
 @router.delete('/comments/{comment_id}', responses={204: {}})
-def delete_comment(comment_id: str, user=Depends(current_user)):
+def delete_comment(comment_id: str, user=Depends(signed_in)):
     with closing(_connect()) as conn, conn:
         row = _comment(conn, comment_id)
         _author_or_admin(user, row['author_id'])
@@ -216,7 +219,7 @@ def delete_comment(comment_id: str, user=Depends(current_user)):
 
 
 @router.patch('/comment-threads/{thread_id}')
-def set_status(thread_id: str, body: StatusIn, user=Depends(current_user)):
+def set_status(thread_id: str, body: StatusIn, user=Depends(signed_in)):
     with closing(_connect()) as conn, conn:
         _thread(conn, thread_id)
         resolved = body.status == 'resolved'
@@ -226,7 +229,7 @@ def set_status(thread_id: str, body: StatusIn, user=Depends(current_user)):
 
 
 @router.patch('/comment-threads/{thread_id}/anchors')
-def move_anchors(thread_id: str, body: AnchorsIn, user=Depends(current_user)):
+def move_anchors(thread_id: str, body: AnchorsIn, user=Depends(signed_in)):
     with closing(_connect()) as conn, conn:
         _lock(conn)
         thread = _thread(conn, thread_id)
@@ -239,7 +242,7 @@ def move_anchors(thread_id: str, body: AnchorsIn, user=Depends(current_user)):
 
 
 @router.delete('/comment-threads/{thread_id}', status_code=204)
-def delete_thread(thread_id: str, user=Depends(current_user)):
+def delete_thread(thread_id: str, user=Depends(signed_in)):
     with closing(_connect()) as conn, conn:
         _author_or_admin(user, _thread(conn, thread_id)['createdBy']['id'])
         conn.execute('DELETE FROM comment_threads WHERE id = ?', (thread_id,))

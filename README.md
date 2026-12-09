@@ -39,15 +39,28 @@ npm run dev             # http://localhost:5173
 Vite forwards `/agent/*` to the agent server. Restart the agent server after
 changing any Python code: it keeps the code it started with.
 
-## Sign-in, roles and comments
+## Organisations, sign-in, roles and comments
+
+The app serves several client organisations from one deployment. Every user
+belongs to exactly one organisation, and an email belongs to one user only.
+Only platform operators (Sparrow's sales and ops team) create organisations, from
+the agent's command line; nobody can create one from the app. Admins see and
+manage only their own organisation's people.
 
 Every `/agent` route needs a signed-in user. Roles are enforced on the server:
 **Admin** has full control and manages people, **Member** can edit the worksheet
 and comment but cannot chat, upload, run HAZOP or save drawing changes,
 **Viewer** is read-only (CSV export allowed, no comments).
 
-- First Admin, from the agent folder: `uv run hazop-agent create-admin --email you@x.com`
-  (also resets that user's password).
+- From the agent folder (each prompts for a password):
+  - `uv run hazop-agent create-operator --email you@sparrow.example`: an operator account.
+  - `uv run hazop-agent create-tenant --name "Acme" --admin-email boss@acme.example --operator you@sparrow.example`:
+    an organisation and its first admin. Optional `--seats`, `--region`, `--contract-end YYYY-MM-DD`.
+  - `uv run hazop-agent add-admin --tenant "Acme" --email ...`: another admin, or reset an admin's password.
+  - `uv run hazop-agent set-tenant-status --tenant "Acme" --status suspended` (or `active`), and `list-tenants`.
+- Accounts from before organisations existed are moved, on the agent's first start, into
+  the organisation **Sparrow (internal)**, keeping passwords and roles. Everyone signs in again once.
+- Bots are switched off for now (parked during the multi-tenant rollout).
 - Set `AGENT_SESSION_SECRET` in `agent/.env` (long random string), or sessions
   end on every restart.
 - Admins invite people on the Team page (`/team`); the invite link lasts 7 days.
@@ -61,7 +74,9 @@ and comment but cannot chat, upload, run HAZOP or save drawing changes,
 
 Everything is stored under `data/jobs/` (set `PIPELINE_JOBS_DIR` in
 `agent/.env` to move it): one folder per drawing with its pipeline results,
-plus `hazop.sqlite3` (worksheets, study package) and `chat.sqlite3` (chat
-threads). Back up `data/` — the worksheets in it are the team's work.
+plus `accounts.sqlite3` (organisations, users, invitations, operators),
+`hazop.sqlite3` (worksheets, comments, study package) and `chat.sqlite3` (chat
+threads). Drawings and worksheets are not yet separated per organisation (phase 2
+of the rollout), so don't onboard a second real client before that. Back up `data/` — the worksheets in it are the team's work.
 
 See [`agent/README.md`](agent/README.md) for the pipeline's command line.

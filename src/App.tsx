@@ -6,6 +6,7 @@ import NodeMergeMenu, { type MergeTarget } from './components/NodeMergeMenu'
 import HazopWorksheet from './components/HazopWorksheet'
 import StudyPackage from './components/StudyPackage'
 import BotsPanel from './components/BotsPanel'
+import { BOTS_ENABLED } from './lib/features'
 import Plant3DView from './components/Plant3DView'
 import UploadScreen from './components/UploadScreen'
 import PipelineRunDialog, { type PipelineRun } from './components/PipelineRunDialog'
@@ -96,11 +97,13 @@ function Toolbar(props: {
       >
         Study package{props.packageProgress ? ` (${props.packageProgress.provided}/${props.packageProgress.total})` : ''}
       </button>
-      {/* The HAZOP team's members: built-in Bots, your own agents, and what each may use (agent/src/hazop_agent/bots/). */}
-      <button onClick={props.onOpenBots} title="Make Bots, give them drawing tools and MCP servers, or connect your own agent">
-        <span aria-hidden="true" className="viewer-toolbar-icon">smart_toy</span>
-        Bots
-      </button>
+      {/* The HAZOP team's members: built-in Bots, your own agents, and what each may use (agent/src/hazop_agent/bots/). Parked: lib/features.ts. */}
+      {BOTS_ENABLED && (
+        <button onClick={props.onOpenBots} title="Make Bots, give them drawing tools and MCP servers, or connect your own agent">
+          <span aria-hidden="true" className="viewer-toolbar-icon">smart_toy</span>
+          Bots
+        </button>
+      )}
       {/* Sparrow draws the drawing as a 3D plant (agent/src/hazop_agent/plant3d.py). */}
       <button className="feature" onClick={props.onOpen3d} title="Show this P&ID as an interactive 3D model of the plant, drawn by Sparrow">
         <span aria-hidden="true" className="viewer-toolbar-icon">view_in_ar</span>
@@ -758,9 +761,9 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
           onOpenSaved={handleOpenSaved}
           openingSaved={openingSaved}
           openSavedError={openSavedError}
-          onManageBots={() => setBotsOpen(true)}
+          onManageBots={BOTS_ENABLED ? () => setBotsOpen(true) : undefined}
         />
-        {botsOpen && <BotsPanel studyId={null} rightOffset={0} onClose={() => setBotsOpen(false)} onNodesChanged={() => {}} />}
+        {BOTS_ENABLED && botsOpen && <BotsPanel studyId={null} rightOffset={0} onClose={() => setBotsOpen(false)} onNodesChanged={() => {}} />}
       </>
     )
 
@@ -930,7 +933,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
           onChanged={setStudyPackage}
         />
       )}
-      {botsOpen && (
+      {BOTS_ENABLED && botsOpen && (
         <BotsPanel
           studyId={studyId}
           rightOffset={chatCollapsed ? 0 : CHAT_WIDTH_PX}

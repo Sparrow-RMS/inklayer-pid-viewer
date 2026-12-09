@@ -29,8 +29,26 @@ def copy_job(job_id, dest_root, extra=None):
     return dest_root / job_id
 
 
-def user_as(role):
-    return {'id': f'test-{role}', 'email': f'{role}@example.com', 'name': role.title(), 'role': role}
+TEST_TENANT = 'test-tenant'
+
+
+def user_as(role, tenant_id=TEST_TENANT):
+    return {'id': f'test-{role}', 'tenant_id': tenant_id, 'tenant_name': 'Test Org', 'email': f'{role}@example.com', 'name': role.title(), 'role': role}
+
+
+def add_test_user(user):
+    """Puts a user_as(...) user (and its organisation) in the accounts database, for routes that look users up."""
+    from hazop_agent.auth import _connect
+    with _connect() as conn:
+        conn.execute("INSERT OR IGNORE INTO tenants (id, name, created_at) VALUES (?, ?, 'now')", (user['tenant_id'], user['tenant_name']))
+        conn.execute("INSERT OR IGNORE INTO users (id, tenant_id, email, name, role, password_hash, created_at) VALUES (?,?,?,?,?,'x','now')",
+                     (user['id'], user['tenant_id'], user['email'], user['name'], user['role']))
+
+
+@pytest.fixture(autouse=True)
+def accounts_db(tmp_path, monkeypatch):
+    """Every test gets its own accounts database, so none ever writes data/jobs/accounts.sqlite3."""
+    monkeypatch.setenv('ACCOUNTS_DB', str(tmp_path / 'accounts.sqlite3'))
 
 
 @pytest.fixture(autouse=True)
