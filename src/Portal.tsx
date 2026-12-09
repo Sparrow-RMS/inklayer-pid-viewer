@@ -1,23 +1,21 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
-import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { Navigate, Outlet, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import PidViewer from './App'
+import InviteForm from './components/InviteForm'
+import Symbol from './components/Symbol'
+import { checkInvitation, listUsers, login, logout, refreshUser, removeUser, setUserRole, signup, storedSession, type AuthUser, type Role } from './lib/authApi'
+import { FORBIDDEN_EVENT } from './lib/agentClient'
+import { RoleContext, useRole } from './lib/role'
 import './Portal.css'
 
-type Role = 'Admin' | 'Member' | 'Viewer'
 type Section = 'Team' | 'Application'
-type Member = { id: number; name: string; title: string; email: string; role: Role }
+type TeamUser = AuthUser & { createdAt: string }
 
-function displayNameForCredential(credential: string) {
-  const name = credential.trim().split('@')[0].replace(/[._-]+/g, ' ')
-  return name.split(/\s+/).filter(Boolean).map((part) => part[0].toUpperCase() + part.slice(1).toLowerCase()).join(' ')
-}
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
+const roleLabel = (role: Role) => role[0].toUpperCase() + role.slice(1)
 
 function initialsForName(name: string) {
   return name.split(/\s+/).filter(Boolean).map((part) => part[0]).join('').slice(0, 2).toUpperCase()
-}
-
-function Symbol({ children, className = '' }: { children: string; className?: string }) {
-  return <span aria-hidden="true" className={`material-symbol ${className}`}>{children}</span>
 }
 
 function Brand({ compact = false }: { compact?: boolean }) {
@@ -27,14 +25,8 @@ function Brand({ compact = false }: { compact?: boolean }) {
   </div>
 }
 
-function LoginScreen({ onSignIn }: { onSignIn: (name: string) => void }) {
-  const [showPassword, setShowPassword] = useState(false)
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    const form = new FormData(event.currentTarget)
-    onSignIn(displayNameForCredential(String(form.get('credential') ?? '')))
-  }
-
+/** The showcase panel on the left, with a page's own form on the right. */
+function AuthShell({ children }: { children: ReactNode }) {
   return <main className="login-screen">
     <section className="login-showcase">
       <div aria-hidden="true" className="showcase-glow" />
@@ -80,28 +72,114 @@ function LoginScreen({ onSignIn }: { onSignIn: (name: string) => void }) {
     </section>
 
     <section className="login-form-side">
-      <div className="login-form-wrap">
-        <header className="login-heading">
-          <h1>Sign in</h1>
-          <p>Welcome back. Enter your account details to continue.</p>
-        </header>
-        <form className="sign-in-form" onSubmit={submit}>
-          <label htmlFor="credential">Email or Username</label>
-          <div className="login-input-wrap"><Symbol>person</Symbol><input id="credential" name="credential" placeholder="name@company.com or username" required type="text" /></div>
-          <label htmlFor="password">Password</label>
-          <div className="login-input-wrap"><Symbol>lock</Symbol><input id="password" name="password" placeholder="Enter your password" required type={showPassword ? 'text' : 'password'} /><button aria-label={showPassword ? 'Hide password' : 'Show password'} className="password-toggle" type="button" onClick={() => setShowPassword((value) => !value)}><Symbol>{showPassword ? 'visibility_off' : 'visibility'}</Symbol></button></div>
-          <button className="sign-in-button" type="submit">Sign in <Symbol>arrow_forward</Symbol></button>
-        </form>
-      </div>
+      <div className="login-form-wrap">{children}</div>
     </section>
   </main>
 }
 
-const ROLES: Role[] = ['Admin', 'Member', 'Viewer']
+function PasswordField({ id, name = 'password', placeholder = 'Enter your password', minLength, value, onChange }: { id: string; name?: string; placeholder?: string; minLength?: number; value: string; onChange: (value: string) => void }) {
+  const [showPassword, setShowPassword] = useState(false)
+  return <div className="login-input-wrap"><Symbol>lock</Symbol><input autoComplete={name === 'password' ? 'current-password' : 'new-password'} id={id} minLength={minLength} name={name} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} required type={showPassword ? 'text' : 'password'} value={value} /><button aria-label={showPassword ? 'Hide password' : 'Show password'} className="password-toggle" type="button" onClick={() => setShowPassword((value) => !value)}><Symbol>{showPassword ? 'visibility_off' : 'visibility'}</Symbol></button></div>
+}
+
+function LoginScreen({ onSignIn }: { onSignIn: (user: AuthUser) => void }) {
+  const location = useLocation()
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const notice = (location.state as { notice?: string } | null)?.notice
+
+  const signIn = async (event?: FormEvent) => {
+    event?.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const user = await login(email.trim(), password)
+      return user
+    } catch (err) {
+      setError(message(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const submit = async (event: FormEvent) => {
+    const user = await signIn(event)
+    if (user) onSignIn(user)
+  }
+  return <AuthShell>
+    <header className="login-heading">
+      <h1>Sign in</h1>
+      <p>Welcome back. Enter your account details to continue.</p>
+    </header>
+    {notice && <p className="auth-notice" role="status">{notice}</p>}
+    <form className="sign-in-form" onSubmit={submit}>
+      <label htmlFor="email">Email</label>
+      <div className="login-input-wrap"><Symbol>person</Symbol><input autoComplete="email" id="email" name="email" onChange={(event) => setEmail(event.target.value)} placeholder="name@company.com" required type="text" value={email} /></div>
+      <label htmlFor="password">Password</label>
+      <PasswordField id="password" onChange={setPassword} value={password} />
+      {error && <p className="auth-error" role="alert">{error}</p>}
+      <button className="sign-in-button" disabled={busy} type="submit">Sign in <Symbol>arrow_forward</Symbol></button>
+    </form>
+  </AuthShell>
+}
+
+// Opened from an invite link: the email and role come from the invite, the person picks a name and password.
+function SignupScreen() {
+  const [params] = useSearchParams()
+  const token = params.get('token') ?? ''
+  const navigate = useNavigate()
+  const [invite, setInvite] = useState<{ email: string; role: Role } | 'invalid' | null>(null)
+  const [name, setName] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    checkInvitation(token).then((found) => !cancelled && setInvite(found), () => !cancelled && setInvite('invalid'))
+    return () => { cancelled = true }
+  }, [token])
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      await signup(token, name.trim(), password)
+      navigate('/login', { replace: true, state: { notice: 'Account created. Sign in with your new password.' } })
+    } catch (err) {
+      setError(message(err))
+      setBusy(false)
+    }
+  }
+
+  return <AuthShell>
+    <header className="login-heading">
+      <h1>Create your account</h1>
+      <p>{invite === 'invalid' ? 'This invite link is not valid.' : 'You were invited to this workspace.'}</p>
+    </header>
+    {invite === 'invalid' && <p className="auth-error" role="alert">This invite link is invalid, expired or already used. Ask your admin for a new invite.</p>}
+    {invite && invite !== 'invalid' && <form className="sign-in-form" onSubmit={submit}>
+      <label htmlFor="signup-email">Email</label>
+      <div className="login-input-wrap read-only"><Symbol>alternate_email</Symbol><input id="signup-email" readOnly value={invite.email} /></div>
+      <p className="signup-email">Role: <span className={`role-badge role-${invite.role}`}>{roleLabel(invite.role)}</span></p>
+      <label htmlFor="signup-name">Name</label>
+      <div className="login-input-wrap"><Symbol>person</Symbol><input autoComplete="name" id="signup-name" onChange={(event) => setName(event.target.value)} placeholder="Your name" required value={name} /></div>
+      <label htmlFor="signup-password">Password</label>
+      <PasswordField id="signup-password" minLength={10} name="new-password" onChange={setPassword} placeholder="At least 10 characters" value={password} />
+      <small className="field-hint">Use at least 10 characters. No other rules.</small>
+      {error && <p className="auth-error" role="alert">{error}</p>}
+      <button className="sign-in-button" disabled={busy} type="submit">Create account <Symbol>arrow_forward</Symbol></button>
+    </form>}
+  </AuthShell>
+}
+
+const ROLES: Role[] = ['admin', 'member', 'viewer']
 const ROLE_DETAILS: Record<Role, { icon: string; blurb: string }> = {
-  Admin: { icon: 'shield_person', blurb: 'Manages members, roles and workspace settings.' },
-  Member: { icon: 'edit_note', blurb: 'Runs the pipeline, edits nodes and drafts worksheets.' },
-  Viewer: { icon: 'visibility', blurb: 'Opens drawings and reads worksheets without editing.' },
+  admin: { icon: 'shield_person', blurb: 'Runs the pipeline and the chatbot, manages the team, bots and study package.' },
+  member: { icon: 'edit_note', blurb: 'Edits worksheets. Reads everything else.' },
+  viewer: { icon: 'visibility', blurb: 'Opens drawings and reads worksheets, exports CSV.' },
 }
 const AVATAR_TONES = 6
 
@@ -115,64 +193,49 @@ function Avatar({ name, className = '' }: { name: string; className?: string }) 
   return <span className={`avatar ${avatarTone(name)} ${className}`}>{initialsForName(name)}</span>
 }
 
-function AddMemberDialog({ onClose, onAdd }: { onClose: () => void; onAdd: (nameOrEmail: string, role: Role) => void }) {
-  const [role, setRole] = useState<Role>('Member')
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    const form = new FormData(event.currentTarget)
-    onAdd(String(form.get('user') ?? '').trim(), role)
-  }
+function InviteDialog({ onClose }: { onClose: () => void }) {
   return <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
     <section aria-labelledby="add-member-title" aria-modal="true" className="member-dialog" role="dialog">
       <header className="dialog-header">
         <span className="dialog-icon"><Symbol>person_add</Symbol></span>
-        <div><h2 id="add-member-title">Invite a teammate</h2><p>They'll get access to this workspace's drawings and worksheets.</p></div>
+        <div><h2 id="add-member-title">Invite a teammate</h2><p>Make a single-use link. They choose a name and password.</p></div>
         <button aria-label="Close dialog" className="icon-button" onClick={onClose} type="button"><Symbol>close</Symbol></button>
       </header>
-      <form className="dialog-form" onSubmit={submit}>
-        <label htmlFor="invite-user">Name or email</label>
-        <div className="field-wrap"><Symbol>alternate_email</Symbol><input autoFocus id="invite-user" name="user" placeholder="jane@company.com" required /></div>
-        <span className="field-label" id="invite-role-label">Role</span>
-        <div aria-labelledby="invite-role-label" className="role-picker" role="radiogroup">
-          {ROLES.map((option) => <button aria-checked={role === option} className={`role-option role-${option.toLowerCase()}${role === option ? ' selected' : ''}`} key={option} onClick={() => setRole(option)} role="radio" type="button">
-            <Symbol>{ROLE_DETAILS[option].icon}</Symbol><strong>{option}</strong><small>{ROLE_DETAILS[option].blurb}</small>
-          </button>)}
-        </div>
-        <div className="dialog-actions">
-          <button className="button-secondary" onClick={onClose} type="button">Cancel</button>
-          <button className="button-primary" type="submit"><Symbol>send</Symbol>Send invite</button>
-        </div>
-      </form>
+      <div className="dialog-form"><InviteForm /></div>
     </section>
   </div>
 }
 
-function Dashboard({ userName, onSignOut }: { userName: string; onSignOut: () => void }) {
+function Dashboard({ user, onSignOut }: { user: AuthUser; onSignOut: () => void }) {
+  const { isAdmin } = useRole()
   const location = useLocation()
   const navigate = useNavigate()
   const section: Section = location.pathname === '/viewer' ? 'Application' : 'Team'
   const [applicationOpened, setApplicationOpened] = useState(() => location.pathname === '/viewer')
-  const [members, setMembers] = useState<Member[]>([])
+  const [members, setMembers] = useState<TeamUser[]>([])
   const [dialogOpen, setDialogOpen] = useState(false)
-  const [openMenu, setOpenMenu] = useState<number | null>(null)
+  const [openMenu, setOpenMenu] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [roleFilter, setRoleFilter] = useState<Role | 'All'>('All')
   const [profileOpen, setProfileOpen] = useState(false)
   const [notice, setNotice] = useState('')
-  const filteredMembers = members.filter((member) => `${member.name} ${member.title} ${member.email}`.toLowerCase().includes(query.toLowerCase()) && (roleFilter === 'All' || member.role === roleFilter))
+  const [error, setError] = useState('')
+  const filteredMembers = members.filter((member) => `${member.name} ${member.email}`.toLowerCase().includes(query.toLowerCase()) && (roleFilter === 'All' || member.role === roleFilter))
   const countFor = (role: Role) => members.filter((member) => member.role === role).length
 
-  const addMember = (nameOrEmail: string, role: Role) => {
-    const isEmail = nameOrEmail.includes('@')
-    const name = isEmail ? nameOrEmail.split('@')[0].replace(/[._-]/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()) : nameOrEmail
-    const email = isEmail ? nameOrEmail : `${name.toLowerCase().replace(/\s+/g, '.')}@inklayer-demo.com`
-    setMembers((current) => [...current, { id: Date.now(), name, title: 'Invited member', email, role }])
-    setDialogOpen(false)
-    setNotice(`Invitation sent to ${email} as ${role}.`)
-  }
-  const setMemberRole = (id: number, role: Role) => {
-    setMembers((current) => current.map((member) => member.id === id ? { ...member, role } : member))
+  // Only admins may list users; everyone else sees the role guide instead of a roster.
+  useEffect(() => {
+    if (isAdmin) listUsers().then(setMembers, (err) => setError(message(err)))
+  }, [isAdmin])
+
+  const changeRole = (member: TeamUser, role: 'member' | 'viewer') => {
     setOpenMenu(null)
+    setUserRole(member.id, role).then((updated) => setMembers((current) => current.map((item) => item.id === updated.id ? { ...item, role: updated.role } : item)), (err) => setError(message(err)))
+  }
+  const remove = (member: TeamUser) => {
+    setOpenMenu(null)
+    if (!window.confirm(`Remove ${member.name} from the workspace?`)) return
+    removeUser(member.id).then(() => setMembers((current) => current.filter((item) => item.id !== member.id)), (err) => setError(message(err)))
   }
   const handleSectionChange = (nextSection: Section) => {
     navigate(nextSection === 'Team' ? '/team' : '/viewer')
@@ -181,79 +244,78 @@ function Dashboard({ userName, onSignOut }: { userName: string; onSignOut: () =>
 
   const stats = [
     { label: 'Total members', value: members.length, icon: 'groups', tone: 'indigo' },
-    { label: 'Admins', value: countFor('Admin'), icon: 'shield_person', tone: 'violet' },
-    { label: 'Members', value: countFor('Member'), icon: 'edit_note', tone: 'teal' },
-    { label: 'Viewers', value: countFor('Viewer'), icon: 'visibility', tone: 'amber' },
+    { label: 'Admins', value: countFor('admin'), icon: 'shield_person', tone: 'violet' },
+    { label: 'Members', value: countFor('member'), icon: 'edit_note', tone: 'teal' },
+    { label: 'Viewers', value: countFor('viewer'), icon: 'visibility', tone: 'amber' },
   ]
 
-  return <DashboardFrame memberCount={members.length} userName={userName} section={section} onSectionChange={handleSectionChange} onSignOut={onSignOut} profileOpen={profileOpen} setProfileOpen={setProfileOpen}>
+  return <DashboardFrame memberCount={isAdmin ? `${members.length}` : ''} user={user} section={section} onSectionChange={handleSectionChange} onSignOut={onSignOut} profileOpen={profileOpen} setProfileOpen={setProfileOpen}>
     <main className="team-content" hidden={section !== 'Team'}>
       <header className="team-hero">
         <div aria-hidden="true" className="team-hero-glow" />
         <div className="team-title">
           <p className="eyebrow">Workspace</p>
           <h1>Team</h1>
-          <p>Invite the people who review drawings and sign off worksheets.</p>
+          <p>{isAdmin ? 'Invite the people who review drawings and sign off worksheets.' : 'The people who review drawings and sign off worksheets.'}</p>
         </div>
-        <button className="button-primary add-member-button" onClick={() => setDialogOpen(true)} type="button"><Symbol>add</Symbol>Invite member</button>
+        {isAdmin && <button className="button-primary add-member-button" onClick={() => setDialogOpen(true)} type="button"><Symbol>add</Symbol>Invite member</button>}
       </header>
 
-      <section aria-label="Team summary" className="stat-grid">
+      {isAdmin && <section aria-label="Team summary" className="stat-grid">
         {stats.map((stat) => <article className={`stat-card stat-${stat.tone}`} key={stat.label}>
           <span className="stat-icon"><Symbol>{stat.icon}</Symbol></span>
           <span className="stat-copy"><small>{stat.label}</small><strong>{stat.value}</strong></span>
         </article>)}
-      </section>
+      </section>}
 
       {notice && <div className="notice-bar" role="status"><Symbol>check_circle</Symbol>{notice}<button aria-label="Dismiss notice" onClick={() => setNotice('')} type="button"><Symbol>close</Symbol></button></div>}
+      {error && <p className="auth-error" role="alert">{error}</p>}
 
-      {members.length ? <section className="roster-card">
+      {isAdmin ? <section className="roster-card">
         <div className="roster-tools">
           <label className="roster-search"><Symbol>search</Symbol><input aria-label="Search team members" onChange={(event) => setQuery(event.target.value)} placeholder="Search by name or email" value={query} /></label>
           <div aria-label="Filter by role" className="segmented" role="tablist">
             {(['All', ...ROLES] as const).map((option) => <button aria-selected={roleFilter === option} className={roleFilter === option ? 'active' : ''} key={option} onClick={() => setRoleFilter(option)} role="tab" type="button">
-              {option}<span>{option === 'All' ? members.length : countFor(option)}</span>
+              {option === 'All' ? option : roleLabel(option)}<span>{option === 'All' ? members.length : countFor(option)}</span>
             </button>)}
           </div>
         </div>
         {filteredMembers.length ? <div className="roster-table-wrap"><table className="roster-table"><thead><tr><th scope="col">Member</th><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Status</th><th aria-label="Actions" scope="col" /></tr></thead><tbody>
           {filteredMembers.map((member) => <tr key={member.id}>
-            <td><div className="member-identity"><Avatar name={member.name} /><span><strong>{member.name}</strong><small>{member.title}</small></span></div></td>
+            <td><div className="member-identity"><Avatar name={member.name} /><span><strong>{member.name}</strong><small>Joined {new Date(member.createdAt).toLocaleDateString()}</small></span></div></td>
             <td className="member-email">{member.email}</td>
-            <td><span className={`role-badge role-${member.role.toLowerCase()}`}><Symbol>{ROLE_DETAILS[member.role].icon}</Symbol>{member.role}</span></td>
-            <td><span className="status-pill"><i />Invite pending</span></td>
-            <td className="action-cell"><div className="action-menu-wrap"><button aria-expanded={openMenu === member.id} aria-label={`Actions for ${member.name}`} className="icon-button row-menu-button" onClick={() => setOpenMenu(openMenu === member.id ? null : member.id)} type="button"><Symbol>more_horiz</Symbol></button>
-              {openMenu === member.id && <div className="row-action-menu"><span className="menu-caption">Set role</span>{ROLES.map((role) => <button key={role} onClick={() => setMemberRole(member.id, role)} type="button"><span><Symbol>{ROLE_DETAILS[role].icon}</Symbol>{role}</span>{member.role === role && <Symbol className="menu-check">check</Symbol>}</button>)}<hr /><button onClick={() => { setNotice(`Showing CAD revision and checkout history for ${member.name}.`); setOpenMenu(null) }} type="button"><span><Symbol>history</Symbol>View history</span></button><button className="remove-action" onClick={() => { if (window.confirm(`Remove ${member.name} from Refinery Unit 04-A?`)) setMembers((current) => current.filter((item) => item.id !== member.id)); setOpenMenu(null) }} type="button"><span><Symbol>person_remove</Symbol>Remove member</span></button></div>}
-            </div></td>
+            <td><span className={`role-badge role-${member.role}`}><Symbol>{ROLE_DETAILS[member.role].icon}</Symbol>{roleLabel(member.role)}</span></td>
+            <td><span className="status-pill"><i />Active</span></td>
+            <td className="action-cell">{member.id !== user.id && <div className="action-menu-wrap"><button aria-expanded={openMenu === member.id} aria-label={`Actions for ${member.name}`} className="icon-button row-menu-button" onClick={() => setOpenMenu(openMenu === member.id ? null : member.id)} type="button"><Symbol>more_horiz</Symbol></button>
+              {openMenu === member.id && <div className="row-action-menu"><span className="menu-caption">Set role</span>{(['member', 'viewer'] as const).map((role) => <button key={role} onClick={() => changeRole(member, role)} type="button"><span><Symbol>{ROLE_DETAILS[role].icon}</Symbol>{roleLabel(role)}</span>{member.role === role && <Symbol className="menu-check">check</Symbol>}</button>)}<hr /><button className="remove-action" onClick={() => remove(member)} type="button"><span><Symbol>person_remove</Symbol>Remove member</span></button></div>}
+            </div>}</td>
           </tr>)}
         </tbody></table></div> : <div className="roster-no-match"><Symbol>search_off</Symbol><strong>No one matches that search</strong><span>Try another name or role filter.</span></div>}
         <footer className="roster-footer"><span>Showing {filteredMembers.length} of {members.length}</span><span><Symbol>lock</Symbol>Access is managed by your workspace admin.</span></footer>
       </section> : <section className="roster-empty">
-        <div aria-hidden="true" className="empty-avatars"><span className="avatar tone-0">AK</span><span className="avatar tone-2">RS</span><span className="avatar tone-4">MJ</span><span className="empty-plus"><Symbol>add</Symbol></span></div>
-        <h2>Build your review team</h2>
-        <p>HAZOP is a team sport. Invite your process engineers, operators and safety leads to review nodes and worksheets together.</p>
-        <button className="button-primary" onClick={() => setDialogOpen(true)} type="button"><Symbol>person_add</Symbol>Invite your first teammate</button>
+        <h2>What each role can do</h2>
+        <p>You are signed in as {roleLabel(user.role)}. Your workspace admin manages the team and roles.</p>
         <div className="role-cards">
-          {ROLES.map((role) => <article className={`role-card role-${role.toLowerCase()}`} key={role}><Symbol>{ROLE_DETAILS[role].icon}</Symbol><strong>{role}</strong><span>{ROLE_DETAILS[role].blurb}</span></article>)}
+          {ROLES.map((role) => <article className={`role-card role-${role}`} key={role}><Symbol>{ROLE_DETAILS[role].icon}</Symbol><strong>{roleLabel(role)}</strong><span>{ROLE_DETAILS[role].blurb}</span></article>)}
         </div>
       </section>}
     </main>
     {applicationOpened && <div className="application-workspace pdf-application" hidden={section !== 'Application'}><PidViewer embedded /></div>}
-    {dialogOpen && section === 'Team' && <AddMemberDialog onClose={() => setDialogOpen(false)} onAdd={addMember} />}
+    {dialogOpen && section === 'Team' && isAdmin && <InviteDialog onClose={() => setDialogOpen(false)} />}
     <Outlet />
   </DashboardFrame>
 }
 
-function DashboardFrame({ children, memberCount, userName, section, onSectionChange, onSignOut, profileOpen, setProfileOpen }: { children: ReactNode; memberCount: number; userName: string; section: Section; onSectionChange: (section: Section) => void; onSignOut: () => void; profileOpen: boolean; setProfileOpen: (open: boolean) => void }) {
+function DashboardFrame({ children, memberCount, user, section, onSectionChange, onSignOut, profileOpen, setProfileOpen }: { children: ReactNode; memberCount: string; user: AuthUser; section: Section; onSectionChange: (section: Section) => void; onSignOut: () => void; profileOpen: boolean; setProfileOpen: (open: boolean) => void }) {
   const navItems: { id: Section; icon: string; label: string; hint: string }[] = [
-    { id: 'Team', icon: 'groups', label: 'Team', hint: `${memberCount}` },
+    { id: 'Team', icon: 'groups', label: 'Team', hint: memberCount },
     { id: 'Application', icon: 'schema', label: 'P&ID Viewer', hint: 'App' },
   ]
   return <div className="dashboard-shell">
     <header className="dashboard-header">
-      <div className="header-product"><Brand compact /><span className="header-divider" /><nav aria-label="Breadcrumb" className="breadcrumb"><span>Workspace</span><Symbol>chevron_right</Symbol><strong>{section === 'Team' ? 'Team' : 'P&ID Viewer'}</strong></nav></div>
-      <div className="profile-wrap"><button aria-expanded={profileOpen} className="profile-button" onClick={() => setProfileOpen(!profileOpen)} type="button"><Avatar className="profile-avatar" name={userName} /><span><strong>{userName}</strong><small>Workspace owner</small></span><Symbol>expand_more</Symbol></button>
-        {profileOpen && <div className="profile-menu"><div className="profile-menu-head"><Avatar name={userName} /><span><strong>{userName}</strong><small>Signed in</small></span></div><button onClick={() => { setProfileOpen(false); onSignOut() }} type="button"><Symbol>logout</Symbol>Sign out</button></div>}
+      <div className="header-product"><Brand compact /><span className="header-divider" /><nav aria-label="Breadcrumb" className="breadcrumb"><span>Workspace</span><Symbol>chevron_right</Symbol>{section === 'Team' ? <strong>Team</strong> : <button className="breadcrumb-link" onClick={() => window.dispatchEvent(new Event('inklayer:new-file'))} title="Back to the upload page" type="button"><strong>P&amp;ID Viewer</strong></button>}</nav></div>
+      <div className="profile-wrap"><button aria-expanded={profileOpen} className="profile-button" onClick={() => setProfileOpen(!profileOpen)} type="button"><Avatar className="profile-avatar" name={user.name} /><span><strong>{user.name}</strong><small>{roleLabel(user.role)}</small></span><Symbol>expand_more</Symbol></button>
+        {profileOpen && <div className="profile-menu"><div className="profile-menu-head"><Avatar name={user.name} /><span><strong>{user.name}</strong><small>{user.email}</small></span></div><button onClick={() => { setProfileOpen(false); onSignOut() }} type="button"><Symbol>logout</Symbol>Sign out</button></div>}
       </div>
     </header>
     <div className="dashboard-body">
@@ -277,24 +339,41 @@ function DashboardFrame({ children, memberCount, userName, section, onSectionCha
 }
 
 export default function Portal() {
-  const [userName, setUserName] = useState('')
+  const [user, setUser] = useState<AuthUser | null>(storedSession)
   const navigate = useNavigate()
-  const signIn = (name: string) => {
-    setUserName(name)
+  // The agent's view of the user wins over the stored copy: roles change while a tab is open.
+  const refresh = useCallback(() => { refreshUser().then(setUser, () => {}) }, [])
+  useEffect(() => {
+    if (storedSession()) refresh()
+    window.addEventListener(FORBIDDEN_EVENT, refresh)
+    // Another tab signed in, out or as someone else: follow it.
+    const onStorage = (event: StorageEvent) => { if (event.key === null || event.key.startsWith('inklayer.')) setUser(storedSession()) }
+    window.addEventListener('storage', onStorage)
+    return () => {
+      window.removeEventListener(FORBIDDEN_EVENT, refresh)
+      window.removeEventListener('storage', onStorage)
+    }
+  }, [refresh])
+  const signIn = (signedIn: AuthUser) => {
+    setUser(signedIn)
     navigate('/team', { replace: true })
   }
   const signOut = () => {
-    setUserName('')
+    logout()
+    setUser(null)
     navigate('/login', { replace: true })
   }
 
-  return <Routes>
-    <Route path="/login" element={userName ? <Navigate to="/team" replace /> : <LoginScreen onSignIn={signIn} />} />
-    <Route element={userName ? <Dashboard userName={userName} onSignOut={signOut} /> : <Navigate to="/login" replace />}>
-      <Route index element={<Navigate to="/team" replace />} />
-      <Route path="team" element={null} />
-      <Route path="viewer" element={null} />
-    </Route>
-    <Route path="*" element={<Navigate to={userName ? '/team' : '/login'} replace />} />
-  </Routes>
+  return <RoleContext.Provider value={user}>
+    <Routes>
+      <Route path="/login" element={user ? <Navigate to="/team" replace /> : <LoginScreen onSignIn={signIn} />} />
+      <Route path="/signup" element={<SignupScreen />} />
+      <Route element={user ? <Dashboard user={user} onSignOut={signOut} /> : <Navigate to="/login" replace />}>
+        <Route index element={<Navigate to="/team" replace />} />
+        <Route path="team" element={null} />
+        <Route path="viewer" element={null} />
+      </Route>
+      <Route path="*" element={<Navigate to={user ? '/team' : '/login'} replace />} />
+    </Routes>
+  </RoleContext.Provider>
 }

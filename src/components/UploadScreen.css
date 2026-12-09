@@ -144,3 +144,6 @@
 .upload-team-link { display: inline-flex; align-items: center; gap: 8px; margin-top: -12px; padding: 6px 12px; border: 1px solid var(--up-line); border-radius: 999px; background: #fff; color: var(--up-accent); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .upload-team-link:hover, .upload-team-link:focus-visible { border-color: var(--up-accent); }
 .upload-team-link .upload-symbol { font-size: 18px; }
+
+.upload-dropzone[aria-disabled='true'], .upload-button:disabled { opacity: 0.55; cursor: not-allowed; }
+.upload-dropzone[aria-disabled='true']:hover { border-color: inherit; box-shadow: none; }

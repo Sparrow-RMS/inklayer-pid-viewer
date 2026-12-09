@@ -46,12 +46,15 @@ import json
 import tempfile
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from . import access
 from . import chat as chat_agent
+from .auth import current_user, require, writes_need
+from .auth import router as auth_router
 from .bots.routes import router as bots_router
+from .comments import router as comments_router
 from .graph.builder import graph
 from .pipeline import edits, jobs, llm
 from .plant3d import router as plant3d_router
@@ -67,19 +70,20 @@ _run_lock = asyncio.Lock()
 app = FastAPI(
     title='hazop-agent',
     description='P&ID to HAZOP nodes, worksheets, study package, chat and 3D plant views. '
-                'Send an API key as `Authorization: Bearer <key>` or `X-API-Key` when the server has AGENT_API_KEYS set.',
+                'Send the app API key as `X-API-Key` when the server has AGENT_API_KEYS set, and sign in (POST /agent/auth/login) for the `Authorization: Bearer` session token.',
     # Under /agent, like every route, so one proxy rule serves the docs too.
     docs_url='/agent/docs',
     openapi_url='/agent/openapi.json',
     redoc_url=None,
 )
 access.install(app)
-app.include_router(worksheets_router)
-app.include_router(study_package_router)
-app.include_router(plant3d_router)
-app.include_router(plant_scene_router)
-app.include_router(library_router)
-app.include_router(bots_router)
+# Sign-in, invitations and users (auth.py) check their own roles; the rest need a signed-in user:
+# reads for anyone, writes for the roles listed (worksheet edits: members too).
+app.include_router(auth_router)
+app.include_router(worksheets_router, dependencies=[Depends(writes_need('admin', 'member'))])
+app.include_router(comments_router, dependencies=[Depends(writes_need('admin', 'member'))])
+for _router in (study_package_router, plant3d_router, plant_scene_router, library_router, bots_router):
+    app.include_router(_router, dependencies=[Depends(writes_need('admin'))])
 
 
 @app.get('/agent/health')
@@ -89,7 +93,7 @@ async def health():
 
 
 # The raw PDF is the body; described here because FastAPI can't infer it from Request.
-@app.post('/agent/run', openapi_extra={'requestBody': {'required': True, 'content': {'application/pdf': {'schema': {'type': 'string', 'format': 'binary'}}}}})
+@app.post('/agent/run', dependencies=[Depends(require('admin'))], openapi_extra={'requestBody': {'required': True, 'content': {'application/pdf': {'schema': {'type': 'string', 'format': 'binary'}}}}})
 async def run(request: Request, fileName: str = Query('document.pdf'), maxNodes: int | None = Query(None, ge=1)):
     data = await request.body()
     if not data.startswith(b'%PDF'):
@@ -173,16 +177,20 @@ async def _stream(data, name, max_nodes):
     })
 
 
-@app.post('/agent/chat')
+@app.post('/agent/chat', dependencies=[Depends(require('admin'))])
 async def chat(body: dict):
     thread_id = (body or {}).get('threadId')
     message = ((body or {}).get('message') or '').strip()
     if not thread_id or not message:
         raise HTTPException(422, 'threadId and message are required')
+    if len(message) > 20000:
+        raise HTTPException(422, 'message is too long (20000 characters at most)')
+    display = body.get('display')
+    display = display.strip()[:300] or None if isinstance(display, str) else None
 
     async def stream():
         try:
-            async for event in chat_agent.chat(thread_id, message):
+            async for event in chat_agent.chat(thread_id, message, display):
                 yield _line(event)
         except Exception as err:  # noqa: BLE001 — reported to the viewer instead of a dropped stream
             yield _line({'type': 'error', 'message': f'{type(err).__name__}: {err}'})
@@ -190,6 +198,6 @@ async def chat(body: dict):
     return StreamingResponse(with_heartbeat(stream()), media_type='application/x-ndjson', headers=STREAM_HEADERS)
 
 
-@app.get('/agent/chat/{thread_id}')
+@app.get('/agent/chat/{thread_id}', dependencies=[Depends(current_user)])
 async def chat_history(thread_id: str):
     return {'threadId': thread_id, 'messages': await chat_agent.history(thread_id)}

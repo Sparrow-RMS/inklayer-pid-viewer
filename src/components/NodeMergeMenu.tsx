@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { pickNodeColor } from '../lib/annotationFromNode'
+import { DENIED, useRole } from '../lib/role'
 import './NodeMergeMenu.css'
 
 export interface MergeTarget {
@@ -20,6 +21,7 @@ export interface NodeMergeMenuProps {
 
 export default function NodeMergeMenu({ x, y, sourceLabel, targets, onSelect, onOpenWorksheet, onClose }: NodeMergeMenuProps) {
   const ref = useRef<HTMLDivElement>(null)
+  const { isAdmin } = useRole()
 
   useEffect(() => {
     const handlePointerDown = (e: MouseEvent) => {
@@ -50,7 +52,7 @@ export default function NodeMergeMenu({ x, y, sourceLabel, targets, onSelect, on
         <div className="node-merge-menu-empty">No other nodes to merge into yet.</div>
       ) : (
         targets.map((t) => (
-          <button key={t.nodeNumber} className="node-merge-menu-item" onClick={() => onSelect(t)}>
+          <button key={t.nodeNumber} className="node-merge-menu-item" onClick={() => onSelect(t)} disabled={!isAdmin} title={isAdmin ? undefined : DENIED}>
             <span className="node-merge-menu-swatch" style={{ background: pickNodeColor(t.colorIndex) }} />
             <span className="node-merge-menu-label">
               Node {t.nodeNumber} — {t.label}

@@ -85,3 +85,17 @@ def test_a_path_in_the_file_name_cannot_escape_the_study_folder(jobs_dir):
     doc = upload('pfd', '../../evil.pdf').json()
     assert doc['fileName'] == 'evil.pdf'
     assert (jobs_dir / 'studies' / STUDY / 'documents' / doc['id'] / 'evil.pdf').exists()
+
+
+def test_stored_documents_download_safely(jobs_dir):
+    def put(name, body, content_type):
+        r = client.post(f'/agent/hazop/studies/{STUDY}/documents', params={'docType': 'pfd', 'fileName': name}, content=body,
+                        headers={'Content-Type': content_type})
+        return r.json()
+
+    pdf = put('a.pdf', b'%PDF-1.4 x', 'application/pdf')
+    page = put('page.pdf', b'<script>alert(1)</script>', 'text/html')
+    got = client.get(f"/agent/hazop/documents/{pdf['id']}/file")
+    assert got.headers['content-disposition'].startswith('inline') and got.headers['x-content-type-options'] == 'nosniff'
+    got = client.get(f"/agent/hazop/documents/{page['id']}/file")
+    assert got.headers['content-disposition'].startswith('attachment') and got.headers['x-content-type-options'] == 'nosniff'

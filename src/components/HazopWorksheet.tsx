@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { pickNodeColor } from '../lib/annotationFromNode'
 import {
   GUIDEWORDS,
@@ -17,13 +17,16 @@ import {
   updateItem,
   worksheetNodeId,
   worksheetToCsv,
+  downloadWorksheetXlsx,
   type Cause,
   type Consequence,
   type Deviation,
   type GenerateResult,
   type ItemKind,
 } from '../lib/hazopApi'
+import { DENIED, useRole } from '../lib/role'
 import type { ReviewedNode } from './ChatPanel'
+import { CommentsLayer, Pins, useThreads } from './WorksheetComments'
 import './HazopWorksheet.css'
 
 export interface HazopWorksheetProps {
@@ -38,12 +41,21 @@ export interface HazopWorksheetProps {
   /** Study-package documents still missing; null while unknown. */
   packageMissing?: string[] | null
   onOpenPackage?: () => void
+  /** Viewers: editable cells render as plain text and the add / delete buttons are gone. CSV export stays. */
+  readOnly?: boolean
+  /** Admin ticked "Send to Sparrow" on a comment: the message to put in the chat. */
+  onSendToAgent?: (message: string, display: string) => void
+  /** The chat is mid-run, so "Send to Sparrow" is off. */
+  agentBusy?: boolean
 }
+
+const ReadOnlyContext = createContext(false)
 
 /** Text that turns into a textarea on click and saves on blur (Esc cancels). */
 function EditableText({ value, placeholder, onSave, className }: { value: string; placeholder: string; onSave: (v: string) => void; className?: string }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(value)
+  const readOnly = useContext(ReadOnlyContext)
   const ref = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     if (editing) ref.current?.focus()
@@ -52,6 +64,7 @@ function EditableText({ value, placeholder, onSave, className }: { value: string
     setDraft(value)
     setEditing(true)
   }
+  if (readOnly) return <span className={`ws-text ${className ?? ''}`}>{value}</span>
   if (!editing) {
     return (
       <span
@@ -91,6 +104,7 @@ function EditableText({ value, placeholder, onSave, className }: { value: string
 }
 
 function Rating({ value, label, onChange }: { value: number | null; label: string; onChange: (v: number | null) => void }) {
+  if (useContext(ReadOnlyContext)) return <span aria-label={label}>{value ?? '—'}</span>
   return (
     <select className="ws-rating" aria-label={label} value={value ?? ''} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}>
       <option value="">—</option>
@@ -146,7 +160,8 @@ function layout(deviations: Deviation[]): Row[] {
   return rows
 }
 
-export default function HazopWorksheet({ node, studyId, rightOffset, onClose, onRowsChanged, packageMissing, onOpenPackage }: HazopWorksheetProps) {
+export default function HazopWorksheet({ node, studyId, rightOffset, onClose, onRowsChanged, packageMissing, onOpenPackage, readOnly = false, onSendToAgent, agentBusy }: HazopWorksheetProps) {
+  const { isAdmin } = useRole()
   const nodeId = worksheetNodeId(node)
   const [deviations, setDeviations] = useState<Deviation[]>([])
   const [loading, setLoading] = useState(true)
@@ -157,6 +172,21 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
 
   const hazop = node.shapeType === 'hazop' ? node.hazop : undefined
   const rows = useMemo(() => layout(deviations), [deviations])
+  const sorted = useMemo(() => ordered(deviations), [deviations])
+  const comments = useThreads(studyId, nodeId)
+  /** data-anchor -> row number, for the comment quote line and the message to Sparrow. */
+  const anchorLabels = useMemo(() => {
+    const labels: Record<string, string> = {}
+    for (const r of rows) {
+      labels[`deviations:${r.dev.id}`] = `${r.devNo} deviation`
+      if (r.cause) labels[`causes:${r.cause.id}`] = `${r.causeNo} cause`
+      if (!r.cons) continue
+      labels[`consequences:${r.cons.id}`] = `${r.consNo} consequence`
+      r.cons.safeguards.forEach((s, m) => (labels[`safeguards:${s.id}`] = `${r.consNo}.${m + 1} safeguard`))
+      r.cons.recommendations.forEach((rec, m) => (labels[`recommendations:${rec.id}`] = `${r.consNo} recommendation ${m + 1}`))
+    }
+    return labels
+  }, [rows])
 
   const commit = useCallback(
     (next: Deviation[]) => {
@@ -214,23 +244,26 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
   const remove = (kind: ItemKind, id: string, what: string, dev: Deviation) => {
     const cascades = kind === 'deviations' || kind === 'causes' || kind === 'consequences'
     if (cascades && !window.confirm(`Delete this ${what} and everything under it?`)) return
-    if (kind === 'deviations') return change(() => deleteItem(kind, id).then(() => undefined), id)
+    if (kind === 'deviations') return change(() => deleteItem(kind, id).then(() => (comments.reload(), undefined)), id)
     // reload the deviation after deleting something inside it
     return change(async () => {
       await deleteItem(kind, id)
+      comments.reload()
       return (await getWorksheet(studyId!, nodeId)).find((d) => d.id === dev.id)
     })
   }
 
   /** Step 4: the agent drafts this node's worksheet and adds it. */
   const generate = async (replace: boolean) => {
-    if (replace && !window.confirm(`Delete this node's ${deviations.length} deviations and replace them with a new draft?`)) return
+    const threadCount = comments.threads.length
+    if (replace && !window.confirm(`Delete this node's ${deviations.length} deviations and replace them with a new draft?${threadCount ? ` This also deletes ${threadCount} comment thread${threadCount === 1 ? '' : 's'}.` : ''}`)) return
     setBusy(true)
     setGenerating(true)
     setGenerated(null)
     try {
       const result = await generateWorksheet(studyId!, nodeId, replace)
       commit(result.deviations)
+      comments.reload()
       setGenerated(result)
       setError(null)
     } catch (err) {
@@ -302,23 +335,28 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
         )}
 
         <div className="hazop-toolbar">
-          <button className="hazop-btn-primary" onClick={addDeviation} disabled={busy || !studyId || loading}>
-            Add deviation
-          </button>
+          {!readOnly && (
+            <button className="hazop-btn-primary" onClick={addDeviation} disabled={busy || !studyId || loading}>
+              Add deviation
+            </button>
+          )}
           <button
             onClick={() => generate(false)}
-            disabled={busy || !studyId || loading}
-            title="Draft this node's deviations, causes (with their valve / line tags), consequences, safeguards and recommendations from the drawing, the C&E table and the study package. Deviations already here are kept."
+            disabled={busy || !studyId || loading || !isAdmin}
+            title={isAdmin ? "Draft this node's deviations, causes (with their valve / line tags), consequences, safeguards and recommendations from the drawing, the C&E table and the study package. Deviations already here are kept." : DENIED}
           >
             {generating ? 'Generating…' : 'Generate worksheet'}
           </button>
           {deviations.length > 0 && (
-            <button onClick={() => generate(true)} disabled={busy || !studyId || loading} title="Delete this node's deviations and draft them again">
+            <button onClick={() => generate(true)} disabled={busy || !studyId || loading || !isAdmin} title={isAdmin ? "Delete this node's deviations and draft them again" : DENIED}>
               Replace with new draft
             </button>
           )}
           <button onClick={exportCsv} disabled={deviations.length === 0}>
             Export CSV
+          </button>
+          <button onClick={() => studyId && downloadWorksheetXlsx(studyId).catch((e) => setError(e.message))} disabled={!studyId} title="Every node of this drawing, one sheet each">
+            Export XLSX
           </button>
           <span className="hazop-summary">
             {deviations.length} deviations · {consequences.length} consequences · {openRecs} open recommendations · {highRisk} high risk
@@ -358,7 +396,8 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
           </div>
         )}
 
-        <div className="hazop-table-wrap">
+        <CommentsLayer comments={comments} studyId={studyId} nodeTitle={`Node ${node.nodeNumber} · ${node.label}`} labels={anchorLabels} deviations={sorted} onSendToAgent={onSendToAgent} agentBusy={agentBusy}>
+          <ReadOnlyContext.Provider value={readOnly}>
           <datalist id="hazop-parameters">
             {PARAMETERS.map((p) => (
               <option key={p} value={p} />
@@ -393,68 +432,86 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
                     {r.devSpan > 0 && (
                       <>
                         <td rowSpan={r.devSpan} className="ws-guide">
-                          <input
-                            key={dev.parameter}
-                            className="ws-input"
-                            aria-label="Parameter"
-                            list="hazop-parameters"
-                            defaultValue={dev.parameter}
-                            onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== dev.parameter && edit('deviations', dev.id, { parameter: e.target.value.trim() })}
-                          />
-                          <select aria-label="Guide word" value={dev.guideword} onChange={(e) => edit('deviations', dev.id, { guideword: e.target.value })}>
-                            {[...new Set([...GUIDEWORDS, dev.guideword].filter(Boolean))].map((g) => (
-                              <option key={g} value={g}>
-                                {g}
-                              </option>
-                            ))}
-                          </select>
+                          {readOnly ? (
+                            <>
+                              <div>{dev.parameter}</div>
+                              <div>{dev.guideword}</div>
+                            </>
+                          ) : (
+                            <>
+                              <input
+                                key={dev.parameter}
+                                className="ws-input"
+                                aria-label="Parameter"
+                                list="hazop-parameters"
+                                defaultValue={dev.parameter}
+                                onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== dev.parameter && edit('deviations', dev.id, { parameter: e.target.value.trim() })}
+                              />
+                              <select aria-label="Guide word" value={dev.guideword} onChange={(e) => edit('deviations', dev.id, { guideword: e.target.value })}>
+                                {[...new Set([...GUIDEWORDS, dev.guideword].filter(Boolean))].map((g) => (
+                                  <option key={g} value={g}>
+                                    {g}
+                                  </option>
+                                ))}
+                              </select>
+                            </>
+                          )}
                         </td>
-                        <td rowSpan={r.devSpan} className="ws-dev">
+                        <td rowSpan={r.devSpan} className="ws-dev" data-anchor={`deviations:${dev.id}`}>
                           <span className="ws-no">{r.devNo}.</span>
                           <EditableText value={dev.deviation} placeholder="Describe the deviation" onSave={(v) => edit('deviations', dev.id, { deviation: v })} />
-                          <div className="ws-actions">
-                            <button onClick={() => change(() => addCause(dev.id))} disabled={busy}>
-                              + cause
-                            </button>
-                            <button className="ws-del" onClick={() => remove('deviations', dev.id, 'deviation', dev)} disabled={busy} aria-label={`Delete deviation ${r.devNo}`}>
-                              ×
-                            </button>
-                          </div>
+                          <Pins anchor={`deviations:${dev.id}`} />
+                          {!readOnly && (
+                            <div className="ws-actions">
+                              <button onClick={() => change(() => addCause(dev.id))} disabled={busy}>
+                                + cause
+                              </button>
+                              <button className="ws-del" onClick={() => remove('deviations', dev.id, 'deviation', dev)} disabled={busy} aria-label={`Delete deviation ${r.devNo}`}>
+                                ×
+                              </button>
+                            </div>
+                          )}
                         </td>
                       </>
                     )}
                     {r.causeSpan > 0 && (
-                      <td rowSpan={r.causeSpan} className="ws-cause">
+                      <td rowSpan={r.causeSpan} className="ws-cause" data-anchor={cause ? `causes:${cause.id}` : undefined}>
                         {cause ? (
                           <>
                             <span className="ws-no">{r.causeNo}.</span>
                             <EditableText value={cause.text} placeholder="Describe the cause" onSave={(v) => edit('causes', cause.id, { text: v })} />
-                            <div className="ws-actions">
-                              <button onClick={() => change(() => addConsequence(cause.id))} disabled={busy}>
-                                + consequence
-                              </button>
-                              <button className="ws-del" onClick={() => remove('causes', cause.id, 'cause', dev)} disabled={busy} aria-label={`Delete cause ${r.causeNo}`}>
-                                ×
-                              </button>
-                            </div>
+                            <Pins anchor={`causes:${cause.id}`} />
+                            {!readOnly && (
+                              <div className="ws-actions">
+                                <button onClick={() => change(() => addConsequence(cause.id))} disabled={busy}>
+                                  + consequence
+                                </button>
+                                <button className="ws-del" onClick={() => remove('causes', cause.id, 'cause', dev)} disabled={busy} aria-label={`Delete cause ${r.causeNo}`}>
+                                  ×
+                                </button>
+                              </div>
+                            )}
                           </>
-                        ) : (
+                        ) : readOnly ? null : (
                           <span className="hazop-muted">Add a cause with “+ cause”.</span>
                         )}
                       </td>
                     )}
-                    <td className="ws-cons">
+                    <td className="ws-cons" data-anchor={cons ? `consequences:${cons.id}` : undefined}>
                       {cons ? (
                         <>
                           <span className="ws-no">{r.consNo}.</span>
                           <EditableText value={cons.text} placeholder="Describe the consequence" onSave={(v) => edit('consequences', cons.id, { text: v })} />
-                          <div className="ws-actions">
-                            <button className="ws-del" onClick={() => remove('consequences', cons.id, 'consequence', dev)} disabled={busy} aria-label={`Delete consequence ${r.consNo}`}>
-                              ×
-                            </button>
-                          </div>
+                          <Pins anchor={`consequences:${cons.id}`} />
+                          {!readOnly && (
+                            <div className="ws-actions">
+                              <button className="ws-del" onClick={() => remove('consequences', cons.id, 'consequence', dev)} disabled={busy} aria-label={`Delete consequence ${r.consNo}`}>
+                                ×
+                              </button>
+                            </div>
+                          )}
                         </>
-                      ) : cause ? (
+                      ) : cause && !readOnly ? (
                         <span className="hazop-muted">Add one with “+ consequence”.</span>
                       ) : null}
                     </td>
@@ -462,19 +519,24 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
                       {cons && (
                         <>
                           {cons.safeguards.map((s, m) => (
-                            <div key={s.id} className="ws-item">
+                            <div key={s.id} className="ws-item" data-anchor={`safeguards:${s.id}`}>
                               <span className="ws-no">
                                 {r.consNo}.{m + 1}.
                               </span>
                               <EditableText value={s.text} placeholder="Safeguard" onSave={(v) => edit('safeguards', s.id, { text: v })} />
-                              <button className="ws-del" onClick={() => remove('safeguards', s.id, 'safeguard', dev)} disabled={busy} aria-label="Delete safeguard">
-                                ×
-                              </button>
+                              <Pins anchor={`safeguards:${s.id}`} />
+                              {!readOnly && (
+                                <button className="ws-del" onClick={() => remove('safeguards', s.id, 'safeguard', dev)} disabled={busy} aria-label="Delete safeguard">
+                                  ×
+                                </button>
+                              )}
                             </div>
                           ))}
-                          <button className="ws-add" onClick={() => change(() => addSafeguard(cons.id))} disabled={busy}>
-                            + safeguard
-                          </button>
+                          {!readOnly && (
+                            <button className="ws-add" onClick={() => change(() => addSafeguard(cons.id))} disabled={busy}>
+                              + safeguard
+                            </button>
+                          )}
                         </>
                       )}
                     </td>
@@ -485,26 +547,35 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
                       {cons && (
                         <>
                           {cons.recommendations.map((rec) => (
-                            <div key={rec.id} className="ws-item ws-rec">
+                            <div key={rec.id} className="ws-item ws-rec" data-anchor={`recommendations:${rec.id}`}>
+                              <Pins anchor={`recommendations:${rec.id}`} />
                               <EditableText value={rec.text} placeholder="Recommendation" onSave={(v) => edit('recommendations', rec.id, { text: v })} />
                               <div className="ws-rec-meta">
                                 <EditableText value={rec.owner} placeholder="Owner" className="ws-owner" onSave={(v) => edit('recommendations', rec.id, { owner: v })} />
-                                <select aria-label="Status" value={rec.status} onChange={(e) => edit('recommendations', rec.id, { status: e.target.value })}>
-                                  {RECOMMENDATION_STATUSES.map((st) => (
-                                    <option key={st} value={st}>
-                                      {st}
-                                    </option>
-                                  ))}
-                                </select>
-                                <button className="ws-del" onClick={() => remove('recommendations', rec.id, 'recommendation', dev)} disabled={busy} aria-label="Delete recommendation">
-                                  ×
-                                </button>
+                                {readOnly ? (
+                                  <span>{rec.status}</span>
+                                ) : (
+                                  <>
+                                    <select aria-label="Status" value={rec.status} onChange={(e) => edit('recommendations', rec.id, { status: e.target.value })}>
+                                      {RECOMMENDATION_STATUSES.map((st) => (
+                                        <option key={st} value={st}>
+                                          {st}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <button className="ws-del" onClick={() => remove('recommendations', rec.id, 'recommendation', dev)} disabled={busy} aria-label="Delete recommendation">
+                                      ×
+                                    </button>
+                                  </>
+                                )}
                               </div>
                             </div>
                           ))}
-                          <button className="ws-add" onClick={() => change(() => addRecommendation(cons.id))} disabled={busy}>
-                            + recommendation
-                          </button>
+                          {!readOnly && (
+                            <button className="ws-add" onClick={() => change(() => addRecommendation(cons.id))} disabled={busy}>
+                              + recommendation
+                            </button>
+                          )}
                         </>
                       )}
                     </td>
@@ -513,13 +584,14 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
               })}
             </tbody>
           </table>
+          </ReadOnlyContext.Provider>
           {!loading && deviations.length === 0 && (
             <div className="hazop-empty">
-              No deviations yet. Use “Generate worksheet” to draft them from the drawing, or add them one by one.
+              {readOnly ? 'No deviations yet.' : 'No deviations yet. Use “Generate worksheet” to draft them from the drawing, or add them one by one.'}
             </div>
           )}
           {loading && <div className="hazop-empty">Loading…</div>}
-        </div>
+        </CommentsLayer>
       </div>
     </div>
   )

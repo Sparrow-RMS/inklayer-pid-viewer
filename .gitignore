@@ -31,3 +31,13 @@ agent/src/hazop_agent/docs/hazop_samples/*
 
 # Drawings, results, worksheets and chats (PIPELINE_JOBS_DIR)
 data/
+
+test-results
+playwright-report
+
+# Local tooling and test scratch (not part of the app)
+.claude/
+.superpowers/
+.lavish/
+.e2e-tmp/
+__pycache__/

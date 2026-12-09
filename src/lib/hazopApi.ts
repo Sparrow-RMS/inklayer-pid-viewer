@@ -1,5 +1,5 @@
 import type { ProposedNode } from '../components/ChatPanel'
-import { agentFetch, agentUrl } from './agentClient'
+import { agentError, agentFetch, agentUrl } from './agentClient'
 
 /**
  * Client for the agent server's HAZOP worksheet routes
@@ -110,9 +110,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
   })
   if (!response.ok) {
-    const body = await response.json().catch(() => null)
-    const detail = typeof body?.detail === 'string' ? body.detail : body?.detail?.[0]?.msg
-    throw new Error(detail || `HAZOP request failed (${response.status})`)
+    throw new Error(await agentError(response, 'HAZOP request failed'))
   }
   return (response.status === 204 ? undefined : await response.json()) as T
 }
@@ -172,6 +170,18 @@ export function updateItem(kind: ItemKind, id: string, fields: Record<string, st
 
 export function deleteItem(kind: ItemKind, id: string): Promise<void> {
   return request(`/${kind}/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+/** The whole drawing as an XLSX (one sheet per node), styled by a server-side template. Saves it through the browser. */
+export async function downloadWorksheetXlsx(studyId: string, template?: string): Promise<void> {
+  const query = template ? `?${new URLSearchParams({ template })}` : ''
+  const response = await agentFetch(`${HAZOP_API}/studies/${encodeURIComponent(studyId)}/worksheet.xlsx${query}`)
+  if (!response.ok) throw new Error(await agentError(response, 'XLSX export failed'))
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(await response.blob())
+  a.download = `${studyId}-hazop.xlsx`
+  a.click()
+  URL.revokeObjectURL(a.href)
 }
 
 /** One CSV row per consequence (or per cause / deviation with none), numbered like the worksheet. */

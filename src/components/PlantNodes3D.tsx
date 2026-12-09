@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReviewedNode } from './ChatPanel'
 import { pickNodeColor } from '../lib/annotationFromNode'
 import { getPlantScene, SceneNotReadyError, sizePlantScene, type PlantScene } from '../lib/plantSceneApi'
+import { DENIED, useRole } from '../lib/role'
 import { PlantSceneView, type PickedObject, type SceneNode } from '../lib/plantScene3d'
 import './PlantNodes3D.css'
 
@@ -58,6 +59,7 @@ function groupNodes(nodes: ReviewedNode[], pageIndex: number): NodeGroup[] {
 // from the 3D view (Plant3DView), whose page the model writes freely and which
 // therefore can't show nodes.
 export default function PlantNodes3D({ jobId, fileName, nodes, rightOffset, onClose }: PlantNodes3DProps) {
+  const { isAdmin } = useRole()
   const canvasRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<PlantSceneView | null>(null)
   const [scene, setScene] = useState<PlantScene | null>(null)
@@ -82,7 +84,8 @@ export default function PlantNodes3D({ jobId, fileName, nodes, rightOffset, onCl
         const loaded = await getPlantScene(jobId)
         if (cancelled) return
         setScene(loaded)
-        if (loaded.forms && !loaded.formsStale) return
+        // Sizing is a write: only admins start it, everyone else sees the default sizes.
+        if ((loaded.forms && !loaded.formsStale) || !isAdmin) return
         setSizing('running')
         try {
           const sized = await sizePlantScene(jobId)
@@ -105,7 +108,7 @@ export default function PlantNodes3D({ jobId, fileName, nodes, rightOffset, onCl
     return () => {
       cancelled = true
     }
-  }, [jobId])
+  }, [jobId, isAdmin])
 
   // The renderer lives as long as the window.
   useEffect(() => {
@@ -182,7 +185,8 @@ export default function PlantNodes3D({ jobId, fileName, nodes, rightOffset, onCl
           )}
           <button
             className="p3n-button"
-            disabled={!scene || sizing === 'running'}
+            disabled={!scene || sizing === 'running' || !isAdmin}
+            title={isAdmin ? undefined : DENIED}
             onClick={() => window.confirm('Have Sparrow size the equipment again? This replaces the current sizes.') && void resize(true)}
           >
             Re-size equipment
@@ -196,7 +200,7 @@ export default function PlantNodes3D({ jobId, fileName, nodes, rightOffset, onCl
         {sizing === 'failed' && (
           <div className="p3n-banner p3n-banner-error">
             Couldn't size the equipment ({sizingError}). Showing default sizes.{' '}
-            <button className="p3n-link" onClick={() => void resize(false)}>
+            <button className="p3n-link" onClick={() => void resize(false)} disabled={!isAdmin} title={isAdmin ? undefined : DENIED}>
               Try again
             </button>
           </div>

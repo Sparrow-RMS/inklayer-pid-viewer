@@ -6,7 +6,7 @@
  *
  *   VITE_AGENT_URL       the agent's public base URL, e.g. https://agent.example.com
  *                        (empty = same site as the viewer, /agent proxied to it)
- *   VITE_AGENT_API_KEY   one of the agent's AGENT_API_KEYS, sent with every call
+ *   VITE_AGENT_API_KEY   one of the agent's AGENT_API_KEYS, sent with every call as X-API-Key
  *
  * A key built into the viewer can be read by anyone who can load the viewer:
  * it identifies this app to the agent, it doesn't protect the agent from
@@ -21,19 +21,45 @@ export function agentUrl(path: string): string {
   return `${AGENT_URL}${path}`
 }
 
-/** fetch() with the agent's API key added. Takes a full URL (see agentUrl). */
-export function agentFetch(url: string, init: RequestInit = {}): Promise<Response> {
-  if (!API_KEY) return fetch(url, init)
+const TOKEN_KEY = 'inklayer.session'
+
+export const getToken = (): string | null => localStorage.getItem(TOKEN_KEY)
+export const setToken = (token: string) => localStorage.setItem(TOKEN_KEY, token)
+/** Also forgets the stored user (authApi.ts), so a cleared session never leaves a role behind. */
+export const USER_KEY = 'inklayer.user'
+export const clearToken = () => {
+  localStorage.removeItem(TOKEN_KEY)
+  localStorage.removeItem(USER_KEY)
+}
+/** Fired after a 403: the stored role may be out of date, so the Portal re-reads it from /auth/me. */
+export const FORBIDDEN_EVENT = 'inklayer:forbidden'
+
+/**
+ * fetch() with the app's API key (X-API-Key) and the signed-in user's token
+ * (Authorization: Bearer) added. Takes a full URL (see agentUrl). A 401 anywhere but
+ * the sign-in pages means the session is gone (expired, or signed out in another tab):
+ * the token is dropped and the user goes to /login.
+ */
+export async function agentFetch(url: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers)
-  headers.set('Authorization', `Bearer ${API_KEY}`)
-  return fetch(url, { ...init, headers })
+  if (API_KEY) headers.set('X-API-Key', API_KEY)
+  const token = getToken()
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  const response = await fetch(url, { ...init, headers })
+  if (response.status === 401 && !['/login', '/signup'].includes(window.location.pathname)) {
+    clearToken()
+    window.location.assign('/login')
+  }
+  if (response.status === 403) window.dispatchEvent(new Event(FORBIDDEN_EVENT))
+  return response
 }
 
 /** The error message an agent response carries, or a fallback. */
 export async function agentError(response: Response, fallback: string): Promise<string> {
   const body = await response.json().catch(() => null)
   const detail = typeof body?.detail === 'string' ? body.detail : body?.detail?.[0]?.msg
-  if (response.status === 401) return 'The agent rejected this app\'s API key (check VITE_AGENT_API_KEY against AGENT_API_KEYS).'
+  if (response.status === 403) return 'Your role can\'t do this.'
+  if (response.status === 401 && detail === 'missing or invalid API key') return 'The agent rejected this app\'s API key (check VITE_AGENT_API_KEY against AGENT_API_KEYS).'
   return detail || `${fallback} (${response.status})`
 }
 
@@ -50,7 +76,10 @@ export async function openAgentFile(url: string, fileName: string): Promise<void
     tab?.close()
     throw new Error(await agentError(response, `Couldn't open ${fileName}`))
   }
-  const blobUrl = URL.createObjectURL(await response.blob())
+  // Re-typed from a short list: an uploaded HTML or SVG file must never open as a page on this origin.
+  const type = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+  const safe = /^(application\/pdf|image\/(png|jpeg|gif|webp))$/.test(type) ? type : 'application/octet-stream'
+  const blobUrl = URL.createObjectURL(new Blob([await response.blob()], { type: safe }))
   if (tab) tab.location.href = blobUrl
   else window.location.assign(blobUrl)
   // Long enough for the tab to load it.

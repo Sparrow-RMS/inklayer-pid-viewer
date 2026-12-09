@@ -75,8 +75,15 @@ other systems. Settings in `.env` (see `.env.example`):
 
 - `AGENT_HOST` / `AGENT_PORT`: where `serve` listens (default `127.0.0.1:4002`).
 - `AGENT_API_KEYS`: comma-separated keys. Once set, every `/agent` request
-  needs one, as `Authorization: Bearer <key>` or `X-API-Key: <key>`;
-  `/agent/health` and the docs stay open.
+  needs one, as `X-API-Key: <key>`; `/agent/health` and the docs stay open.
+  A key only identifies the app: every route except health, docs, sign-in,
+  sign-up and invitation checks **also needs a signed-in user**
+  (`Authorization: Bearer <session token>` from `POST /agent/auth/login`).
+  There is no service account, so a key alone no longer works for server-to-server calls.
+- `AGENT_SESSION_SECRET`: signs the session tokens. Set it to a long random string,
+  or everyone is signed out whenever the agent restarts.
+- First admin (and any password reset): `uv run hazop-agent create-admin --email you@x.com`.
+  Run it once after deploying; everyone else joins by invitation.
 - `AGENT_CORS_ORIGINS`: browser origins allowed to call it from another site.
 
 Interactive API docs are at `/agent/docs` (OpenAPI: `/agent/openapi.json`).

@@ -130,6 +130,8 @@ def checklist(study_id, documents):
     }
 
 
+INLINE_TYPES = frozenset({'application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp'})
+
 router = APIRouter(prefix='/agent/hazop')
 
 
@@ -180,7 +182,11 @@ def download_document(doc_id: str):
     path = _documents_dir(row['study_id']) / doc_id / row['file_name']
     if not path.exists():
         raise HTTPException(410, 'the file is no longer on disk')
-    return FileResponse(path, filename=row['file_name'], media_type=row['content_type'] or None)
+    # Uploaded by users: only types a browser can't run as a page are shown inline; the rest (html, svg...) always download.
+    kind = (row['content_type'] or '').split(';')[0].strip().lower()
+    disposition = 'inline' if kind in INLINE_TYPES else 'attachment'
+    return FileResponse(path, filename=row['file_name'], media_type=row['content_type'] or None,
+                        content_disposition_type=disposition, headers={'X-Content-Type-Options': 'nosniff'})
 
 
 class DocumentPatch(BaseModel):

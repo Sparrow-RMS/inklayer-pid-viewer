@@ -20,11 +20,7 @@ import { pipelineNodesToProposedNodes, isPipelineNodeFile } from './lib/pipeline
 import { formatValidation, runPipeline } from './lib/runPipeline'
 import { openSavedDrawing, type SavedDrawing, type SavedNodes } from './lib/libraryApi'
 import { describeTool, getChatHistory, sendChat } from './lib/chatApi'
-
-// Local single-user identity for now. Once this viewer is wired up behind the
-// MCP server, this will come from whoever is running the human-in-the-loop
-// review step instead of being hardcoded.
-const REVIEWER = { id: 'local-reviewer', name: 'Reviewer' }
+import { DENIED, useRole } from './lib/role'
 
 // Must match the width baked into ChatPanel.css (.chat-panel). PdfAnnotator's
 // own layout math needs a concrete size up front, so this can't be handed to
@@ -59,6 +55,7 @@ function Toolbar(props: {
   fileName: string
   maxWidth: string
 }) {
+  const { isAdmin } = useRole()
   return (
     // One row that scrolls sideways (ViewerToolbar.css), so it survives
     // adding buttons: without it, a toolbar this full silently overflows
@@ -87,7 +84,7 @@ function Toolbar(props: {
           Running… view progress
         </button>
       ) : (
-        <button className="primary" onClick={props.onRunPipeline} disabled={props.isAnalyzing}>
+        <button className="primary" onClick={props.onRunPipeline} disabled={props.isAnalyzing || !isAdmin} title={isAdmin ? undefined : DENIED}>
           {props.isAnalyzing ? 'Running…' : 'Run HAZOP pipeline'}
         </button>
       )}
@@ -131,10 +128,10 @@ function Toolbar(props: {
       </button>
       {/* Dev-only: exercises the Accept → draw-a-shape pipeline without
           needing a working OPENAI_API_KEY. Remove once that path is trusted. */}
-      <button className="subtle" onClick={props.onInsertTestNode}>Insert test node</button>
+      <button className="subtle" onClick={props.onInsertTestNode} disabled={!isAdmin} title={isAdmin ? undefined : DENIED}>Insert test node</button>
       {/* Paints a step3.json / step3-consolidated.json already on disk, e.g.
           from a CLI run (`uv run hazop-agent run` or `npm run pipeline step3`). */}
-      <button onClick={props.onLoadPipelineNodes} title="Load a step3.json / step3-consolidated.json exported by the pipeline CLI">
+      <button onClick={props.onLoadPipelineNodes} disabled={!isAdmin} title={isAdmin ? 'Load a step3.json / step3-consolidated.json exported by the pipeline CLI' : DENIED}>
         Load pipeline nodes
       </button>
     </div>
@@ -142,6 +139,9 @@ function Toolbar(props: {
 }
 
 export default function App({ embedded = false }: { embedded?: boolean }) {
+  // The signed-in person, as the reviewer on the nodes this session paints.
+  const { user, canEditWorksheet } = useRole()
+  const REVIEWER = useMemo(() => ({ id: user?.id ?? 'unknown', name: user?.name ?? 'Reviewer' }), [user])
   const [pdfData, setPdfData] = useState<ArrayBuffer | null>(null)
   const [fileName, setFileName] = useState('')
   const [chatCollapsed, setChatCollapsed] = useState(false)
@@ -213,11 +213,21 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
     setNodes3dOpen(false)
   }, [])
 
+  // The portal's breadcrumb asks for the upload page, same as the toolbar's "new file".
+  useEffect(() => {
+    const back = () => {
+      resetWorksheets()
+      setPdfData(null)
+    }
+    window.addEventListener('inklayer:new-file', back)
+    return () => window.removeEventListener('inklayer:new-file', back)
+  }, [resetWorksheets])
+
   useEffect(() => {
     if (!pdfData) return
     let cancelled = false
     void (async () => {
-      const id = await studyIdFor(fileName, pdfData)
+      const id = savedStudyId.current ?? (await studyIdFor(fileName, pdfData))
       if (cancelled) return
       setStudyId(id)
       try {
@@ -227,7 +237,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
           setMessages((prev) => [
             ...prev,
             { id: makeMessageId(), role: 'assistant', kind: 'text', text: `Earlier conversation on ${fileName}:` },
-            ...turns.map((t) => ({ id: makeMessageId(), role: t.role, kind: 'text' as const, text: t.text })),
+            ...turns.map((t) => ({ id: makeMessageId(), role: t.role, kind: 'text' as const, text: t.text, display: t.display })),
           ])
       } catch (err) {
         console.warn('[pid-viewer] could not load the chat history', err)
@@ -305,8 +315,13 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
   // needs a fresh, un-detached copy each time.
   const viewerData = useMemo(() => pdfData?.slice(0) ?? null, [pdfData, annotatorKey])
 
-  const handleFile = useCallback((file: File) => {
+  // A reopened drawing keeps its saved job id as the study id: runs made by the harness carry a
+  // suffix the file name + PDF hash can't reproduce, which left their worksheets looking empty.
+  const savedStudyId = useRef<string | null>(null)
+
+  const handleFile = useCallback((file: File, jobId?: string) => {
     file.arrayBuffer().then((buf) => {
+      savedStudyId.current = typeof jobId === 'string' ? jobId : null
       resetWorksheets()
       // Nothing painted on the last drawing belongs on this one.
       clearPaintedNodes()
@@ -327,7 +342,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
       node.shapeType === 'hazop'
         ? hazopNodeToAnnotations(node, dims, REVIEWER, colorIndex, idPrefix, review, nodeNumber)
         : [nodeToAnnotation(node, dims, REVIEWER, colorIndex, idPrefix, review, nodeNumber)],
-    [],
+    [REVIEWER],
   )
 
   // Assigns each new node a color + id, paints it onto the PDF immediately
@@ -482,8 +497,8 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
   )
 
   const handleSend = useCallback(
-    async (text: string) => {
-      setMessages((prev) => [...prev, { id: makeMessageId(), role: 'user', kind: 'text', text }])
+    async (text: string, display?: string) => {
+      setMessages((prev) => [...prev, { id: makeMessageId(), role: 'user', kind: 'text', text, display }])
       if (!studyId) {
         addAssistantText('Open a drawing first: the conversation belongs to the drawing.')
         return
@@ -510,10 +525,11 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
             replied = true
             reply(`The assistant failed: ${event.message}`)
           }
-        })
+        }, display)
         if (!replied) reply('(no reply)')
       } catch (err) {
-        reply(`The assistant isn't reachable: ${(err as Error).message}. Is the agent server running (\`uv run hazop-agent serve\` in agent/)?`)
+        if ((err as { status?: number }).status === 422) reply(`The assistant didn't accept that message: ${(err as Error).message}`)
+        else reply(`The assistant isn't reachable: ${(err as Error).message}. Is the agent server running (\`uv run hazop-agent serve\` in agent/)?`)
       } finally {
         setIsBusy(false)
       }
@@ -537,7 +553,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
       try {
         const { pdf, nodes } = await openSavedDrawing(drawing.jobId)
         savedToPaint.current = nodes
-        handleFile(new File([pdf], drawing.fileName, { type: 'application/pdf' }))
+        handleFile(new File([pdf], drawing.fileName, { type: 'application/pdf' }), drawing.jobId)
         setChatCollapsed(false)
       } catch (err) {
         setOpenSavedError(err instanceof Error ? err.message : String(err))
@@ -877,6 +893,9 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
           onRowsChanged={handleWorksheetRowsChanged}
           packageMissing={studyPackage ? studyPackage.checklist.missing : null}
           onOpenPackage={() => setPackageOpen(true)}
+          readOnly={!canEditWorksheet}
+          onSendToAgent={(message, display) => void handleSend(message, display)}
+          agentBusy={isBusy}
         />
       )}
       <Plant3DView
@@ -885,6 +904,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
         pdf={pdfData}
         fileName={fileName}
         open={plant3dOpen && !!studyId}
+        studyId={studyId}
         rightOffset={chatCollapsed ? 0 : CHAT_WIDTH_PX}
         onClose={closePlant3d}
         onBusyChange={setPlant3dBusy}

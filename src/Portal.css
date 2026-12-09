@@ -335,3 +335,27 @@
   .stat-icon { width: 34px; height: 34px; }
   .segmented { width: 100%; overflow-x: auto; }
 }
+
+/* Sign-in errors, sign-up, invite form */
+.auth-error { margin: 4px 0 0; padding: 9px 12px; border: 1px solid #f6c9cb; border-radius: 10px; color: #b4232a; background: #fff1f1; font-size: 13px; }
+.auth-notice { margin: 0 0 16px; padding: 9px 12px; border: 1px solid #bfeee6; border-radius: 10px; color: #0b6b5f; background: #e8fbf7; font-size: 13px; }
+.signup-email { margin: 0; color: var(--ink); font-size: 14px; }
+.login-input-wrap.read-only { background: var(--canvas); }
+.role-picker.role-picker-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.invite-form { display: flex; flex-direction: column; }
+.invite-form > label { margin: 12px 0 7px; color: var(--ink); font-size: 13px; font-weight: 600; }
+.invite-submit { margin-top: 16px; }
+.invite-link { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; padding: 10px 12px; border: 1px solid #bfeee6; border-radius: 12px; color: #0b6b5f; background: #e8fbf7; font-size: 12.5px; }
+.invite-link input { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink-2); background: var(--surface); font-size: 12px; }
+.invite-pending ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.invite-pending li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.invite-pending li span { display: flex; flex-direction: column; min-width: 0; font-size: 13px; }
+.invite-pending li strong { overflow: hidden; text-overflow: ellipsis; }
+.invite-pending li small { color: var(--muted); font-size: 12px; }
+.invite-pending li button { min-height: 32px; padding: 0 12px; font-size: 13px; }
+.invite-pending .field-label { display: block; margin-top: 18px; }
+.sign-in-button:disabled, .button-primary:disabled { opacity: .6; cursor: default; }
+.field-hint { color: var(--muted); font-size: 12px; }
+
+.breadcrumb-link{background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer}
+.breadcrumb-link:hover strong{text-decoration:underline}

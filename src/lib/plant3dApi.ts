@@ -34,8 +34,7 @@ export async function generatePlant3d(
     signal,
   })
   if (!response.ok || !response.body) {
-    const body = await response.json().catch(() => null)
-    throw new Error(body?.detail || `3D view request failed (${response.status})`)
+    throw new Error(await agentError(response, '3D view request failed'))
   }
 
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
