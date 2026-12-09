@@ -8,6 +8,8 @@
   --ws-accent-text: #ffffff;
   --ws-error-bg: #fdecea;
   --ws-error-text: #b42318;
+  --ws-selected: #e3ecf5; /* hovered / active suggestion */
+  --ws-mark: #fcefd6; /* matched words in a suggestion */
   --risk-low: #dff3e6;
   --risk-low-text: #11663a;
   --risk-medium: #fdf3d1;
@@ -36,6 +38,9 @@
     --ws-muted: #9a9aa3;
     --ws-subtle: #1e1f26;
     --ws-accent: #3b82f6;
+    --ws-selected: #1c3047;
+    --ws-mark: #3a2c10;
+    color-scheme: dark;
     --ws-error-bg: #3a1d1f;
     --ws-error-text: #fca5a5;
     --risk-low: #133524;
@@ -483,3 +488,20 @@
 .ws-risk-medium { background: var(--risk-medium); color: var(--risk-medium-text); }
 .ws-risk-high { background: var(--risk-high); color: var(--risk-high-text); }
 .ws-risk-very-high { background: var(--risk-very-high); color: var(--risk-very-high-text); }
+
+/* "+ recommendation" with fuzzy suggestions (RecommendationAdder). */
+.ws-adder { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.ws-adder input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--ws-accent); border-radius: 6px; font: inherit; background: var(--ws-bg); color: var(--ws-text); }
+.ws-adder-list { list-style: none; margin: 0; padding: 4px; border: 1px solid var(--ws-border); border-radius: 8px; background: var(--ws-bg); }
+.ws-adder-list button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--ws-text); font: inherit; text-align: left; cursor: pointer; }
+.ws-adder-list button.on, .ws-adder-list button:hover { background: var(--ws-selected); }
+.ws-adder-text { display: flex; flex-direction: column; min-width: 0; }
+.ws-adder-text small, .ws-adder-hint { color: var(--ws-muted); font-size: 11px; }
+.ws-adder mark { background: var(--ws-mark); color: inherit; font-weight: 600; border-radius: 2px; }
+.ws-adder-nochip { flex: none; width: 36px; }
+.ws-adder-actions { display: flex; gap: 4px; }
+.ws-adder-actions button { font-size: 11px; padding: 2px 6px; }
+
+/* "Show in worksheet": the target's outline glows, then fades back (the class is removed after 3 s). */
+.hazop-table [data-anchor] { transition: box-shadow 0.8s; }
+.hazop-table [data-anchor].ws-focus { box-shadow: 0 0 0 2px var(--ws-accent), 0 0 10px 3px color-mix(in srgb, var(--ws-accent) 45%, transparent); z-index: 1; }

@@ -4,6 +4,7 @@ import 'inklayer-react/style'
 import ChatPanel, { makeMessageId, type ChatMessage, type NodeStatus, type ProposedNode, type ReviewedNode } from './components/ChatPanel'
 import NodeMergeMenu, { type MergeTarget } from './components/NodeMergeMenu'
 import HazopWorksheet from './components/HazopWorksheet'
+import RecommendationsModal from './components/RecommendationsModal'
 import StudyPackage from './components/StudyPackage'
 import BotsPanel from './components/BotsPanel'
 import Plant3DView from './components/Plant3DView'
@@ -15,124 +16,140 @@ import './components/ViewerToolbar.css'
 import { getPackage, type StudyPackage as Package } from './lib/studyApi'
 import { getSummary, studyIdFor, worksheetNodeId } from './lib/hazopApi'
 import { renderPdfPagesToImages } from './lib/renderPdfPages'
-import { nodeToAnnotation, hazopNodeToAnnotations, type Annotation, type PageDimensions } from './lib/annotationFromNode'
+import { nodeToAnnotation, hazopNodeToAnnotations, pickNodeColor, type Annotation, type PageDimensions } from './lib/annotationFromNode'
 import { pipelineNodesToProposedNodes, isPipelineNodeFile } from './lib/pipelineNodes'
 import { formatValidation, runPipeline } from './lib/runPipeline'
 import { openSavedDrawing, type SavedDrawing, type SavedNodes } from './lib/libraryApi'
 import { describeTool, getChatHistory, sendChat } from './lib/chatApi'
 import { DENIED, useRole } from './lib/role'
 
+// Room taken by PdfAnnotator's own header controls left of our toolbar.
+const TOOLBAR_LEADING_PX = 120
+
 // Must match the width baked into ChatPanel.css (.chat-panel). PdfAnnotator's
 // own layout math needs a concrete size up front, so this can't be handed to
 // it as a flex/percentage size — see the layoutStyle comment below.
 const CHAT_WIDTH_PX = 360
-// Room taken by PdfAnnotator's own header controls left of our toolbar.
-const TOOLBAR_LEADING_PX = 120
 
+const ICON = { viewBox: '0 0 16 16', 'aria-hidden': true } as const
 
 function Toolbar(props: {
-  save: () => void
-  getAnnotations: () => Annotation[]
-  exportToExcel: (fileName?: string) => void
   exportToPdf: (fileName?: string) => Promise<void>
-  onNewFile: () => void
-  onInsertTestNode: () => void
-  onLoadPipelineNodes: () => void
   onRunPipeline: () => void
   onOpenPackage: () => void
   onOpenBots: () => void
+  onOpenRecommendations: () => void
+  /** False until the drawing's study id is known. */
+  hasStudy: boolean
   onOpen3d: () => void
   onOpenNodes3d: () => void
   /** True while Sparrow is still drawing the 3D view. */
   is3dBusy: boolean
   /** e.g. "3/7"; null until the package has loaded. */
   packageProgress: { provided: number; total: number } | null
-  maxNodes: number | null
-  onMaxNodesChange: (maxNodes: number | null) => void
   isAnalyzing: boolean
   /** Set while a run's progress dialog exists: the busy Run button reopens it. */
   onShowProgress?: () => void
-  fileName: string
   maxWidth: string
+  /** The nodes in the chat, for the jump-to-node list. */
+  nodes: { nodeNumber: number; label: string; colorIndex: number }[]
+  onJumpToNode: (nodeNumber: number) => void
 }) {
   const { isAdmin } = useRole()
+  const [menu, setMenu] = useState<'3d' | 'jump' | null>(null)
+  const [menuPos, setMenuPos] = useState<{ top: number; left?: number; right?: number }>({ top: 0 })
+  const toggle = (which: '3d' | 'jump', e: React.MouseEvent<HTMLElement>) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    setMenuPos(which === 'jump' ? { top: r.bottom + 4, left: r.left } : { top: r.bottom + 4, right: window.innerWidth - r.right })
+    setMenu((m) => (m === which ? null : which))
+  }
+  useEffect(() => {
+    if (!menu) return
+    // A press inside any dock menu is that menu's own business (its button toggles it).
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !(e.target as Element).closest('.viewer-toolbar-menu, .viewer-toolbar-menu-list')) setMenu(null)
+    }
+    document.addEventListener('mousedown', close)
+    document.addEventListener('keydown', close)
+    return () => {
+      document.removeEventListener('mousedown', close)
+      document.removeEventListener('keydown', close)
+    }
+  }, [menu])
+  const missing = props.packageProgress && props.packageProgress.provided < props.packageProgress.total
   return (
-    // One row that scrolls sideways (ViewerToolbar.css), so it survives
-    // adding buttons: without it, a toolbar this full silently overflows
-    // PdfAnnotator's fixed-width actions container and the last button(s) get
-    // clipped off-screen behind the chat panel. Wrapping isn't an option
-    // either: PdfAnnotator's header is a fixed height, so a third row gets
-    // clipped. maxWidth gives the row a real limit to scroll within, since
-    // PdfAnnotator sizes the actions container to its content (flex: 0 0 auto).
+    // Never scrolls: ViewerToolbar.css drops labels to icons when narrow. The 3D menu is position: fixed so nothing clips it.
     <div className="viewer-toolbar" style={{ maxWidth: props.maxWidth }}>
-      <span className="viewer-toolbar-file" title={props.fileName}>{props.fileName}</span>
       {/* Runs the step1→2→3 LangGraph agent (agent/, `uv run hazop-agent
-          serve`) on the open PDF and paints its nodes when it finishes.
-          Max nodes per page drives consolidation; leave it empty to skip it. */}
-      <label className="viewer-toolbar-field" title="Reduced option: merge each page down to at most this many nodes (empty = the rules' own breakdown, typically 4–5)">
-        Max nodes
-        <input
-          type="number"
-          min={1}
-          value={props.maxNodes ?? ''}
-          onChange={(e) => props.onMaxNodesChange(e.target.value ? Math.max(1, Math.floor(Number(e.target.value))) : null)}
-          placeholder="auto"
-        />
-      </label>
+          serve`) on the open PDF and paints its nodes when it finishes. */}
       {props.isAnalyzing && props.onShowProgress ? (
         <button className="primary" onClick={props.onShowProgress} title="Show the run's progress">
           Running… view progress
         </button>
       ) : (
-        <button className="primary" onClick={props.onRunPipeline} disabled={props.isAnalyzing || !isAdmin} title={isAdmin ? undefined : DENIED}>
-          {props.isAnalyzing ? 'Running…' : 'Run HAZOP pipeline'}
+        <button className="primary" aria-label="Run HAZOP pipeline" onClick={props.onRunPipeline} disabled={props.isAnalyzing || !isAdmin} title={isAdmin ? undefined : DENIED}>
+          <svg {...ICON}><path d="M4.5 3v10l8-5z" /></svg>
+          {props.isAnalyzing ? 'Running…' : <>Run<span className="viewer-toolbar-label"> HAZOP pipeline</span></>}
         </button>
       )}
+      {props.nodes.length > 0 && (
+        <div className="viewer-toolbar-menu">
+          <button aria-label="Jump to node in chat" aria-haspopup="menu" aria-expanded={menu === 'jump'} onClick={(e) => toggle('jump', e)}>
+            <svg {...ICON}><path d="M3 4h10M3 8h10M3 12h6" /></svg>
+            <span className="viewer-toolbar-label">Nodes</span>
+            <span className="viewer-toolbar-pill viewer-toolbar-count">{props.nodes.length}</span>
+            <svg {...ICON}><path d="M4 6l4 4 4-4" /></svg>
+          </button>
+          {menu === 'jump' && (
+            <div className="viewer-toolbar-menu-list viewer-toolbar-nodes" role="menu" style={menuPos}>
+              {props.nodes.map((n) => (
+                <button key={n.nodeNumber} role="menuitem" onClick={() => { setMenu(null); props.onJumpToNode(n.nodeNumber) }}>
+                  <span className="viewer-toolbar-chip" style={{ '--chip': pickNodeColor(n.colorIndex) } as React.CSSProperties}>N{n.nodeNumber}</span>
+                  <span className="viewer-toolbar-node-name">{n.label.replace(/^N\d+\s+/, '')}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      <span className="viewer-toolbar-spacer" />
+      {/* Every recommendation of the drawing, with its node and cause. */}
+      <button aria-label="Recommendations" disabled={!props.hasStudy} onClick={props.onOpenRecommendations} title="List every recommendation of this drawing and jump to it in the worksheet">
+        <svg {...ICON}><path d="M3 3.5h10v7H8l-3 3v-3H3zM6 6.5h4" /></svg>
+        <span className="viewer-toolbar-label">Recommendations</span>
+      </button>
       {/* The documents a HAZOP team asks for before it starts, and how many are in. */}
-      <button
-        onClick={props.onOpenPackage}
-        title="Attach the PFD, layout, C&E, process description, set values and data sheets for this drawing"
-        className={props.packageProgress && props.packageProgress.provided < props.packageProgress.total ? 'warn' : undefined}
-      >
-        Study package{props.packageProgress ? ` (${props.packageProgress.provided}/${props.packageProgress.total})` : ''}
+      <button aria-label="Study package" onClick={props.onOpenPackage} title="Attach the PFD, layout, C&E, process description, set values and data sheets for this drawing">
+        <svg {...ICON}><path d="M2.5 4.5h4l1.5 1.5h5.5v6.5h-11z" /></svg>
+        <span className="viewer-toolbar-label">Study package</span>
+        {props.packageProgress && <span className={`viewer-toolbar-pill${missing ? ' warn' : ''}`}>{props.packageProgress.provided}/{props.packageProgress.total}</span>}
       </button>
       {/* The HAZOP team's members: built-in Bots, your own agents, and what each may use (agent/src/hazop_agent/bots/). */}
-      <button onClick={props.onOpenBots} title="Make Bots, give them drawing tools and MCP servers, or connect your own agent">
-        <span aria-hidden="true" className="viewer-toolbar-icon">smart_toy</span>
-        Bots
+      <button aria-label="Bots" onClick={props.onOpenBots} title="Make Bots, give them drawing tools and MCP servers, or connect your own agent">
+        <svg {...ICON}><rect x="2.5" y="5" width="11" height="8" rx="1.5" /><path d="M8 5V2.5M6 9v.5M10 9v.5" /></svg>
+        <span className="viewer-toolbar-label">Bots</span>
       </button>
-      {/* Sparrow draws the drawing as a 3D plant (agent/src/hazop_agent/plant3d.py). */}
-      <button className="feature" onClick={props.onOpen3d} title="Show this P&ID as an interactive 3D model of the plant, drawn by Sparrow">
-        <span aria-hidden="true" className="viewer-toolbar-icon">view_in_ar</span>
-        {props.is3dBusy ? '3D view (building…)' : '3D view'}
-        <span className="viewer-toolbar-new">New</span>
-      </button>
-      {/* The pipeline's own items and pipes in 3D, coloured by HAZOP node (agent/src/hazop_agent/plant_scene.py). */}
-      <button className="feature" onClick={props.onOpenNodes3d} title="Show the HAZOP nodes on a 3D model built from the pipeline's results">
-        <span aria-hidden="true" className="viewer-toolbar-icon">deployed_code</span>
-        Nodes in 3D
-        <span className="viewer-toolbar-new">New</span>
-      </button>
-      <button onClick={props.onNewFile}>New file</button>
-      <button onClick={() => props.save()}>Save</button>
-      <button onClick={() => props.exportToExcel()}>Export Excel</button>
-      <button onClick={() => props.exportToPdf()}>Export PDF</button>
-      <button
-        className="subtle"
-        onClick={() => {
-          const annotations = props.getAnnotations()
-          console.log('[pid-viewer] current annotations', annotations)
-        }}
-      >
-        Log annotations
-      </button>
-      {/* Dev-only: exercises the Accept → draw-a-shape pipeline without
-          needing a working OPENAI_API_KEY. Remove once that path is trusted. */}
-      <button className="subtle" onClick={props.onInsertTestNode} disabled={!isAdmin} title={isAdmin ? undefined : DENIED}>Insert test node</button>
-      {/* Paints a step3.json / step3-consolidated.json already on disk, e.g.
-          from a CLI run (`uv run hazop-agent run` or `npm run pipeline step3`). */}
-      <button onClick={props.onLoadPipelineNodes} disabled={!isAdmin} title={isAdmin ? 'Load a step3.json / step3-consolidated.json exported by the pipeline CLI' : DENIED}>
-        Load pipeline nodes
+      <div className="viewer-toolbar-menu">
+        <button aria-label="3D" aria-haspopup="menu" aria-expanded={menu === '3d'} onClick={(e) => toggle('3d', e)}>
+          <svg {...ICON}><path d="M8 1.5l5.5 3v7L8 14.5l-5.5-3v-7zM2.5 4.5L8 8l5.5-3.5M8 8v6.5" /></svg>
+          <span className="viewer-toolbar-label">3D</span>
+          <svg {...ICON}><path d="M4 6l4 4 4-4" /></svg>
+        </button>
+        {menu === '3d' && (
+          <div className="viewer-toolbar-menu-list" role="menu" style={menuPos}>
+            {/* Sparrow draws the drawing as a 3D plant (agent/src/hazop_agent/plant3d.py). */}
+            <button role="menuitem" onClick={() => { setMenu(null); props.onOpen3d() }}>
+              <span>{props.is3dBusy ? '3D view (building…)' : '3D view'}<small>Whole drawing as a plant model, drawn by Sparrow</small></span>
+            </button>
+            {/* The pipeline's own items and pipes in 3D, coloured by HAZOP node (agent/src/hazop_agent/plant_scene.py). */}
+            <button role="menuitem" onClick={() => { setMenu(null); props.onOpenNodes3d() }}>
+              <span>Nodes in 3D<small>HAZOP nodes from the pipeline results</small></span>
+            </button>
+          </div>
+        )}
+      </div>
+      <button className="icon" aria-label="Export PDF" title="Export PDF" onClick={() => props.exportToPdf()}>
+        <svg {...ICON}><path d="M4 1.5h5.5L12.5 4.5v10h-8.5zM9.5 1.5v3h3M8 7v4M6.2 9.3L8 11l1.8-1.7" /></svg>
       </button>
     </div>
   )
@@ -152,7 +169,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
   const [pageDims, setPageDims] = useState<Record<number, PageDimensions>>({})
   // Empty by default: the node rules already target 4–5 nodes per sheet. A
   // number here asks for the rules' "reduced option" (fewer, merged nodes).
-  const [maxNodes, setMaxNodes] = useState<number | null>(null)
+  const maxNodes: number | null = null
 
   // Every proposed node is painted onto the PDF the moment it's proposed —
   // pending (dashed) until accepted (solid) or rejected (removed) — fed to
@@ -196,6 +213,9 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
   const [studyPackage, setStudyPackage] = useState<Package | null>(null)
   const [packageOpen, setPackageOpen] = useState(false)
   const [botsOpen, setBotsOpen] = useState(false)
+  const [recsOpen, setRecsOpen] = useState(false)
+  // Set by "Show in worksheet"; `seq` makes the same target fire again.
+  const [worksheetFocus, setWorksheetFocus] = useState<{ anchor: string; seq: number } | null>(null)
   const [plant3dOpen, setPlant3dOpen] = useState(false)
   const [plant3dBusy, setPlant3dBusy] = useState(false)
   const closePlant3d = useCallback(() => setPlant3dOpen(false), [])
@@ -204,6 +224,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
 
   // Called wherever the open PDF changes, so nothing from the last drawing lingers.
   const resetWorksheets = useCallback(() => {
+    setRecsOpen(false)
     setStudyId(null)
     setWorksheetNode(null)
     setWorksheetCounts({})
@@ -267,6 +288,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
 
   const openWorksheet = useCallback((node: ReviewedNode) => {
     setMergeMenu(null)
+    setWorksheetFocus(null) // a target from an earlier "Show in worksheet" must not fire again
     setWorksheetNode(node)
   }, [])
 
@@ -308,7 +330,6 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
     nextNodeNumberRef.current = 1
   }, [])
 
-  const pipelineFileInputRef = useRef<HTMLInputElement>(null)
 
   // PdfAnnotator's `data` prop is handed to pdfjs, which may transfer/detach
   // the underlying ArrayBuffer. Remounting (for a new accepted annotation)
@@ -377,44 +398,26 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
     [syncCanvas, annotationsForNode],
   )
 
-  const handleInsertTestNode = useCallback(async () => {
-    if (!pdfData) return
+  // One entry per node number (a later card replaces an earlier one), in order.
+  const chatNodes = useMemo(() => {
+    const byNumber = new Map<number, { label: string; colorIndex: number }>()
+    for (const m of messages) if (m.kind === 'nodes') for (const n of m.nodes) byNumber.set(n.nodeNumber, { label: n.label, colorIndex: n.colorIndex })
+    return [...byNumber].sort((a, b) => a[0] - b[0]).map(([nodeNumber, v]) => ({ nodeNumber, ...v }))
+  }, [messages])
+  // The drawing's nodes as ReviewedNodes (a later card replaces an earlier one), in order.
+  const reviewedNodes = useMemo(() => {
+    const byNumber = new Map<number, ReviewedNode>()
+    for (const m of messages) if (m.kind === 'nodes') for (const n of m.nodes) byNumber.set(n.nodeNumber, n)
+    return [...byNumber.values()].sort((a, b) => a.nodeNumber - b.nodeNumber)
+  }, [messages])
+  const jumpToNode = useCallback((nodeNumber: number) => {
     setChatCollapsed(false)
-
-    // Page dimensions from the PDF, so Accept has what it
-    // needs — this button exists specifically to test the pipeline without a VLM.
-    const pages = await renderPdfPagesToImages(pdfData)
-    const dimsMap: Record<number, PageDimensions> = {}
-    for (const p of pages) dimsMap[p.pageIndex] = { width: p.pdfWidth, height: p.pdfHeight }
-    setPageDims((prev) => ({ ...prev, ...dimsMap }))
-
-    const testNodes: ProposedNode[] = [
-      {
-        pageIndex: 0,
-        label: 'Test node (rect)',
-        description: 'Manually inserted rectangle covering the middle of page 1, for testing accept/reject.',
-        shapeType: 'rect',
-        bbox: { x: 0.3, y: 0.3, width: 0.4, height: 0.4 },
-      },
-      {
-        pageIndex: 0,
-        label: 'Test node (path)',
-        description: 'Manually inserted zigzag path across page 1, for testing the path shape.',
-        shapeType: 'path',
-        path: [
-          { x: 0.1, y: 0.1 },
-          { x: 0.35, y: 0.1 },
-          { x: 0.35, y: 0.3 },
-          { x: 0.6, y: 0.3 },
-          { x: 0.6, y: 0.5 },
-        ],
-      },
-    ]
-
-    const messageId = makeMessageId()
-    const reviewedNodes = paintProposedNodes(testNodes, messageId, dimsMap)
-    setMessages((prev) => [...prev, { id: messageId, role: 'assistant', kind: 'nodes', nodes: reviewedNodes }])
-  }, [pdfData, paintProposedNodes])
+    // After the panel has had a render to open.
+    setTimeout(() => {
+      const cards = document.querySelectorAll(`[data-node-number="${nodeNumber}"]`)
+      cards[cards.length - 1]?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    }, 0)
+  }, [])
 
   const addAssistantText = useCallback((text: string) => {
     setMessages((prev) => [...prev, { id: makeMessageId(), role: 'assistant', kind: 'text', text }])
@@ -465,23 +468,6 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
       ])
     },
     [pdfData, paintProposedNodes, addAssistantText, clearPaintedNodes],
-  )
-
-  const handleLoadPipelineNodes = useCallback(
-    async (file: File) => {
-      if (!pdfData) return
-      setChatCollapsed(false)
-
-      let parsed: unknown
-      try {
-        parsed = JSON.parse(await file.text())
-      } catch (err) {
-        addAssistantText(`Couldn't parse ${file.name} as JSON: ${(err as Error).message}`)
-        return
-      }
-      await paintPipelineDocument(parsed, file.name)
-    },
-    [pdfData, paintPipelineDocument, addAssistantText],
   )
 
   // The chat assistant, on the drawing's thread (its study / job id, the same
@@ -810,24 +796,19 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
             return (
               <Toolbar
                 {...props}
-                fileName={fileName}
-                onNewFile={() => {
-                  resetWorksheets()
-                  setPdfData(null)
-                }}
-                onInsertTestNode={handleInsertTestNode}
-                onLoadPipelineNodes={() => pipelineFileInputRef.current?.click()}
                 onRunPipeline={handleRunPipeline}
                 onOpenPackage={() => setPackageOpen(true)}
                 onOpenBots={() => setBotsOpen(true)}
+                onOpenRecommendations={() => setRecsOpen(true)}
+                hasStudy={!!studyId}
                 onOpen3d={() => setPlant3dOpen(true)}
                 onOpenNodes3d={() => setNodes3dOpen(true)}
                 is3dBusy={plant3dBusy}
                 packageProgress={studyPackage && { provided: studyPackage.checklist.provided, total: studyPackage.checklist.total }}
-                maxNodes={maxNodes}
-                onMaxNodesChange={setMaxNodes}
                 isAnalyzing={isBusy}
                 onShowProgress={pipelineRun ? () => setPipelineRun((run) => run && { ...run, open: true }) : undefined}
+                nodes={chatNodes}
+                onJumpToNode={jumpToNode}
                 // Viewer width minus the search/comment icons on the header's left.
                 maxWidth={`calc(${chatCollapsed ? '100vw' : `100vw - ${CHAT_WIDTH_PX}px`} - var(--viewer-sidebar-width, 0px) - ${TOOLBAR_LEADING_PX}px)`}
               />
@@ -844,17 +825,6 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
           onAnnotationSelected={handleAnnotationClicked}
         />
       </div>
-      <input
-        ref={pipelineFileInputRef}
-        type="file"
-        accept="application/json"
-        hidden
-        onChange={(e) => {
-          const file = e.target.files?.[0]
-          if (file) void handleLoadPipelineNodes(file)
-          e.target.value = '' // allow re-selecting the same file next time
-        }}
-      />
       {pipelineRun?.open && (
         <PipelineRunDialog run={pipelineRun} onClose={() => setPipelineRun((run) => run && { ...run, open: false })} />
       )}
@@ -882,6 +852,19 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
         onOpenWorksheet={openWorksheet}
         worksheetCounts={worksheetCounts}
       />
+      {recsOpen && studyId && (
+        <RecommendationsModal
+          studyId={studyId}
+          nodes={reviewedNodes}
+          rightOffset={chatCollapsed ? 0 : CHAT_WIDTH_PX}
+          onClose={() => setRecsOpen(false)}
+          onShow={(node, recommendationId) => {
+            setRecsOpen(false)
+            openWorksheet(node)
+            setWorksheetFocus({ anchor: `recommendations:${recommendationId}`, seq: Date.now() })
+          }}
+        />
+      )}
       {worksheetNode && (
         <HazopWorksheet
           // Remount per node and study, so the worksheet starts in its loading state.
@@ -889,7 +872,12 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
           node={worksheetNode}
           studyId={studyId}
           rightOffset={chatCollapsed ? 0 : CHAT_WIDTH_PX}
-          onClose={() => setWorksheetNode(null)}
+          onClose={() => {
+            setWorksheetNode(null)
+            setWorksheetFocus(null)
+          }}
+          allNodes={reviewedNodes}
+          focus={worksheetFocus}
           onRowsChanged={handleWorksheetRowsChanged}
           packageMissing={studyPackage ? studyPackage.checklist.missing : null}
           onOpenPackage={() => setPackageOpen(true)}

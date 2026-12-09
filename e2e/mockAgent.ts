@@ -27,6 +27,12 @@ const DEVIATION = {
   causes: [{ id: 'c1', text: 'Valve closed', consequences: [{ id: 'q1', text: 'Pump runs dry', severity: 3, likelihood: 2, safeguards: [{ id: 's1', text: 'Low-flow trip' }], recommendations: [{ id: 'r1', text: 'Check SIL', owner: 'Ravi', status: 'open' }] }] }],
 }
 
+/** A deviation on a node that is not on the drawing: its recommendation can still be suggested when typing a new one. */
+const OTHER_DEVIATION = {
+  id: 'd2', studyId: JOB, nodeId: 'n2', nodeLabel: 'Other', parameter: 'Level', guideword: 'MORE', deviation: 'High level', position: 0,
+  causes: [{ id: 'c2', text: 'Transmitter fails', consequences: [{ id: 'q2', text: 'Overflow', severity: 3, likelihood: 2, safeguards: [], recommendations: [{ id: 'r2', text: 'Install high level trip', owner: 'Meera', status: 'in progress' }] }] }],
+}
+
 /** A one-page PDF, enough for pdf.js to open. */
 const PDF = '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R/Size 4>>\n%%EOF'
 
@@ -89,7 +95,15 @@ export async function mockAgent(page: Page, role: Role, threads: MockThread[] = 
     if (path === '/agent/jobs') return json(route, [{ jobId: JOB, fileName: 'plant.pdf', updatedAt: null, pages: 1, nodes: 1, consolidated: false, deviations: 1, nodesWithWorksheet: 1, has3dView: true }])
     if (path === `/agent/jobs/${JOB}/source.pdf`) return route.fulfill({ status: 200, contentType: 'application/pdf', body: PDF })
     if (path === `/agent/jobs/${JOB}/nodes`) return json(route, { jobId: JOB, fileName: 'plant.pdf', consolidated: false, document: NODES, validation: [] })
-    if (path.endsWith('/worksheet')) return json(route, [DEVIATION])
+    if (path === '/agent/hazop/consequences/q1/recommendations' && request.method() === 'POST') {
+      const { text, owner } = request.postDataJSON()
+      const q = DEVIATION.causes[0].consequences[0]
+      return json(route, { ...DEVIATION, causes: [{ ...DEVIATION.causes[0], consequences: [{ ...q, recommendations: [...q.recommendations, { id: 'r-new', text, owner, status: 'open' }] }] }] }, 201)
+    }
+    if (path.endsWith('/worksheet')) {
+      const nodeId = new URL(request.url()).searchParams.get('nodeId')
+      return json(route, [DEVIATION, OTHER_DEVIATION].filter((d) => !nodeId || d.nodeId === nodeId))
+    }
     if (path.endsWith('/summary')) return json(route, { n1: 1 })
     if (path.endsWith('/package')) return json(route, { studyId: JOB, documentTypes: [{ id: 'pfd', name: 'PFD', why: 'Process flow' }], documents: [{ id: 'doc1', studyId: JOB, docType: 'pfd', fileName: 'pfd.pdf', contentType: 'application/pdf', size: 10, note: '', uploadedAt: '2026-01-01T00:00:00Z' }], checklist: { items: [{ id: 'pfd', name: 'PFD', why: 'Process flow', status: 'provided', fromDrawing: null, documentIds: ['doc1'] }], provided: 1, partial: 0, missing: [], total: 1, ready: true } })
     if (path === '/agent/bots') return json(route, { bots: [{ id: 'b1', name: 'Fire Safety', title: 'Fire', kind: 'built-in', enabled: true, hasAuthorization: false }], drawingTools: [], contributions: [] })
@@ -151,7 +165,7 @@ export async function checkAdminOnlyControls(page: Page, isAdmin: boolean) {
   await page.getByText('plant.pdf').click()
   await page.getByRole('button', { name: /HAZOP worksheet/ }).waitFor()
 
-  for (const name of ['Run HAZOP pipeline', 'Insert test node', 'Load pipeline nodes']) await locked(page.getByRole('button', { name }))
+  for (const name of ['Run HAZOP pipeline']) await locked(page.getByRole('button', { name }))
   await locked(page.getByPlaceholder('Message the assistant…'))
   if (isAdmin) await page.getByPlaceholder('Message the assistant…').fill('hello') // Send stays off while the box is empty
   await locked(page.getByRole('button', { name: 'Send message' }))
@@ -168,11 +182,13 @@ export async function checkAdminOnlyControls(page: Page, isAdmin: boolean) {
   await locked(page.getByRole('button', { name: 'Save changes' }))
   await page.getByRole('button', { name: 'Close Bots' }).click()
 
-  await page.getByRole('button', { name: /3D view/ }).click()
+  await page.getByRole('button', { name: '3D', exact: true }).click()
+  await page.getByRole('menuitem', { name: /3D view/ }).click()
   await locked(page.getByRole('button', { name: 'Regenerate' }))
   await page.getByRole('button', { name: 'Close 3D view' }).click()
 
-  await page.getByRole('button', { name: /Nodes in 3D/ }).click()
+  await page.getByRole('button', { name: '3D', exact: true }).click()
+  await page.getByRole('menuitem', { name: /Nodes in 3D/ }).click()
   await locked(page.getByRole('button', { name: 'Re-size equipment' }))
   await page.getByRole('button', { name: 'Close', exact: true }).click()
 }

@@ -241,7 +241,7 @@ function NodeCard({
   worksheetCount: number
 }) {
   return (
-    <div className={`node-card node-card-${node.status}`}>
+    <div className={`node-card node-card-${node.status}`} data-node-number={node.nodeNumber}>
       <div className="node-card-header">
         <span className="node-card-swatch" style={{ background: pickNodeColor(node.colorIndex) }} />
         <span className="node-card-label">{node.label}</span>

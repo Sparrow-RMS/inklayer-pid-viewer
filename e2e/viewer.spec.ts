@@ -12,7 +12,7 @@ test('viewer: admin-only controls are disabled and the worksheet is read-only', 
   await expect(page.getByRole('button', { name: /^Delete / })).toHaveCount(0)
   await expect(page.getByTitle('Click to edit')).toHaveCount(0)
   await expect(page.getByText('Valve closed')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Export CSV' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Export Excel' })).toBeEnabled()
 
   await page.getByRole('button', { name: 'Close worksheet' }).click()
   await page.getByRole('button', { name: /^Team/ }).click()

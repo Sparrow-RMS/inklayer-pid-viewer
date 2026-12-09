@@ -1,0 +1,12 @@
+.node-chip {
+  flex: none;
+  display: inline-block;
+  min-width: 36px;
+  padding: 2px 8px;
+  border: 1px solid var(--chip);
+  border-radius: 999px;
+  color: inherit;
+  background: color-mix(in srgb, var(--chip) 22%, transparent);
+  font: 500 12px/1.4 "IBM Plex Mono", Consolas, monospace;
+  text-align: center;
+}

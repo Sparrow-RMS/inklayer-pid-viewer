@@ -162,7 +162,7 @@ export async function generateWorksheet(studyId: string, nodeId: string, replace
 export const addCause = (deviationId: string, text = '') => post<Deviation>(`/deviations/${deviationId}/causes`, { text })
 export const addConsequence = (causeId: string, text = '') => post<Deviation>(`/causes/${causeId}/consequences`, { text })
 export const addSafeguard = (consequenceId: string, text = '') => post<Deviation>(`/consequences/${consequenceId}/safeguards`, { text })
-export const addRecommendation = (consequenceId: string, text = '') => post<Deviation>(`/consequences/${consequenceId}/recommendations`, { text })
+export const addRecommendation = (consequenceId: string, text = '', owner = '') => post<Deviation>(`/consequences/${consequenceId}/recommendations`, { text, owner })
 
 export function updateItem(kind: ItemKind, id: string, fields: Record<string, string | number | null>): Promise<Deviation> {
   return request(`/${kind}/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(fields) })
