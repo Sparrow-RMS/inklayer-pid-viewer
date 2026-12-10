@@ -1,5 +1,7 @@
-import type { Origin, RowNote } from '../../lib/hazopApi'
+import type { ReactNode } from 'react'
+import type { Origin, RiskBand, RowNote } from '../../lib/hazopApi'
 import Icon from '../Icon'
+import Popover from '../Popover'
 
 /** Only rows a person touched say so: a person's own row is Team, a model row they edited is Edited. Model and legacy rows show nothing. */
 export function OriginPill({ origin, edited }: { origin?: Origin; edited?: boolean }) {
@@ -31,5 +33,29 @@ export function Notes({ notes, busy, readOnly, onDismiss }: { notes?: RowNote[];
         )
       })}
     </>
+  )
+}
+
+const riskBands: Record<RiskBand, { label: string; tone: string }> = {
+  low: { label: 'Low', tone: 'accepted' },
+  medium: { label: 'Medium', tone: 'pending' },
+  high: { label: 'High', tone: 'rejected' },
+  'very-high': { label: 'Very high', tone: 'rejected' },
+}
+
+export function RiskPill({ band, score }: { band: RiskBand; score: number }) {
+  const { label, tone } = riskBands[band]
+  return <span className={`ds-pill ds-pill--${tone}`}>{label} · {score}</span>
+}
+
+export function RowMenu({ label, disabled, children }: { label: string; disabled: boolean; children: ReactNode }) {
+  return (
+    <Popover label={label} fixed trigger={({ open, toggle, ref, id }) => (
+      <button type="button" className="ds-btn ds-btn--icon ds-ws-kebab" ref={ref} onClick={toggle} aria-label={label} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} disabled={disabled}>
+        <Icon name="more" />
+      </button>
+    )}>
+      {children}
+    </Popover>
   )
 }

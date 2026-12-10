@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { pickNodeColor } from '../lib/annotationFromNode'
 import { worksheetNodeId } from '../lib/hazopApi'
 import { DENIED, useRole } from '../lib/role'
+import Icon from './Icon'
 import './ChatPanel.css'
 
 export interface BBox {
@@ -270,9 +271,15 @@ function NodeCard({
   return (
     <div className={`node-card node-card-${node.status}`} data-node-number={node.nodeNumber}>
       <div className="node-card-header">
-        <span className="node-card-swatch" style={{ background: pickNodeColor(node.colorIndex) }} />
+        <span className="ds-node-chip" style={{ '--c': pickNodeColor(node.colorIndex) } as CSSProperties}>N{node.nodeNumber}</span>
         <span className="node-card-label">{node.label}</span>
         <span className="node-card-page">page {node.pageIndex + 1}</span>
+        {node.status !== 'pending' && (
+          <span className={`ds-pill ds-pill--${node.status}`}>
+            <Icon name={node.status === 'accepted' ? 'check' : 'x'} />
+            {node.status === 'accepted' ? 'Accepted' : 'Rejected'}
+          </span>
+        )}
       </div>
       {node.shapeType === 'hazop' && node.hazop && (node.hazop.revisedScope || node.hazop.typicalOf) && (
         <div className="node-card-badges">
@@ -357,7 +364,7 @@ export default function ChatPanel({
   }
 
   return (
-    <aside className="chat-panel" aria-label="Sidebar">
+    <aside className="chat-panel ds-sidebar" aria-label="Sidebar">
       <div className="chat-panel-header">
         {tabs ?? <span>Assistant</span>}
         <button className="chat-panel-icon-btn" onClick={onToggleCollapsed} title="Collapse chat" aria-label="Collapse chat">
@@ -417,8 +424,8 @@ export default function ChatPanel({
         )}
       </div>}
 
-      {!chatHidden && !isAdmin && <div className="chat-panel-readonly" role="note">Read-only: only admins can chat with the assistant or accept and reject nodes.</div>}
-      {!chatHidden && <div className="chat-panel-input-row">
+      {!chatHidden && !isAdmin && <div className="chat-panel-readonly ds-callout" role="note">Read-only: only admins can chat with the assistant or accept and reject nodes.</div>}
+      {!chatHidden && <div className="chat-panel-input-row ds-field">
         <textarea
           ref={textareaRef}
           value={draft}
@@ -434,7 +441,7 @@ export default function ChatPanel({
             }
           }}
         />
-        <button onClick={submit} disabled={!draft.trim() || isSending || !isAdmin} title={isAdmin ? undefined : DENIED} aria-label="Send message">
+        <button className="ds-btn ds-btn--primary" onClick={submit} disabled={!draft.trim() || isSending || !isAdmin} title={isAdmin ? undefined : DENIED} aria-label="Send message">
           ↑
         </button>
       </div>}

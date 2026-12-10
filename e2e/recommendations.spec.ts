@@ -62,6 +62,7 @@ test('dark mode: matched words in a suggestion keep a dark fill (not the light o
   await page.emulateMedia({ colorScheme: 'dark' })
   await mockAgent(page, 'admin')
   await signInAndOpenDrawing(page)
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
   await page.getByRole('button', { name: /HAZOP worksheet/ }).first().click()
   await page.getByRole('button', { name: '+ recommendation' }).click()
   await page.getByLabel('New recommendation').fill('level')

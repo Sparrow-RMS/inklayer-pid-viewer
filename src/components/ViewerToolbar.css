@@ -1,8 +1,5 @@
 /* The row of actions PdfAnnotator renders in its header (Toolbar in App.tsx). */
 .viewer-toolbar {
-  --vt-hairline: #d9d4c9;
-  --vt-ink: #1f1d1a;
-  --vt-accent: #1f4e79;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -18,66 +15,66 @@
   gap: 8px;
   height: 36px;
   padding: 0 12px;
-  border: 1px solid var(--vt-hairline);
+  border: 1px solid var(--ds-hairline);
   border-radius: 6px;
-  color: var(--vt-ink);
-  background: #fff;
+  color: var(--ds-ink);
+  background: var(--ds-surface);
   font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
   transition: background-color 0.12s, border-color 0.12s;
 }
-.viewer-toolbar button:hover:not(:disabled) { border-color: #b9b3a6; background: #f3f0ea; }
-.viewer-toolbar button:focus-visible { outline: 2px solid var(--vt-accent); outline-offset: 2px; }
-.viewer-toolbar button:disabled { color: #8c877d; background: #faf8f4; cursor: not-allowed; }
+.viewer-toolbar button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--ds-ink) 20%, var(--ds-hairline)); background: var(--ds-neutral-f); }
+.viewer-toolbar button:focus-visible { outline: 2px solid var(--ds-accent); outline-offset: 2px; }
+.viewer-toolbar button:disabled { color: var(--ds-disabled); background: var(--ds-paper); cursor: not-allowed; }
 .viewer-toolbar button.icon { width: 36px; padding: 0; justify-content: center; }
 .viewer-toolbar svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 
-.viewer-toolbar button.primary { border-color: var(--vt-accent); color: #fff; background: var(--vt-accent); font-weight: 600; }
-.viewer-toolbar button.primary:hover:not(:disabled) { border-color: #17405f; background: #17405f; }
-.viewer-toolbar button.primary:disabled { border-color: var(--vt-hairline); color: #8c877d; background: #faf8f4; }
+.viewer-toolbar button.primary { border-color: var(--ds-accent); color: var(--ds-on-accent); background: var(--ds-accent); font-weight: 600; }
+.viewer-toolbar button.primary:hover:not(:disabled) { border-color: var(--ds-accent-hover); background: var(--ds-accent-hover); }
+.viewer-toolbar button.primary:disabled { border-color: var(--ds-hairline); color: var(--ds-disabled); background: var(--ds-paper); }
 
 .viewer-toolbar-pill {
   padding: 2px 8px;
   border-radius: 999px;
-  color: #4a463f;
-  background: #eeeae2;
+  color: var(--ds-neutral-t);
+  background: var(--ds-neutral-f);
   font: 500 12px/1.4 "IBM Plex Mono", Consolas, monospace;
 }
-.viewer-toolbar-pill.warn { color: #6b3a00; background: #fcefd6; }
+.viewer-toolbar-pill.warn { color: var(--ds-pending-t); background: var(--ds-pending-f); }
 
 .viewer-toolbar-menu { position: relative; }
 /* Run and its options arrow, joined. The arrow is narrow (24px) and Run gives up 4px of padding: the row must still fit at 1280 (e2e/toolbar.spec.ts). */
 .viewer-toolbar-split { display: flex; }
 .viewer-toolbar-split > button:first-child:not(:only-of-type) { padding-right: 8px; border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.viewer-toolbar-split > button.icon { width: 24px; border-top-left-radius: 0; border-bottom-left-radius: 0; border-left-color: rgba(255, 255, 255, 0.35); }
+.viewer-toolbar-split > button.icon { width: 24px; border-top-left-radius: 0; border-bottom-left-radius: 0; border-left-color: color-mix(in srgb, var(--ds-on-accent) 35%, transparent); }
 .viewer-toolbar-menu-list {
   position: fixed; /* top / right set from the button's position; escapes the row's scroll clip */
   z-index: 100;
   width: 280px;
   padding: 4px;
-  border: 1px solid var(--vt-hairline);
+  border: 1px solid var(--ds-hairline);
   border-radius: 8px;
-  background: #fff;
+  background: var(--ds-surface);
   box-shadow: 0 4px 12px rgba(31, 29, 26, 0.12);
 }
 .viewer-toolbar-menu-list button { width: 100%; height: 40px; border: 0; justify-content: flex-start; text-align: left; }
 .viewer-toolbar-menu-list span:not([class]) { display: flex; flex-direction: column; gap: 2px; }
-.viewer-toolbar-menu-list small { color: #5e5950; font-size: 12px; font-weight: 400; line-height: 1.3; }
+.viewer-toolbar-menu-list small { color: var(--ds-muted); font-size: 12px; font-weight: 400; line-height: 1.3; }
 
 .viewer-toolbar-nodes { width: 400px; max-height: 320px; overflow-y: auto; }
 .viewer-toolbar-nodes button { gap: 12px; }
 .viewer-toolbar-node-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
-/* A node's chip wears its colour on the drawing: tinted fill, solid border, dark text so contrast holds on any hue. */
+/* A node's chip wears its colour on the drawing: tinted fill, solid border, and theme ink for contrast. */
 .viewer-toolbar-chip {
   flex: none;
   min-width: 36px;
   padding: 2px 8px;
   border: 1px solid var(--chip);
   border-radius: 999px;
-  color: var(--vt-ink);
-  background: color-mix(in srgb, var(--chip) 22%, #fff);
+  color: var(--ds-ink);
+  background: color-mix(in srgb, var(--chip) 22%, var(--ds-surface));
   font: 500 12px/1.4 "IBM Plex Mono", Consolas, monospace;
   text-align: center;
 }

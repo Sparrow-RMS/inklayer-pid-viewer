@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { dev, openJob, type Dev } from './ui/fixture'
 
-// Q4 viewer checks in bots' shell: the node worksheet is a modal opened from the node card in the Chat tab.
+// Q4 viewer checks in bots' shell: the node worksheet is an overlay opened from the node card in the Chat tab.
 // Every /agent call is answered in memory by e2e/ui/fixture.ts (worksheet, summary, proposal and Generate routes),
 // so no agent server and no file in data/ is needed.
 const note = (id: string, over: Record<string, unknown> = {}) => ({ id, deviationId: 'd1', causeId: null, kind: 'information', item: 'Vent set pressure', blocks: '', decides: '', source: '', createdAt: '2026-12-08T09:00:00Z', ...over })
@@ -14,7 +14,11 @@ const open = (page: Page, devs: Dev[]) => openJob(page, { devs, questions: 0 })
 const worksheetButton = (page: Page) => page.getByRole('button', { name: /HAZOP worksheet/ })
 const sheet = (page: Page) => page.getByRole('dialog', { name: /HAZOP worksheet for Feed line/ })
 const needsReview = (page: Page) => sheet(page).getByText('Needs review', { exact: true })
-const markReviewed = (page: Page, n: number) => sheet(page).getByRole('button', { name: `Mark node reviewed (${n})` })
+const moreActions = (page: Page) => sheet(page).getByRole('button', { name: 'More worksheet actions' })
+const markReviewed = async (page: Page, n: number) => {
+  await moreActions(page).click()
+  return sheet(page).getByRole('menuitem', { name: 'Mark node reviewed (' + n + ')' })
+}
 
 test('a flagged row shows its badge, and the node card in the sidebar shows the count', async ({ page }) => {
   await open(page, [flagged('d1'), dev('d2')])
@@ -23,7 +27,7 @@ test('a flagged row shows its badge, and the node card in the sidebar shows the 
   await expect(needsReview(page)).toHaveCount(1)
   await expect(needsReview(page)).toHaveAttribute('title', 'a review change touched this node')
   await expect(sheet(page).getByText(/· 1 need review/)).toBeVisible() // the summary line
-  await expect(markReviewed(page, 1)).toBeVisible()
+  await expect(await markReviewed(page, 1)).toBeVisible()
 })
 
 test('editing a row clears that row only', async ({ page }) => {
@@ -43,9 +47,9 @@ test('Mark node reviewed clears the whole node', async ({ page }) => {
   const server = await open(page, [flagged('d1'), flagged('d2', '2026-12-08T11:00:00Z')])
   await worksheetButton(page).click()
   page.once('dialog', (d) => void d.accept())
-  await markReviewed(page, 2).click()
+  await (await markReviewed(page, 2)).click()
   await expect(needsReview(page)).toHaveCount(0)
-  await expect(sheet(page).getByRole('button', { name: /Mark node reviewed/ })).toHaveCount(0)
+  await expect(moreActions(page)).toHaveCount(0)
   await expect(worksheetButton(page)).not.toContainText('need')
   expect(server.calls).toContain('POST /agent/hazop/studies/ws-job/nodes/N1/needs-review/clear')
 })
@@ -87,6 +91,7 @@ test('an undone proposal sits in Decided, and stale and unchecked cards say why'
     card('p3', 'stale', { staleReason: 'node changed by review' }),
   ]
   await worksheetButton(page).click()
+  await sheet(page).getByRole('button', { name: '1 proposal waiting' }).click()
   await expect(sheet(page).getByRole('heading', { name: 'Proposed by Generate (1)' })).toBeVisible()
   await expect(sheet(page).getByRole('article', { name: /Card p1/ })).toContainText('Not checked against existing rows')
   await sheet(page).getByText('Decided (2)').click()
@@ -117,7 +122,7 @@ test('Mark node reviewed works on legacy flagged rows that have no timestamp: th
   const server = await open(page, [legacyFlagged('d1'), flagged('d2', null)])
   await worksheetButton(page).click()
   page.once('dialog', (d) => void d.accept())
-  await markReviewed(page, 2).click()
+  await (await markReviewed(page, 2)).click()
   await expect(needsReview(page)).toHaveCount(0)
   expect(server.clears).toHaveLength(1)
   expect(typeof (server.clears[0] as { seenAt: unknown }).seenAt).toBe('string')
@@ -132,6 +137,7 @@ test('Undo shows only on accepted cards; a rejected card has no buttons', async 
   })
   server.proposals = [card('p1', 'accepted'), card('p2', 'rejected')]
   await worksheetButton(page).click()
+  await sheet(page).getByRole('button', { name: '2 proposals decided' }).click()
   await sheet(page).getByText('Decided (2)').click()
   await expect(sheet(page).getByRole('article', { name: /Card p2/ }).getByRole('button')).toHaveCount(0)
   await expect(sheet(page).getByRole('article', { name: /Card p1/ }).getByRole('button')).toHaveCount(1)
@@ -148,6 +154,7 @@ test('an add_cause card names the deviation it goes under', async ({ page }) => 
     change: { type: 'add_cause', target: 'd1', value: { text: 'Pump trips', consequences: [{ text: 'No flow' }] } }, // the server sends the deviation id as a plain string
   }]
   await worksheetButton(page).click()
+  await sheet(page).getByRole('button', { name: '1 proposal waiting' }).click()
   const card = sheet(page).getByRole('article', { name: 'Proposal: cause under deviation 1 (Deviation d1): Pump trips' })
   await expect(card).toContainText('cause under deviation 1 (Deviation d1): Pump trips')
 })
@@ -173,6 +180,7 @@ const q4Setup = async (page: Page, role: 'viewer' | 'member') => {
   const server = await openJob(page, { devs: [{ ...flagged('d1'), notes: [note('n1')] }], questions: 0, unassigned: [dev('d5')], role })
   server.proposals = [proposalCard('p1', 'pending'), proposalCard('p2', 'pending'), proposalCard('p3', 'accepted')]
   await worksheetButton(page).click()
+  await sheet(page).getByRole('button', { name: '2 proposals waiting' }).click()
   await expect(sheet(page).getByRole('heading', { name: 'Proposed by Generate (2)' })).toBeVisible()
   await sheet(page).getByText('Decided (1)').click()
   await sheet(page).getByText(/1 legacy row needs an owner/).click()
@@ -183,14 +191,15 @@ test('a viewer sees none of the Q4 controls', async ({ page }) => {
   await q4Setup(page, 'viewer')
   await expect(sheet(page).getByRole('article', { name: /Card p1/ })).toBeVisible()
   await expect(sheet(page).getByText('Vent set pressure')).toBeVisible() // the note itself is readable
-  for (const name of [/^Mark node reviewed/, /^Dismiss /, /^Accept proposal/, /^Reject proposal/, /^Undo proposal/, /^Attach \d+ row/])
+  await expect(moreActions(page)).toHaveCount(0)
+  for (const name of [ /^Dismiss /, /^Accept proposal/, /^Reject proposal/, /^Undo proposal/, /^Attach \d+ row/])
     await expect(sheet(page).getByRole('button', { name })).toHaveCount(0)
 })
 
 test('a member can mark reviewed, dismiss a note, decide and undo proposals, and attach legacy rows', async ({ page }) => {
   const server = await q4Setup(page, 'member')
   page.once('dialog', (d) => void d.accept())
-  await markReviewed(page, 1).click()
+  await (await markReviewed(page, 1)).click()
   await expect(needsReview(page)).toHaveCount(0)
   await sheet(page).getByRole('button', { name: 'Dismiss Information needed: Vent set pressure' }).click()
   await expect(sheet(page).getByText('Vent set pressure')).toHaveCount(0)
@@ -208,6 +217,7 @@ test('a row that arrives with a reload still shows when an edit lands during tha
   const server = await open(page, [dev('d1')])
   server.proposals = [proposalCard('p1', 'pending')]
   await worksheetButton(page).click()
+  await sheet(page).getByRole('button', { name: '1 proposal waiting' }).click()
   let release!: () => void
   const held = new Promise<void>((r) => (release = r))
   await page.route('**/hazop/studies/ws-job/worksheet*', async (route) => {

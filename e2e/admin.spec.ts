@@ -11,7 +11,7 @@ test('admin: every control is enabled, worksheet is editable, team page has invi
   await expect(page.getByTitle('Click to edit').first()).toBeVisible()
   await expect(page.getByRole('button', { name: 'Export Excel' })).toBeEnabled()
 
-  await page.getByRole('button', { name: 'Close worksheet' }).click()
+  await page.getByRole('button', { name: 'Back to drawing' }).click()
   await page.getByRole('button', { name: /^Team/ }).click()
   await expect(page.getByRole('button', { name: 'Invite member' })).toBeVisible()
   await page.getByRole('button', { name: 'Actions for Other Person' }).click()

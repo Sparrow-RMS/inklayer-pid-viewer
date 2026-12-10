@@ -31,7 +31,7 @@ function reviewState(n: number, nodeDocument: unknown) {
 }
 
 /** The in-memory server. `server.generate` picks what Generate answers (it proposes one row by default). */
-export function stubServer(initial: Dev[], questions = 4, extra: { node?: typeof NODE; moveCard?: boolean; otherNode?: boolean; unassigned?: Dev[]; missing?: string[]; role?: Role; recent?: boolean } = {}) {
+export function stubServer(initial: Dev[], questions = 4, extra: { node?: typeof NODE; moveCard?: boolean; otherNode?: boolean; unassigned?: Dev[]; missing?: string[]; role?: Role; recent?: boolean; pageIndex?: number } = {}) {
   const server = {
     devs: initial,
     unassigned: extra.unassigned ?? [],
@@ -45,7 +45,7 @@ export function stubServer(initial: Dev[], questions = 4, extra: { node?: typeof
     answers: [] as { id: string; answer: string; dontKnow: boolean }[], // PUT /review/items/<id> bodies
     fail: { answer: false, send: false, decide: false }, // true: that route answers 500 { detail: 'Fixture failure' } until reset
   }
-  const nodeDocument = { pages: [{ pageIndex: 0, nodes: [extra.node ?? NODE] }] }
+  const nodeDocument = { pages: [{ pageIndex: extra.pageIndex ?? 0, nodes: [extra.node ?? NODE] }] }
   const review = reviewState(questions, nodeDocument)
   if (extra.otherNode) review.items[3].nodeIds = ['N2'] // the "helps clarify" question belongs to another node, for the node filter
   // A pending "move item e1 to N3" card, for the Both / A / B overlay.
@@ -169,6 +169,7 @@ export const PDF = path.resolve(import.meta.dirname, '../../agent/tests/fixtures
 
 export async function emulateTheme(page: Page, theme: 'light' | 'dark') {
   await page.emulateMedia({ colorScheme: theme })
+  await page.locator('html').evaluate((html, value) => { html.dataset.theme = value }, theme)
 }
 
 /** Starts a signed-in session on the upload screen of bots' shell (every /agent call is still answered). */

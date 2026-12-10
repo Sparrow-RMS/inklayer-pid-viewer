@@ -172,3 +172,74 @@ test('Ctrl-clicking another block while composing keeps the typed text and the S
   await expect(page.getByLabel('Comment', { exact: true })).toHaveValue('draft text')
   await expect(page.getByLabel('Send to Sparrow')).toBeChecked()
 })
+
+test('Study package takes Escape priority over the open comment thread', async ({ page }) => {
+  await mockAgent(page, 'admin', [seededThread()])
+  await page.route('**/agent/hazop/studies/*/package', (route) => route.fulfill({
+    json: {
+      studyId: 'plant', documentTypes: [], documents: [],
+      checklist: { items: [], provided: 0, partial: 0, missing: ['PFD'], total: 1, ready: false },
+    },
+  }))
+  await signInAndOpenDrawing(page)
+  await page.getByRole('button', { name: /HAZOP worksheet/ }).click()
+  const sheet = page.getByRole('dialog', { name: /HAZOP worksheet for/ })
+  await sheet.getByRole('button', { name: /Comment by/ }).click()
+  const thread = page.getByRole('dialog', { name: 'Comment thread' })
+  await expect(thread).toBeVisible()
+  await sheet.getByRole('button', { name: /Study package: 1 missing/ }).click()
+  const studyPackage = page.getByRole('dialog', { name: 'Study package' })
+  await expect(studyPackage).toBeVisible()
+  await expect(thread).toBeHidden()
+  await page.keyboard.press('Escape')
+  await expect(studyPackage).toBeHidden()
+  await expect(thread).toBeVisible()
+  await expect(sheet).toBeVisible()
+})
+
+test('on the Team page the open comment thread is hidden', async ({ page }) => {
+  await openWorksheet(page, 'admin', true)
+  await page.getByRole('dialog', { name: /HAZOP worksheet for/ }).getByRole('button', { name: /Comment by/ }).click()
+  const thread = page.getByRole('dialog', { name: 'Comment thread' })
+  await expect(thread).toBeVisible()
+  await page.getByRole('button', { name: /^Team/ }).click()
+  await expect(page.getByRole('heading', { name: 'Team' })).toBeVisible()
+  await expect(thread).toBeHidden()
+})
+
+test('Esc on the Team page does not close the hidden worksheet or send its pending delete', async ({ page }) => {
+  const { calls } = await openWorksheet(page, 'admin')
+  await page.getByRole('dialog', { name: /HAZOP worksheet for/ }).getByRole('button', { name: 'Actions for deviation 1' }).click()
+  await page.getByRole('menuitem', { name: 'Delete deviation 1' }).click()
+  await page.getByRole('button', { name: /^Team/ }).click()
+  await expect(page.getByRole('heading', { name: 'Team' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(500)
+  expect(calls.filter((c) => c.startsWith('DELETE /agent/hazop/deviations/'))).toEqual([])
+})
+
+test('signing out sends a delete that is still waiting', async ({ page }) => {
+  const { calls } = await openWorksheet(page, 'admin')
+  await page.getByRole('dialog', { name: /HAZOP worksheet for/ }).getByRole('button', { name: 'Actions for deviation 1' }).click()
+  await page.getByRole('menuitem', { name: 'Delete deviation 1' }).click()
+  await page.getByRole('button', { name: /^Team/ }).click() // the viewer's side tabs cover the profile menu at this width
+  await page.locator('.profile-button').click()
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect(page).toHaveURL(/\/login/)
+  await expect.poll(() => calls.filter((c) => c === 'DELETE /agent/hazop/deviations/d1')).toHaveLength(1)
+})
+
+test('selecting text in the Parameter box does not start a comment', async ({ page }) => {
+  await openWorksheet(page, 'admin')
+  await page.getByLabel('Parameter').dblclick()
+  await expect(page.getByRole('button', { name: /^Comment( on \d)?$/ })).toHaveCount(0)
+})
+
+test('choosing a row-menu item keeps the comment being typed', async ({ page }) => {
+  await openWorksheet(page, 'admin')
+  await startComment(page, 'Valve closed')
+  await page.getByLabel('Comment', { exact: true }).fill('draft text')
+  await page.getByRole('button', { name: 'Actions for cause 1.1' }).click()
+  await page.getByRole('menuitem', { name: 'Add consequence' }).click()
+  await expect(page.getByLabel('Comment', { exact: true })).toHaveValue('draft text')
+})

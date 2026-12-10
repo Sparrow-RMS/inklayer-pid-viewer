@@ -300,7 +300,7 @@ function Dashboard({ user, onSignOut }: { user: AuthUser; onSignOut: () => void 
         </div>
       </section>}
     </main>
-    {applicationOpened && <div className="application-workspace pdf-application" hidden={section !== 'Application'}><PidViewer embedded /></div>}
+    {applicationOpened && <div className="application-workspace pdf-application" hidden={section !== 'Application'}><PidViewer embedded active={section === 'Application'} /></div>}
     {dialogOpen && section === 'Team' && isAdmin && <InviteDialog onClose={() => setDialogOpen(false)} />}
     <Outlet />
   </DashboardFrame>
@@ -359,6 +359,7 @@ export default function Portal() {
     navigate('/team', { replace: true })
   }
   const signOut = () => {
+    window.dispatchEvent(new Event('inklayer:flush-deletes')) // send a waiting worksheet delete while the token is still valid
     logout()
     setUser(null)
     navigate('/login', { replace: true })

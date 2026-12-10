@@ -59,7 +59,8 @@ const NODE_COLORS_DARK = [
 ]
 
 export function pickNodeColor(colorIndex: number): string {
-  const isDark = typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
+  const theme = typeof document === 'undefined' ? undefined : document.documentElement.dataset.theme
+  const isDark = theme === 'dark' || (!theme && typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches)
   const palette = isDark ? NODE_COLORS_DARK : NODE_COLORS_LIGHT
   return palette[colorIndex % palette.length]
 }

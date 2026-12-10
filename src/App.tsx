@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PdfAnnotator } from 'inklayer-react'
+import { PixelsPerInch } from 'pdfjs-dist'
 import 'inklayer-react/style'
 import { makeMessageId, type ChatMessage, type NodeStatus, type ProposedNode, type ReviewedNode } from './components/ChatPanel'
 import ReviewSidebar, { type NodeFilter, type SidebarTab } from './components/ReviewSidebar'
@@ -29,7 +30,7 @@ import { getHarnessRun, matchJobs, runHarness } from './lib/harnessApi'
 import { addComment, confirmSavedAnswer, decideCard, estimate, getEntities, getReview, isSendableReviewItem, putAnswer, sendBatch, type AnswerScope, type Box, type ChangeLine, type Entity, type FocusItem, type NodeDrawingPreview, type ReviewState } from './lib/reviewApi'
 import { drawNodeRoutePreview, hideOriginalNodeRoutes } from './lib/drawNodeRoutePreview'
 import { entitiesInRect } from './lib/selection'
-import { clearFocus, droppedNote, formatElapsed, markZoom, recall, remember, reviewOutcomeCounts, setFocusOverlayCleanup, zoomViewerTo } from './lib/drawingFocus'
+import { clearFocus, droppedNote, flashNode, formatElapsed, markZoom, recall, remember, reviewOutcomeCounts, setFocusOverlayCleanup, zoomViewerTo } from './lib/drawingFocus'
 
 // Room taken by PdfAnnotator's own header controls left of our toolbar.
 const TOOLBAR_LEADING_PX = 120
@@ -190,7 +191,7 @@ function Toolbar(props: {
   )
 }
 
-export default function App({ embedded = false }: { embedded?: boolean }) {
+export default function App({ embedded = false, active = true }: { embedded?: boolean; active?: boolean }) {
   // The signed-in person, as the reviewer on the nodes this session paints.
   const { user, canEditWorksheet, isAdmin } = useRole()
   const REVIEWER = useMemo(() => ({ id: user?.id ?? 'unknown', name: user?.name ?? 'Reviewer' }), [user])
@@ -212,6 +213,14 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
   // any change means remounting (bumping annotatorKey); annotatorApiRef lets
   // us pull whatever the human already drew first, so a remount doesn't lose it.
   const [canvasAnnotations, setCanvasAnnotations] = useState<Annotation[]>([])
+  const [nodesVisible, setNodesVisible] = useState(true)
+  const nodesVisibleRef = useRef(true)
+  const [annotatorReady, setAnnotatorReady] = useState(false)
+  const annotatorReadyRef = useRef(false)
+  const humanAnnotations = useRef<Annotation[]>([])
+  const drawingStage = useRef<HTMLDivElement>(null)
+  const [drawingScale, setDrawingScale] = useState('auto')
+  const restoreDrawingScroll = useRef<{ left: number; top: number } | null>(null)
   const [annotatorKey, setAnnotatorKey] = useState(0)
   const annotatorApiRef = useRef<{ getAnnotations: () => Annotation[] } | null>(null)
   // messageId:nodeIndex -> that node's current annotation(s). A single-shot
@@ -262,6 +271,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
   const [worksheetFlagged, setWorksheetFlagged] = useState<Record<string, number>>({})
   // Bumped after a review decision or a Generate, so an open worksheet reloads.
   const [worksheetVersion, setWorksheetVersion] = useState(0)
+  const [worksheetDeleteError, setWorksheetDeleteError] = useState<string | null>(null)
   // Which run the next "Start a new run" repeats, and which sidebar tab is showing (null: not picked yet).
   const [mode, setMode] = useState<'workflow' | 'harness'>('workflow')
   const [sidebarTab, setSidebarTab] = useState<SidebarTab | null>(null)
@@ -285,6 +295,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
     setStudyId(null)
     setWorksheetNode(null)
     setReviewNode(null)
+    setWorksheetDeleteError(null)
     setWorksheetCounts({})
     setWorksheetFlagged({})
     setSidebarTab(null)
@@ -403,12 +414,63 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
   // out one hand-drawn shape (the selection rectangle).
   const syncCanvas = useCallback((dropId?: string) => {
     clearFocus()
-    const humanDrawn = (annotatorApiRef.current?.getAnnotations() ?? []).filter(
+    const annotations = annotatorReadyRef.current
+      ? annotatorApiRef.current?.getAnnotations() ?? humanAnnotations.current
+      : humanAnnotations.current
+    humanAnnotations.current = annotations.filter(
       (a) => !findKeyForAnnotationId(a.id) && !retiredNodeIds.current.has(a.id) && a.id !== dropId,
     )
-    setCanvasAnnotations([...humanDrawn, ...Array.from(paintedNodes.current.values()).flat()])
+    annotatorReadyRef.current = false
+    setAnnotatorReady(false)
+    const nodes = nodesVisibleRef.current ? Array.from(paintedNodes.current.values()).flat() : []
+    setCanvasAnnotations([...humanAnnotations.current, ...nodes])
     setAnnotatorKey((k) => k + 1)
   }, [findKeyForAnnotationId])
+
+  const toggleDrawingNodes = () => {
+    if (!annotatorReadyRef.current) return
+    const viewer = drawingStage.current?.querySelector<HTMLElement>('.pdfViewer')
+    const scroller = viewer?.parentElement
+    if (viewer && scroller) {
+      restoreDrawingScroll.current = { left: scroller.scrollLeft, top: scroller.scrollTop }
+      const cssScale = Number.parseFloat(getComputedStyle(viewer).getPropertyValue('--scale-factor'))
+      if (cssScale > 0) setDrawingScale(String(cssScale / PixelsPerInch.PDF_TO_CSS_UNITS))
+    }
+    const nextVisible = !nodesVisibleRef.current
+    nodesVisibleRef.current = nextVisible
+    setNodesVisible(nextVisible)
+    setMergeMenu(null)
+    syncCanvas()
+  }
+
+  const handleDrawingLoaded = () => {
+    const viewer = drawingStage.current?.querySelector<HTMLElement>('.pdfViewer')
+    if (!viewer) return
+    const position = restoreDrawingScroll.current
+    const scroller = viewer.parentElement
+    const started = performance.now()
+    let settledSince = started
+    const finish = (now: number) => {
+      if (!viewer.isConnected) return
+      if (position && scroller) {
+        // PDF.js can initialize annotations before its final page sizes and scale.
+        const moved = Math.abs(scroller.scrollTop - position.top) > 2
+          || Math.abs(scroller.scrollLeft - position.left) > 2
+        if (moved) {
+          scroller.scrollTo({ ...position, behavior: 'instant' })
+          settledSince = now
+        }
+        if (now - started < 1200 && now - settledSince < 250) {
+          window.requestAnimationFrame(finish)
+          return
+        }
+        restoreDrawingScroll.current = null
+      }
+      annotatorReadyRef.current = true
+      setAnnotatorReady(true)
+    }
+    window.requestAnimationFrame(finish)
+  }
 
   // Forgets every painted node, numbered from 1 again. Their shapes are still
   // on the canvas until the next remount, and once they're out of
@@ -438,6 +500,13 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
       resetWorksheets()
       // Nothing painted on the last drawing belongs on this one.
       clearPaintedNodes()
+      nodesVisibleRef.current = true
+      setNodesVisible(true)
+      annotatorReadyRef.current = false
+      setAnnotatorReady(false)
+      humanAnnotations.current = []
+      restoreDrawingScroll.current = null
+      setDrawingScale('auto')
       setCanvasAnnotations([])
       setMergeMenu(null)
       setMessages((prev) => prev.filter((m) => m.kind !== 'nodes'))
@@ -1335,7 +1404,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
       {/* onMouseDownCapture, not onClick: it needs to fire before InkLayer's
           own stage handlers so the coordinates are ready by the time
           onAnnotationSelected fires in the same interaction. */}
-      <div onMouseDownCapture={(e) => (lastClickPos.current = { x: e.clientX, y: e.clientY })}>
+      <div ref={drawingStage} className="ds-stage" onMouseDownCapture={(e) => (lastClickPos.current = { x: e.clientX, y: e.clientY })}>
         <PdfAnnotator
           // Bumped whenever a node is proposed/accepted/rejected/undone:
           // PdfAnnotator only reads initialAnnotations at mount, so any change
@@ -1344,6 +1413,8 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
           title={fileName}
           data={viewerData!}
           locale="en-US"
+          appearance="light"
+          initialScale={drawingScale}
           user={REVIEWER}
           initialAnnotations={canvasAnnotations}
           // PdfAnnotator computes its internal page-fit scale from this size
@@ -1398,7 +1469,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
           // These callbacks are the seam this app will hand to the review agent
           // later: every create/update/delete/select event, plus the final saved
           // set, is already surfaced here.
-          onLoad={() => console.log('[pid-viewer] loaded', fileName)}
+          onLoad={handleDrawingLoaded}
           onSave={(annotations) => console.log('[pid-viewer] saved', annotations)}
           onAnnotationAdded={(a) => {
             console.log('[pid-viewer] annotation added', a)
@@ -1408,6 +1479,11 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
           onAnnotationDeleted={(id) => console.log('[pid-viewer] annotation deleted', id)}
           onAnnotationSelected={handleAnnotationClicked}
         />
+        <div className="ds-dock" role="toolbar" aria-label="Drawing tools">
+          <button type="button" className="ds-btn" aria-pressed={nodesVisible} disabled={!annotatorReady} onClick={toggleDrawingNodes}>
+            Nodes
+          </button>
+        </div>
       </div>
       {pipelineRun?.open && (
         <PipelineRunDialog run={pipelineRun} onClose={() => setPipelineRun((run) => run && { ...run, open: false })} />
@@ -1481,10 +1557,18 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
           onClose={() => {
             setWorksheetNode(null)
             setWorksheetFocus(null)
+            flashNode(worksheetNode)
           }}
           allNodes={reviewedNodes}
           focus={worksheetFocus}
           onRowsChanged={handleWorksheetRowsChanged}
+          onDeleteCommitted={() => {
+            if (studyId && studyIdRef.current === studyId) refreshWorksheetCounts()
+          }}
+          onDeleteFailed={(message) => {
+            if (studyId && studyIdRef.current === studyId) setWorksheetDeleteError(message)
+          }}
+          escapeEnabled={active && !packageOpen && !botsOpen && !plant3dOpen && !nodes3dOpen && !recsOpen && !pipelineRun?.open}
           refreshKey={worksheetVersion}
           generate={worksheetGeneration.stateOf(worksheetNodeId(worksheetNode))}
           onGenerate={() => void worksheetGeneration.start(worksheetNodeId(worksheetNode), worksheetNode.nodeUuid)}
@@ -1495,6 +1579,12 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
           onSendToAgent={(message, display) => void handleSend(message, display)}
           agentBusy={isBusy}
         />
+      )}
+      {worksheetDeleteError && (
+        <div className="ds-toast" role="alert">
+          <span>Could not delete worksheet row: {worksheetDeleteError}</span>
+          <button type="button" className="ds-btn" onClick={() => setWorksheetDeleteError(null)}>Dismiss</button>
+        </div>
       )}
       <Plant3DView
         // One per drawing: a new file starts over (and aborts a generation in flight).

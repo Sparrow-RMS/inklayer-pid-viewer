@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { listSavedDrawings, type SavedDrawing } from '../lib/libraryApi'
+import Icon from './Icon'
 import './RecentDrawings.css'
 
 export interface RecentDrawingsProps {
@@ -12,10 +13,6 @@ export interface RecentDrawingsProps {
 
 // Past this many, a search box appears.
 const SEARCH_FROM = 6
-
-function Icon({ name }: { name: string }) {
-  return <span aria-hidden="true" className="upload-symbol">{name}</span>
-}
 
 function formatDate(iso: string | null) {
   if (!iso) return ''
@@ -49,56 +46,52 @@ export default function RecentDrawings({ onOpen, opening, openError }: RecentDra
   // Nothing analysed yet (or the agent can't be reached): the upload screen stands alone.
   if (error || (drawings && drawings.length === 0)) return null
 
-  const shown = (drawings ?? []).filter((d) => d.fileName.toLowerCase().includes(query.trim().toLowerCase()))
+  const filter = query.trim().toLowerCase()
+  const shown = (drawings ?? []).filter((d) => d.fileName.toLowerCase().includes(filter))
+  const openingDrawing = drawings?.find((d) => d.jobId === opening)
 
   return (
     <section className="recent" aria-labelledby="recent-title">
       <header className="recent-head">
-        <h2 id="recent-title">
-          <Icon name="history" />
-          Your analysed drawings
-        </h2>
-        {drawings && <span className="recent-count">{drawings.length}</span>}
+        <h2 className="ds-title" id="recent-title">Recent drawings</h2>
+        {drawings && <span className="ds-count">{drawings.length}</span>}
         {drawings && drawings.length >= SEARCH_FROM && (
-          <label className="recent-search">
-            <Icon name="search" />
-            <input type="search" placeholder="Find a drawing" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Find a drawing" />
-          </label>
+          <input className="recent-search" type="search" placeholder="Find a drawing" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Find a drawing" />
         )}
       </header>
 
       {!drawings ? (
-        <p className="recent-muted">Loading your drawings…</p>
+        <p className="ds-meta recent-message" role="status">Loading your drawings…</p>
       ) : shown.length === 0 ? (
-        <p className="recent-muted">No drawing matches “{query}”.</p>
+        <p className="ds-meta recent-message">No drawing matches “{query}”.</p>
       ) : (
         <ul className="recent-list">
           {shown.map((d) => {
             const busy = opening === d.jobId
+            const date = formatDate(d.updatedAt)
             return (
-              <li key={d.jobId}>
-                <button className="recent-row" onClick={() => onOpen(d)} disabled={opening !== null} aria-busy={busy} title={`Open ${d.fileName} with its nodes and worksheets`}>
-                  <span className="recent-icon">
-                    <Icon name="picture_as_pdf" />
-                  </span>
+              <li className="ds-group" key={d.jobId}>
+                <button className="recent-row" type="button" onClick={() => onOpen(d)} disabled={opening !== null} aria-busy={busy} title={`Open ${d.fileName} with its nodes and worksheets`}>
+                  <Icon name="doc" className="recent-icon" />
                   <span className="recent-text">
                     <strong>{d.fileName}</strong>
-                    <small>
+                    <small className="ds-meta">
                       {d.nodes} node{d.nodes === 1 ? '' : 's'}
                       {d.consolidated ? ' (reduced)' : ''} · {worksheetLine(d)}
-                      {d.updatedAt ? ` · ${formatDate(d.updatedAt)}` : ''}
+                      {date && ` · ${date}`}
                     </small>
                   </span>
-                  {d.source === 'harness' && <span className="recent-badge">Harness run</span>}
-                  {d.has3dView && <span className="recent-badge">3D</span>}
-                  <span className="recent-open">{busy ? <span className="recent-spinner" aria-label="Opening" /> : <Icon name="arrow_forward" />}</span>
+                  {d.source === 'harness' && <span className="ds-pill ds-pill--neutral">Harness run</span>}
+                  {d.has3dView && <span className="ds-pill ds-pill--neutral">3D</span>}
+                  {busy ? <Icon name="clock" className="recent-icon" /> : <Icon name="arrow" className="recent-icon" />}
                 </button>
               </li>
             )
           })}
         </ul>
       )}
-      {openError && <p className="recent-error">{openError}</p>}
+      <p className="ds-meta recent-status" role="status">{openingDrawing && `Opening ${openingDrawing.fileName}…`}</p>
+      {openError && <p className="ds-callout recent-error" role="alert">{openError}</p>}
     </section>
   )
 }

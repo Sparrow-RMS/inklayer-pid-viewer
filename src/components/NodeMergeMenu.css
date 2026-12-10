@@ -1,40 +1,24 @@
 .node-merge-menu {
-  --menu-bg: #ffffff;
-  --menu-border: #e2e2e6;
-  --menu-text: #1a1a1f;
-  --menu-muted: #75757e;
-  --menu-hover: #f2f2f5;
-
   position: fixed;
   z-index: 1000;
   width: 240px;
-  background: var(--menu-bg);
-  border: 1px solid var(--menu-border);
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-hairline);
   border-radius: 10px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
   padding: 6px;
-  font-size: 13px;
-}
-
-@media (prefers-color-scheme: dark) {
-  .node-merge-menu {
-    --menu-bg: #1e1f26;
-    --menu-border: #2b2c33;
-    --menu-text: #f0f0f2;
-    --menu-muted: #9a9aa3;
-    --menu-hover: #2a2b33;
-  }
+  font: var(--ds-fs-body)/1.4 var(--ds-font);
 }
 
 .node-merge-menu-header {
   padding: 6px 8px 4px;
   font-weight: 600;
-  color: var(--menu-text);
+  color: var(--ds-ink);
 }
 
 .node-merge-menu-empty {
   padding: 8px;
-  color: var(--menu-muted);
+  color: var(--ds-muted);
 }
 
 .node-merge-menu-item {
@@ -48,11 +32,21 @@
   border-radius: 6px;
   cursor: pointer;
   text-align: left;
-  color: var(--menu-text);
+  color: var(--ds-ink);
 }
 
-.node-merge-menu-item:hover {
-  background: var(--menu-hover);
+.node-merge-menu-item:hover:not(:disabled) {
+  background: var(--ds-neutral-f);
+}
+
+.node-merge-menu-item:focus-visible {
+  outline: 2px solid var(--ds-accent);
+  outline-offset: -2px;
+}
+
+.node-merge-menu-item:disabled {
+  color: var(--ds-disabled);
+  cursor: not-allowed;
 }
 
 .node-merge-menu-swatch {
@@ -71,7 +65,7 @@
 /* Opening the worksheet is the main action; merging follows below a rule. */
 .node-merge-menu-worksheet {
   font-weight: 600;
-  border-bottom: 1px solid var(--menu-border);
+  border-bottom: 1px solid var(--ds-hairline);
   border-radius: 6px 6px 0 0;
   margin-bottom: 4px;
 }

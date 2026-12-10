@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { emulateTheme, openJob } from './fixture'
+import { emulateTheme, openJob, runHarness, startScreen, stubServer } from './fixture'
 import { shot } from './shot'
 
 // Task 5: Ask about selection, the node chips and the node menu, in bots' shell. Screenshots in docs/ui-screenshots/03-nodes/.
@@ -97,4 +97,87 @@ test('Show its questions and changes narrows the sidebar to the node', async ({ 
   await page.getByRole('button', { name: 'Show all' }).click()
   await expect(page.getByText(/Showing questions and changes for/)).toHaveCount(0)
   await expect(page.getByRole('tab', { name: /^Questions\s*4$/ })).toBeVisible()
+})
+
+test('drawing tools hide the node marks and restore them on the same PDF page', async ({ page }) => {
+  await openJob(page)
+  const drawing = page.locator('.pdfViewer .page[data-page-number="1"]')
+  const toggle = page.getByRole('toolbar', { name: 'Drawing tools' }).getByRole('button', { name: 'Nodes' })
+  const count = () => page.locator('.InkLayer_Annotator_annotation_author_label').filter({ hasText: 'Feed line' }).count()
+
+  await expect(drawing).toBeVisible()
+  await expect.poll(count).toBe(1)
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await expect(drawing).toBeVisible()
+  await expect.poll(count).toBe(0)
+
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(drawing).toBeVisible()
+  await expect.poll(count).toBe(1)
+})
+
+/** Blank pages with real cross-reference offsets, for testing offscreen PDF navigation. */
+function blankPdf(pageCount: number) {
+  const pageIds = Array.from({ length: pageCount }, (_, index) => index + 3)
+  const kids = pageIds.map((id) => `${id} 0 R`).join(' ')
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    `<< /Type /Pages /Kids [${kids}] /Count ${pageCount} >>`,
+    ...pageIds.map(() => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>'),
+  ]
+  let pdf = '%PDF-1.4\n'
+  const offsets = objects.map((object, index) => {
+    const offset = pdf.length
+    pdf += (index + 1) + ' 0 obj\n' + object + '\nendobj\n'
+    return offset
+  })
+  const xref = pdf.length
+  pdf += 'xref\n0 ' + (objects.length + 1) + '\n0000000000 65535 f \n'
+  for (const offset of offsets) pdf += String(offset).padStart(10, '0') + ' 00000 n \n'
+  pdf += 'trailer\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n'
+  return Buffer.from(pdf)
+}
+
+test('Back to drawing reveals a later node and the Nodes toggle keeps that viewport and drawn marks', async ({ page }) => {
+  await startScreen(page)
+  await page.route('**/agent/**', stubServer([], 0, { pageIndex: 5 }).handler)
+  await page.locator('input[type=file]').first().setInputFiles({
+    name: 'multi-page.pdf',
+    mimeType: 'application/pdf',
+    buffer: blankPdf(6),
+  })
+  await expect(page.locator('.pdfViewer .page[data-page-number="1"][data-loaded]')).toBeVisible()
+  await runHarness(page)
+  await page.getByRole('button', { name: /HAZOP worksheet/ }).click()
+  const drawing = page.locator('.pdfViewer .page[data-page-number="6"]')
+  await expect(drawing).not.toBeInViewport()
+  await page.getByRole('button', { name: 'Back to drawing' }).click()
+  await expect(drawing).toBeInViewport()
+  await expect(page.locator('[data-focus-overlay="node"]')).toBeVisible()
+
+  const box = (await drawing.boundingBox())!
+  const center = Math.min(box.y + box.height / 2, (page.viewportSize()?.height ?? 1000) - 150)
+  await page.getByTitle('Rectangle', { exact: true }).click()
+  await page.mouse.move(box.x + box.width * 0.45, center)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width * 0.55, center + 35, { steps: 3 })
+  await page.mouse.up()
+  const shapeCount = () => page.evaluate(() => {
+    const { Konva } = window as unknown as { Konva: { stages: { find: (selector: string) => unknown[] }[] } }
+    return Konva.stages.reduce((total, stage) => total + stage.find('.InkLayer_Annotator_shape_group').length, 0)
+  })
+  await expect.poll(shapeCount).toBe(2)
+  const toggle = page.getByRole('toolbar', { name: 'Drawing tools' }).getByRole('button', { name: 'Nodes' })
+  await toggle.click()
+  await expect(toggle).toBeEnabled()
+  await expect(drawing).toBeInViewport()
+  await expect.poll(shapeCount).toBe(1)
+  await toggle.click()
+  await expect(toggle).toBeEnabled()
+  await expect(drawing).toBeInViewport()
+  await expect.poll(shapeCount).toBe(2)
 })

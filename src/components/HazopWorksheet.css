@@ -1,548 +1,159 @@
-.hazop-ws-backdrop {
-  --ws-bg: #ffffff;
-  --ws-border: #e2e2e6;
-  --ws-text: #1a1a1f;
-  --ws-muted: #75757e;
-  --ws-subtle: #f6f6f8;
-  --ws-accent: #2563eb;
-  --ws-accent-text: #ffffff;
-  --ws-error-bg: #fdecea;
-  --ws-error-text: #b42318;
-  --ws-selected: #e3ecf5; /* hovered / active suggestion */
-  --ws-mark: #fcefd6; /* matched words in a suggestion */
-  --risk-low: #dff3e6;
-  --risk-low-text: #11663a;
-  --risk-medium: #fdf3d1;
-  --risk-medium-text: #7a5600;
-  --risk-high: #fde3d2;
-  --risk-high-text: #9a3412;
-  --risk-very-high: #fbd5d5;
-  --risk-very-high-text: #991b1b;
-
+﻿.hazop-ws.ds-ws {
   position: fixed;
-  top: 0;
-  left: 0;
-  bottom: 0;
-  /* `right` comes from the chat panel's width, inline. */
+  top: var(--viewer-top-offset, 0px);
+  left: var(--viewer-sidebar-width, 0px);
   z-index: 20;
-  background: rgba(0, 0, 0, 0.35);
-  display: flex;
-  padding: 16px;
-}
-
-@media (prefers-color-scheme: dark) {
-  .hazop-ws-backdrop {
-    --ws-bg: #17181d;
-    --ws-border: #2b2c33;
-    --ws-text: #f0f0f2;
-    --ws-muted: #9a9aa3;
-    --ws-subtle: #1e1f26;
-    --ws-accent: #3b82f6;
-    --ws-selected: #1c3047;
-    --ws-mark: #3a2c10;
-    color-scheme: dark;
-    --ws-error-bg: #3a1d1f;
-    --ws-error-text: #fca5a5;
-    --risk-low: #133524;
-    --risk-low-text: #86efac;
-    --risk-medium: #3a2f0f;
-    --risk-medium-text: #fcd34d;
-    --risk-high: #43230f;
-    --risk-high-text: #fdba74;
-    --risk-very-high: #4a1717;
-    --risk-very-high-text: #fca5a5;
-  }
-}
-
-.hazop-ws {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--ws-bg);
-  color: var(--ws-text);
-  border: 1px solid var(--ws-border);
-  border-radius: 12px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
   overflow: hidden;
-  font-size: 13px;
+  /* WorksheetComments uses this for the resolved-thread toggle. */
+  --ws-bg: var(--ds-surface);
 }
 
-.hazop-ws-header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--ws-border);
-}
+.hazop-ws .ds-ws-title { flex-basis: 200px; }
 
-.hazop-swatch {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.hazop-ws-title {
-  flex: 1;
-  min-width: 0;
-}
-
-.hazop-ws-title h2 {
+.hazop-ws .ws-context {
   margin: 0;
-  font-size: 16px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.hazop-muted {
-  color: var(--ws-muted);
-  font-size: 12px;
-}
-
-.hazop-close {
-  background: none;
-  border: none;
-  color: var(--ws-muted);
-  font-size: 22px;
-  line-height: 1;
-  cursor: pointer;
-  padding: 2px 8px;
-  border-radius: 6px;
-}
-
-.hazop-close:hover {
-  background: var(--ws-subtle);
-}
-
-.hazop-context {
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--ws-border);
-  background: var(--ws-subtle);
-}
-
-.hazop-context summary {
-  cursor: pointer;
-  color: var(--ws-muted);
-}
-
-.hazop-context dl {
-  display: grid;
-  grid-template-columns: 160px minmax(0, 1fr);
-  gap: 4px 12px;
-  margin: 8px 0 4px;
-}
-
-.hazop-context dt {
-  color: var(--ws-muted);
-}
-
-.hazop-context dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.hazop-toolbar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--ws-border);
-}
-
-.hazop-ws button {
-  font: inherit;
-  font-size: 12px;
-  padding: 5px 10px;
-  border-radius: 6px;
-  border: 1px solid var(--ws-border);
-  background: transparent;
-  color: var(--ws-text);
-  cursor: pointer;
-}
-
-.hazop-ws button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.hazop-ws .hazop-btn-primary {
-  background: var(--ws-accent);
-  border-color: var(--ws-accent);
-  color: var(--ws-accent-text);
-}
-
-.hazop-summary {
-  margin-left: auto;
-  color: var(--ws-muted);
-}
-
-.hazop-error {
-  margin: 10px 16px 0;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: var(--ws-error-bg);
-  color: var(--ws-error-text);
-}
-
-.hazop-table-wrap {
-  flex: 1;
+  max-height: 25%;
   overflow: auto;
+  border-width: 0 0 1px;
+  border-radius: 0;
 }
 
-.hazop-table {
-  width: 100%;
-  min-width: 1200px;
-  border-collapse: collapse;
-  table-layout: fixed;
+.ws-context .ds-ws-context {
+  grid-template-columns: minmax(110px, 1fr) 3fr;
+  padding: var(--ds-s2) var(--ds-s4);
 }
 
-.hazop-table th,
-.hazop-table td {
-  padding: 8px;
-  border-bottom: 1px solid var(--ws-border);
-  text-align: left;
-  vertical-align: top;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
+.ws-summary { flex: 1 1 240px; }
 
-.hazop-table th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--ws-subtle);
-  font-weight: 600;
-  font-size: 12px;
-  color: var(--ws-muted);
-}
-
-
-.hazop-num {
-  color: var(--ws-muted);
-}
-
-.hazop-actions {
-  white-space: nowrap;
-}
-
-.hazop-actions button + button {
-  margin-left: 4px;
-}
-
-.hazop-row-editing td {
-  background: var(--ws-subtle);
-}
-
-.hazop-row-editing input,
-.hazop-row-editing select,
-.hazop-row-editing textarea {
-  width: 100%;
-  font: inherit;
-  font-size: 12px;
-  padding: 4px 6px;
-  border-radius: 6px;
-  border: 1px solid var(--ws-border);
-  background: var(--ws-bg);
-  color: var(--ws-text);
-}
-
-.hazop-row-editing select + input {
-  margin-top: 4px;
-}
-
-.hazop-row-editing textarea {
-  resize: vertical;
-}
-
-.hazop-risk {
-  display: inline-block;
-  min-width: 28px;
-  text-align: center;
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-weight: 600;
-}
-
-.hazop-risk-low { background: var(--risk-low); color: var(--risk-low-text); }
-.hazop-risk-medium { background: var(--risk-medium); color: var(--risk-medium-text); }
-.hazop-risk-high { background: var(--risk-high); color: var(--risk-high-text); }
-.hazop-risk-very-high { background: var(--risk-very-high); color: var(--risk-very-high-text); }
-
-.hazop-status {
-  font-size: 11px;
-  padding: 1px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--ws-border);
-  white-space: nowrap;
-}
-
-.hazop-status-closed {
-  color: var(--ws-muted);
-}
-
-.hazop-status-in-progress {
-  border-color: var(--ws-accent);
-  color: var(--ws-accent);
-}
-
-.hazop-empty {
-  padding: 24px 16px;
-  color: var(--ws-muted);
-}
-
-.hazop-package-warning {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 10px 16px 0;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: var(--risk-medium);
-  color: var(--risk-medium-text);
-}
-
-.hazop-package-warning span {
-  flex: 1;
-}
-
-.hazop-ws .hazop-package-warning button {
-  white-space: nowrap;
-  border-color: currentColor;
-  color: inherit;
-}
-
-/* ── hierarchical worksheet ─────────────────────────────────────── */
-.ws-grid {
-  min-width: 1240px;
-}
-
-.ws-grid td {
-  border-left: 1px solid var(--ws-border);
-}
-
-.ws-grid tr.ws-dev-start > td {
-  border-top: 2px solid var(--ws-border);
-}
-
-.ws-grid th:nth-child(1) { width: 84px; }
-.ws-grid th:nth-child(2) { width: 112px; }
-.ws-grid th:nth-child(3),
-.ws-grid th:nth-child(4),
-.ws-grid th:nth-child(5),
-.ws-grid th:nth-child(6) { width: auto; }
-.ws-grid th:nth-child(7),
-.ws-grid th:nth-child(8) { width: 52px; }
-.ws-grid th:nth-child(9) { width: 60px; }
-.ws-grid th:nth-child(10) { width: 200px; }
-
-.ws-param {
-  font-weight: 600;
-  background: var(--ws-subtle);
-}
-
-.ws-guide input,
-.ws-guide select,
-.ws-grid select,
-.ws-input {
-  width: 100%;
-  font: inherit;
-  font-size: 12px;
-  padding: 3px 4px;
-  border-radius: 5px;
-  border: 1px solid var(--ws-border);
-  background: var(--ws-bg);
-  color: var(--ws-text);
-}
-
-.ws-guide select {
-  margin-top: 4px;
-  font-weight: 600;
-}
-
-.ws-no {
-  color: var(--ws-muted);
-  margin-right: 4px;
-  font-variant-numeric: tabular-nums;
-}
-
-.ws-text {
-  cursor: text;
-  border-radius: 4px;
-  white-space: pre-wrap;
-}
-
-.ws-text:hover {
-  background: var(--ws-subtle);
-}
-
-.ws-placeholder {
-  color: var(--ws-muted);
-  font-style: italic;
-}
-
-.ws-edit {
-  width: 100%;
-  font: inherit;
-  font-size: 12px;
-  padding: 4px 6px;
-  border-radius: 6px;
-  border: 1px solid var(--ws-accent);
-  background: var(--ws-bg);
-  color: var(--ws-text);
-  resize: vertical;
-}
-
-.ws-actions {
-  display: flex;
-  gap: 4px;
-  margin-top: 6px;
-}
-
-.hazop-ws .ws-actions button,
-.hazop-ws .ws-add {
-  font-size: 11px;
-  padding: 2px 6px;
-}
-
-.ws-add {
-  margin-top: 4px;
-}
-
-.hazop-ws .ws-del {
-  border: none;
-  color: var(--ws-muted);
-  padding: 0 4px;
-  font-size: 14px;
-  line-height: 1;
-}
-
-.hazop-ws .ws-del:hover {
-  color: var(--ws-error-text);
-}
-
-.ws-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 3px 0;
-  border-bottom: 1px dashed var(--ws-border);
-}
-
-.ws-item .ws-text {
-  flex: 1;
-}
-
-.ws-rec {
-  flex-direction: column;
-}
-
-.ws-rec-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-}
-
-.ws-rec-meta select {
-  width: auto;
-}
-
-.ws-owner {
-  flex: 1;
-  font-size: 11px;
-}
-
-.ws-num {
-  text-align: center;
-}
-
-.ws-risk {
-  font-weight: 700;
-}
-
-.ws-risk-low { background: var(--risk-low); color: var(--risk-low-text); }
-.ws-risk-medium { background: var(--risk-medium); color: var(--risk-medium-text); }
-.ws-risk-high { background: var(--risk-high); color: var(--risk-high-text); }
-.ws-risk-very-high { background: var(--risk-very-high); color: var(--risk-very-high-text); }
-
-/* "+ recommendation" with fuzzy suggestions (RecommendationAdder). */
-.ws-adder { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
-.ws-adder input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--ws-accent); border-radius: 6px; font: inherit; background: var(--ws-bg); color: var(--ws-text); }
-.ws-adder-list { list-style: none; margin: 0; padding: 4px; border: 1px solid var(--ws-border); border-radius: 8px; background: var(--ws-bg); }
-.ws-adder-list button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--ws-text); font: inherit; text-align: left; cursor: pointer; }
-.ws-adder-list button.on, .ws-adder-list button:hover { background: var(--ws-selected); }
-.ws-adder-text { display: flex; flex-direction: column; min-width: 0; }
-.ws-adder-text small, .ws-adder-hint { color: var(--ws-muted); font-size: 11px; }
-.ws-adder mark { background: var(--ws-mark); color: inherit; font-weight: 600; border-radius: 2px; }
-.ws-adder-nochip { flex: none; width: 36px; }
-.ws-adder-actions { display: flex; gap: 4px; }
-.ws-adder-actions button { font-size: 11px; padding: 2px 6px; }
-
-/* "Show in worksheet": the target's outline glows, then fades back (the class is removed after 3 s). */
-.hazop-table [data-anchor] { transition: box-shadow 0.8s; }
-.hazop-table [data-anchor].ws-focus { box-shadow: 0 0 0 2px var(--ws-accent), 0 0 10px 3px color-mix(in srgb, var(--ws-accent) 45%, transparent); z-index: 1; }
-
-/* ── Q4: needs-review flag, proposals, legacy rows ──────────────── */
-.ws-flag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: 4px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--risk-medium);
-  color: var(--risk-medium-text);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.ws-flag svg {
-  width: 12px;
-  height: 12px;
-}
-
-/* Panels sit outside the scroller (.hazop-table-wrap) so comment anchors and scroll offsets stay untouched. */
 .ws-panels {
-  flex-shrink: 0;
-  max-height: 40%;
+  max-height: 36%;
   overflow: auto;
-  border-bottom: 1px solid var(--ws-border);
+  border-bottom: 1px solid var(--ds-hairline);
 }
 
 .ws-decided > summary {
   display: flex;
   align-items: center;
-  min-height: 40px;
+  min-height: var(--ds-target);
   cursor: pointer;
 }
 
-.hazop-ws button:focus-visible,
-.ws-decided > summary:focus-visible {
-  outline: 2px solid var(--ws-accent);
+.hazop-ws .hazop-table-wrap {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--ds-surface);
+}
+
+.ws-grid {
+  table-layout: fixed;
+  min-width: 1340px;
+}
+
+.ws-grid th:nth-child(1) { width: 235px; }
+.ws-grid th:nth-child(2) { width: 200px; }
+.ws-grid th:nth-child(3) { width: 200px; }
+.ws-grid th:nth-child(4) { width: 205px; }
+.ws-grid th:nth-child(5), .ws-grid th:nth-child(6) { width: 62px; }
+.ws-grid th:nth-child(7) { width: 116px; }
+
+.ws-grid td {
+  overflow-wrap: anywhere;
+}
+
+.ws-grid .ws-dev.ds-sticky { position: sticky; }
+.ws-grid .ws-dev.ds-sticky[data-cm] { background-color: var(--ds-selected-f); }
+
+.ws-grid .ds-ws-top:has(.cm-pins),
+.ws-grid [data-anchor]:has(.cm-pins) > .ds-ws-top,
+.ws-grid .ws-item:has(.cm-pins) { padding-right: var(--ds-s4); }
+
+.ws-grid .ds-ws-meta { gap: var(--ds-s1); }
+.ws-grid .ds-ws-select { min-height: 30px; }
+.ws-grid .ds-ws-param { width: 8ch; }
+.ws-grid .ds-ws-kebab { flex: none; margin: -5px -5px 0 0; min-width: 32px; min-height: 32px; }
+.ws-grid .ds-popover-anchor { flex: none; }
+.ws-grid .ds-pill { vertical-align: baseline; margin-left: var(--ds-s1); }
+.ws-grid .ws-num, .ws-grid th:nth-child(n+5):nth-child(-n+7) { text-align: center; }
+.ws-grid .ws-num { padding-inline: var(--ds-s1); }
+.ws-grid .ws-num .ds-pill { margin: 0; }
+.ws-grid .ws-rating { min-width: 44px; }
+
+.ws-text {
+  white-space: pre-wrap;
+  border-radius: var(--ds-s1);
+}
+
+.ws-text[role="button"] { cursor: text; }
+.ws-text[role="button"]:hover { background: var(--ds-neutral-f); }
+.ws-text:focus-visible, .ws-edit:focus-visible, .ws-decided > summary:focus-visible {
+  outline: 2px solid var(--ds-accent);
   outline-offset: 2px;
 }
 
-/* Review-card buttons come from the design system; the compact worksheet button rule would otherwise flatten them. */
-.hazop-ws .ds-btn {
-  min-height: 40px;
-  padding: 0 12px;
+.ws-placeholder, .ws-owner { color: var(--ds-muted); }
+.ws-owner { flex: 1; font-size: var(--ds-fs-meta); }
+
+.ws-edit, .ws-rec-meta select, .ws-adder input {
+  width: 100%;
+  padding: var(--ds-s1) var(--ds-s2);
+  border: 1px solid var(--ds-hairline);
+  border-radius: var(--ds-r-control);
+  background: var(--ds-surface);
+  color: var(--ds-ink);
+  font: inherit;
 }
 
-.hazop-ws .ds-btn--icon {
-  min-width: 40px;
-  padding: 0;
+.ws-edit { resize: vertical; }
+
+.ws-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ds-s1);
+  padding: var(--ds-s2) 0;
+  border-bottom: 1px solid var(--ds-hairline);
 }
 
-.hazop-ws .ds-btn--primary {
-  background: var(--ws-accent);
-  border-color: var(--ws-accent);
-  color: var(--ws-accent-text);
+.ws-item:first-child { padding-top: 0; }
+.ws-item .ws-text { flex: 1; }
+.ws-rec { flex-direction: column; }
+
+.ws-rec-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-s1);
+  width: 100%;
 }
 
-.hazop-ws .ds-btn--text {
-  border-color: transparent;
-  color: var(--ws-accent);
+.ws-rec-meta select { width: auto; max-width: 50%; }
+.ws-rec-meta .ds-ws-kebab { margin: 0; }
+.ws-add { margin-top: var(--ds-s1); }
+
+.ws-adder { display: flex; flex-direction: column; gap: var(--ds-s1); margin-top: var(--ds-s1); }
+.ws-adder input { border-color: var(--ds-accent); }
+.ws-adder-list { list-style: none; margin: 0; padding: var(--ds-s1); border: 1px solid var(--ds-hairline); border-radius: var(--ds-r-card); background: var(--ds-surface); }
+.ws-adder-list button { display: flex; align-items: center; gap: var(--ds-s2); width: 100%; padding: var(--ds-s1) var(--ds-s2); border: 0; border-radius: var(--ds-r-control); background: transparent; color: var(--ds-ink); font: inherit; text-align: left; cursor: pointer; }
+.ws-adder-list button.on, .ws-adder-list button:hover { background: var(--ds-selected-f); }
+.ws-adder-text { display: flex; flex-direction: column; min-width: 0; }
+.ws-adder-text small, .ws-adder-hint { color: var(--ds-muted); font-size: var(--ds-fs-meta); }
+.ws-adder mark { background: var(--ds-pending-f); color: var(--ds-pending-t); font-weight: 600; border-radius: 2px; }
+.ws-adder-nochip { flex: none; width: 36px; }
+.ws-adder-actions { display: flex; gap: var(--ds-s1); }
+.ws-adder-actions button { font: inherit; color: var(--ds-ink); background: var(--ds-surface); border: 1px solid var(--ds-hairline); border-radius: var(--ds-r-control); padding: var(--ds-s1) var(--ds-s2); }
+.ws-adder-actions button:disabled { color: var(--ds-disabled); }
+
+/* Recommendations can bring a cell into view and highlight it. */
+.hazop-table [data-anchor] { transition: box-shadow 0.8s; }
+.hazop-table [data-anchor].ws-focus { box-shadow: 0 0 0 2px var(--ds-accent), 0 0 10px 3px color-mix(in srgb, var(--ds-accent) 45%, transparent); }
+
+.ds-popover.ws-fixed-menu {
+  position: fixed;
+  z-index: 21;
+  box-sizing: border-box;
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+}
+
+.ws-delete-toast {
+  left: calc(var(--viewer-sidebar-width, 0px) + var(--ds-s4));
 }

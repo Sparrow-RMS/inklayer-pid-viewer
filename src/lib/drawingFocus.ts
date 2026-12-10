@@ -1,3 +1,4 @@
+import type { ReviewedNode } from '../components/ChatPanel'
 import type { Box, Card } from './reviewApi'
 import { focusSequence } from './focusSequence'
 
@@ -30,8 +31,10 @@ const MAX_ZOOM_STEP = 8
 /** Calls `then` once the page size has been unchanged for `stableMs` (and, when `notWidth` is
  *  given, differs from it, i.e. a zoom has taken effect). After `waitMs` it calls `then` anyway
  *  if the page exists and `notWidth` was given (a zoom that changed nothing must still centre). */
-function whenPageSettled(pageIndex: number, then: (page: HTMLElement, container: HTMLElement) => void,
-                         notWidth?: number, waitMs = 1500, stableMs = 200, isCurrent = () => true) {
+function whenPageSettled(pageIndex: number, then: (page: HTMLElement, container: HTMLElement) => void, {
+  notWidth, stableMs = 200, isCurrent = () => true, requireLoaded = true,
+}: { notWidth?: number; stableMs?: number; isCurrent?: () => boolean; requireLoaded?: boolean } = {}) {
+  const waitMs = 1500
   const started = Date.now()
   let lastWidth = -1
   let stableSince = Date.now()
@@ -44,7 +47,7 @@ function whenPageSettled(pageIndex: number, then: (page: HTMLElement, container:
     const width = page?.clientWidth ?? 0
     if (width !== lastWidth) stableSince = Date.now()
     lastWidth = width
-    const ready = page && container && (notWidth !== undefined || page.dataset.loaded) && width > 0 && width !== notWidth && Date.now() - stableSince >= stableMs
+    const ready = page && container && (!requireLoaded || notWidth !== undefined || page.dataset.loaded) && width > 0 && width !== notWidth && Date.now() - stableSince >= stableMs
     const timedOut = Date.now() - started >= waitMs
     if (ready || (timedOut && notWidth !== undefined && page && container)) then(page!, container!)
     else if (!timedOut) window.setTimeout(tick, 100)
@@ -88,6 +91,59 @@ function centreOn(box: Box, page: HTMLElement, container: HTMLElement) {
   })
 }
 
+/** Centre the worksheet's node on the drawing and outline it for three seconds. */
+export function flashNode(node: ReviewedNode) {
+  clearFocus()
+  const sequence = focusSequence.current
+  whenPageSettled(node.pageIndex, (page, container) => {
+    const points = node.shapeType === 'path' ? node.path : [
+      { x: node.bbox.x, y: node.bbox.y },
+      { x: node.bbox.x + node.bbox.width, y: node.bbox.y + node.bbox.height },
+    ]
+    if (!points.length) return
+    const xs = points.map(({ x }) => x)
+    const ys = points.map(({ y }) => y)
+    const x = Math.min(...xs)
+    const y = Math.min(...ys)
+    const box = { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y }
+    centreOn(box, page, container)
+
+    const overlay = document.createElement('div')
+    overlay.dataset.focusOverlay = 'node'
+    overlay.style.cssText = 'position:fixed;z-index:10;pointer-events:none;overflow:hidden'
+    const ring = document.createElement('div')
+    ring.style.cssText = 'position:absolute;box-sizing:border-box;border:3px solid var(--ds-accent);border-radius:4px'
+    overlay.appendChild(ring)
+    document.body.appendChild(overlay)
+
+    const update = () => {
+      const p = page.getBoundingClientRect()
+      const c = container.getBoundingClientRect()
+      Object.assign(overlay.style, { left: `${c.left}px`, top: `${c.top}px`, width: `${c.width}px`, height: `${c.height}px` })
+      Object.assign(ring.style, {
+        left: `${p.left + page.clientLeft - c.left + x * page.clientWidth - 4}px`,
+        top: `${p.top + page.clientTop - c.top + y * page.clientHeight - 4}px`,
+        width: `${box.width * page.clientWidth + 8}px`,
+        height: `${box.height * page.clientHeight + 8}px`,
+      })
+    }
+    const resize = new ResizeObserver(update)
+    resize.observe(page)
+    resize.observe(container)
+    container.addEventListener('scroll', update, { passive: true })
+    window.addEventListener('resize', update)
+    update()
+    const timer = window.setTimeout(clearFocus, 3000)
+    setFocusOverlayCleanup(() => {
+      window.clearTimeout(timer)
+      resize.disconnect()
+      container.removeEventListener('scroll', update)
+      window.removeEventListener('resize', update)
+      overlay.remove()
+    })
+  }, { stableMs: 0, requireLoaded: false, isCurrent: () => sequence === focusSequence.current })
+}
+
 /** Focus an already loaded page without remounting the annotator. */
 export function zoomViewerTo(box: Box, pageIndex: number) {
   const sequence = focusSequence.current
@@ -120,5 +176,5 @@ export function zoomViewerTo(box: Box, pageIndex: number) {
     whenPageSettled(pageIndex, (zoomed, ct) => {
       centreOn(box, zoomed, ct)
       markZoom('zoomed + centred')
-    }, width, 1500, 200, () => sequence === focusSequence.current)
+    }, { notWidth: width, isCurrent: () => sequence === focusSequence.current })
 }

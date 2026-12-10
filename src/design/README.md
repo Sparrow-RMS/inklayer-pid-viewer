@@ -3,7 +3,7 @@
 Warm paper, ink text, one accent. Dense, calm, built for process engineers doing repeated review work.
 Dials: DENSITY high · MOTION near zero (120ms colour change only) · VARIANCE low.
 
-- **Tokens:** `tokens.css` (light, dark, type, space). Dark follows the OS; force it with `<html data-theme="dark">` or `"light"`.
+- **Tokens:** `tokens.css` (light, dark, type, space). The viewer starts with `<html data-theme="light">`. Design-system QA can set `data-theme="dark"` explicitly.
 - **Components:** `components.css`, every class prefixed `ds-`.
 - **Icons:** `icons.svg` sprite (stroke, 16px).
 - **Living style guide:** `.lavish/design-system/index.html` (shows every component, light and dark). It holds copies of these CSS files: refresh them after a change.
@@ -14,7 +14,7 @@ Dials: DENSITY high · MOTION near zero (120ms colour change only) · VARIANCE l
 import '../design/tokens.css'
 import '../design/components.css'
 ```
-Wrap a sidebar in `.ds-sidebar`. Only the node cards in the Chat tab (`ChatPanel.css`) still use the old `--chat-*` variables; move them over when they are redesigned.
+Wrap a sidebar in `.ds-sidebar`. The Chat tab (`ChatPanel.css`) uses the shared tokens, node chips and status pills.
 
 ## Components
 | Class | Use |
@@ -37,7 +37,7 @@ Wrap a sidebar in `.ds-sidebar`. Only the node cards in the Chat tab (`ChatPanel
 | `ds-appbar` `ds-appbar-file` `ds-appbar-name` `ds-appbar-group` `ds-split` | Top bar: file (truncates) left, actions right; `ds-split` joins Run and its arrow. Height token `--ds-appbar-height`. |
 | `ds-popover-anchor` `ds-popover` (`--left --right`) | Panel under its button (`components/Popover.tsx` handles Esc, outside click, focus return). |
 | `ds-menu` `ds-menu-group` `ds-more` | Menu: item buttons, hairline `hr`, group label. `ds-more` styles a `<details>` summary ("Advanced"). |
-| `ds-dock` `ds-dock-sep` | Drawing tools at the bottom-left of the drawing. `aria-pressed` buttons. |
+| `ds-dock` `ds-dock-sep` | Drawing tools at the bottom-left of the drawing. The Nodes button uses `aria-pressed` and toggles the drawn node marks. |
 | `ds-node-chip` | N-label with the node colour in `--c`. Colour only pairs it; the label is the cue. |
 | `ds-strip` `ds-strip-label` `ds-chipbtn` | "Needs attention" row of filter chips (`aria-pressed`) above a table. |
 | `ds-table-wrap` `ds-table` `ds-sticky` `ds-group-row` `ds-gw` | Sticky header and first column, group row for the parameter, guide-word tag. The wrap scrolls, the page does not. |
@@ -45,7 +45,7 @@ Wrap a sidebar in `.ds-sidebar`. Only the node cards in the Chat tab (`ChatPanel
 | `ds-gtitle` `ds-group-head` `ds-check` | Group title in a tab, the heading row of a change group, a 40px checkbox row ("Check with others"). |
 | `ds-toast` | Bottom-left message with an Undo button. |
 | `ds-action-toast` `ds-action-toast-bar` | Top-right card with one button (`ActionToast.tsx`): 10 s bar (hover or focus pauses), green and inactive once clicked, grey and inactive on timeout, then swipes away. `role="status"`, `data-state` open / accepted / expired. |
-| `ds-ws` `ds-ws-*` | The worksheet (`components/WorksheetView.tsx`, pieces in `components/worksheet/`): fills the stage (`data-view="worksheet"` hides the drawing, which stays mounted), header, action bar, proposals panel, grid cell helpers (`ds-ws-top`, `ds-ws-meta`, `ds-ws-no`, `ds-ws-select`, `ds-ws-text`, `ds-ws-item`, `ds-ws-kebab`). |
+| `ds-ws` `ds-ws-*` | The worksheet (`components/HazopWorksheet.tsx`, pieces in `components/worksheet/`) fills the drawing area and keeps the drawing mounted. Its header, action bar, proposals panel and grid use the shared worksheet styles (`ds-ws-top`, `ds-ws-meta`, `ds-ws-no`, `ds-ws-select`, `ds-ws-text`, `ds-ws-item`, `ds-ws-kebab`). |
 
 ## Rules that bite
 - Text in plain sentences. Never raw JSON or codes (`[V2-unassigned]`).
