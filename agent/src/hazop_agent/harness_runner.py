@@ -24,6 +24,7 @@ from .harness.import_job import import_run
 from .harness.prices import PRICES
 from .locks import RUN_LOCK
 from .pipeline import jobs
+from .streaming import STREAM_HEADERS, with_heartbeat
 
 router = APIRouter()
 RUNS: dict[str, dict] = {}
@@ -196,7 +197,7 @@ async def run(request: Request, fileName: str = Query('document.pdf')):
         raise
     _TASKS.add(task)  # keep a reference; the watcher outlives the request
     task.add_done_callback(_TASKS.discard)
-    return StreamingResponse(_stream(st), media_type='application/x-ndjson')
+    return StreamingResponse(with_heartbeat(_stream(st)), media_type='application/x-ndjson', headers=STREAM_HEADERS)
 
 
 async def _stream(st):

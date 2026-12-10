@@ -15,6 +15,7 @@ from ..auth import current_user, require
 from ..locks import job_lock
 from ..pipeline import edits, jobs
 from ..pipeline.pdf import load_pdf, render_region
+from ..streaming import STREAM_HEADERS, with_heartbeat
 from . import effective, fixup, store
 from .changes import READ_ONLY_TYPES, apply_change, check_change, touched
 from .ids import IdMap
@@ -199,7 +200,7 @@ async def send(job: str, body: SendBody, user=ADMIN):
         cards = [c for c in store.load(job)['cards'].values() if c['batchId'] == body.batchId]
         yield _line({'type': 'done', 'batch': batch, 'cards': cards})
 
-    return StreamingResponse(stream(), media_type='application/x-ndjson')
+    return StreamingResponse(with_heartbeat(stream()), media_type='application/x-ndjson', headers=STREAM_HEADERS)
 
 
 def _decide(job, change_id, action, user):
