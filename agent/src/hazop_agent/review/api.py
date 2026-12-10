@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from ..auth import current_user, require
 from ..locks import job_lock
-from ..pipeline import edits, jobs
+from ..pipeline import edits, jobs, llm
 from ..pipeline.pdf import load_pdf, render_region
 from ..streaming import STREAM_HEADERS, with_heartbeat
 from . import effective, fixup, store
@@ -23,7 +23,7 @@ from .questions import open_questions
 
 
 def _known(job: str):
-    if not jobs.job_dir(job).exists():
+    if not jobs.is_job_id(job) or not jobs.job_dir(job).is_dir():
         raise HTTPException(404, f'no job {job}')
 
 
@@ -158,8 +158,14 @@ async def _state_for_send(job):
     return state
 
 
+def _openai_only():
+    if llm.provider() != 'openai':  # the review prompt, model and prices are OpenAI's (plan decision 7)
+        raise HTTPException(409, 'The review loop runs on the OpenAI provider for now.')
+
+
 @router.post('/{job}/review/estimate')
 async def estimate(job: str):
+    _openai_only()
     items = store.sendable(await _state_for_send(job))
     est = await asyncio.to_thread(fixup.estimate, job, items) if items else {'tokens': 0, 'usd': 0.0}
     return {**est, 'items': [i['id'] for i in items]}
@@ -178,6 +184,7 @@ def _line(event):
 
 @router.post('/{job}/review/send')
 async def send(job: str, body: SendBody, user=ADMIN):
+    _openai_only()
     state = await _state_for_send(job)
     saved = state['batches'].get(body.batchId)
     ids = saved['itemIds'] if saved else [i['id'] for i in store.sendable(state)]
@@ -188,7 +195,7 @@ async def send(job: str, body: SendBody, user=ADMIN):
     if not task or task.done():
         task = _TASKS[key] = asyncio.create_task(_pass(job, body.batchId, _who(user)))
         # Retrieve the exception so an abandoned (disconnected) send doesn't log "never retrieved".
-        task.add_done_callback(lambda t: (_TASKS.pop(key, None), t.cancelled() or t.exception()))
+        task.add_done_callback(lambda t: (_TASKS.pop(key, None) if _TASKS.get(key) is t else None, t.cancelled() or t.exception()))
 
     async def stream():
         yield _line({'type': 'started', 'batchId': body.batchId, 'items': ids})

@@ -27,7 +27,6 @@ import asyncio
 import collections
 import json
 import os
-import re
 import statistics
 
 from fastapi import APIRouter, HTTPException, Query
@@ -176,7 +175,7 @@ def compose_page(step1_page, network_page, forms):
 
 
 def _require(job_id):
-    if not re.fullmatch(r'[a-z0-9-]+', job_id) or not jobs.has_artifact(job_id, 'step1'):
+    if not jobs.is_job_id(job_id) or not jobs.has_artifact(job_id, 'step1'):
         raise HTTPException(404, 'run the HAZOP pipeline on this drawing first: the 3D nodes view is built from its results')
     return jobs.read_artifact(job_id, 'step1')
 

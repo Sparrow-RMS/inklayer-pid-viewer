@@ -651,11 +651,22 @@ def build_network(page_index, W, H, straight, diagonals, triangles, entities, te
     vessels = [padded(e, NOZZLE_REACH) for e in entities if e['category'] == 'equipment']
     mid = lambda s: ((s['lo'] + s['hi']) / 2, s['c']) if s['o'] == 'H' else (s['c'], (s['lo'] + s['hi']) / 2)
     crowd = [mid(s) for s in straight if s['hi'] - s['lo'] < PIECE_MIN] + [(x, y) for x, y, _ in diagonals]
+    grid = defaultdict(list)  # the crowd in CROWD_REACH cells: a neighbour is in the 9 cells around
+    for q in crowd:
+        grid[(q[0] // CROWD_REACH, q[1] // CROWD_REACH)].append(q)
+    def crowded(m):
+        n = 0
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for q in grid.get((m[0] // CROWD_REACH + dx, m[1] // CROWD_REACH + dy), ()):
+                    n += math.dist(m, q) <= CROWD_REACH
+                    if n > 1:  # the stroke counts itself, so a second one makes it lettering
+                        return True
+        return False
     def long_enough(s):
         if s['hi'] - s['lo'] >= PIECE_MIN:
             return True
-        return (any(_in_box(p, bx) for p in _run_points(s) for bx in vessels)
-                and sum(math.dist(mid(s), q) <= CROWD_REACH for q in crowd) <= 1)  # <= 1: the stroke counts itself
+        return any(_in_box(p, bx) for p in _run_points(s) for bx in vessels) and not crowded(mid(s))
     keep = [s for s in straight
             if any(abs(s['w'] - w) <= WIDTH_TOL for w in pipe_widths) and not s.get('symbol') and long_enough(s)
             and _seg_inside(s, frame) and not any(_seg_inside(s, bx) for _, bx in bodies) and not in_shell(s)

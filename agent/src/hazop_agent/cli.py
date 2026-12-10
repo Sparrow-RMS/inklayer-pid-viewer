@@ -125,8 +125,15 @@ async def _run(args):
 
 async def _worksheet(args):
     if args.save:
-        from .worksheets import _generate_locked, _generation_nodes, _unique_node
+        from fastapi import HTTPException
+
+        from .worksheets import _generate_locked, _generation_nodes, _unique_node, refuse_waiting_rows
         node = _unique_node(_generation_nodes(args.job, args.node), args.node)
+        try:
+            refuse_waiting_rows(args.job, args.node, node)  # the route's check: --save must not add rows Generate cannot see
+        except HTTPException as err:
+            print(err.detail)
+            return 1
         # The route now returns a stream, so call the draft-and-save step itself; a node with an identity needs it.
         out = await _generate_locked(args.job, args.node, node.get('nodeUuid'), node)
         deviations, warnings = out['deviations'], out['warnings']

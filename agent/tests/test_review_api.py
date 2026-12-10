@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from hazop_agent.pipeline import jobs
-from hazop_agent.review import fixup, store
+from hazop_agent.review import api, fixup, store
 from hazop_agent.review.ids import IdMap
 from hazop_agent.server import app
 
@@ -252,3 +252,18 @@ def test_preview_selection_warns_before_accept(job, client, monkeypatch, tmp_pat
     store.save(job, state)
     for cid in (n1, n2, add):
         assert client.post(url, json={'changeIds': [cid]}).status_code == 409
+
+
+@pytest.mark.parametrize('bad', ['%2e', '%2e%2e'])
+def test_a_dot_job_id_is_404_and_writes_nothing_outside_the_job_folders(jobs_dir, client, bad):
+    r = client.post(f'/agent/jobs/{bad}/review/items', json={'text': 'x', 'entityIds': [], 'area': None, 'user': U})
+    assert r.status_code == 404
+    assert not (jobs_dir.parent / 'review.json').exists() and not (jobs_dir / 'review.json').exists()
+
+
+def test_estimate_and_send_refuse_under_the_claude_provider_before_anything_starts(jobs_dir, client, monkeypatch):
+    jobs.ensure_job('demo-0123456789ab')
+    monkeypatch.setenv('PIPELINE_PROVIDER', 'anthropic')
+    for r in (client.post('/agent/jobs/demo-0123456789ab/review/estimate'), send(client, 'demo-0123456789ab')):
+        assert r.status_code == 409 and 'runs on the OpenAI provider for now' in r.json()['detail']
+    assert not api._TASKS and not jobs.has_artifact('demo-0123456789ab', 'review')

@@ -185,14 +185,14 @@ def _deviations_of(study_id, nodes):
     if not path.exists():
         return {}
     node_by_uuid = {n['nodeUuid']: n for n in nodes if n.get('nodeUuid')}
-    fallback_ids = [n['id'] for n in nodes if not n.get('nodeUuid')]
+    ids = [n['id'] for n in nodes]
     clauses, args = [], [study_id]
     if node_by_uuid:
         clauses.append(f"node_uuid IN ({','.join('?' * len(node_by_uuid))})")
         args.extend(node_by_uuid)
-    if fallback_ids:
-        clauses.append(f"(node_uuid IS NULL AND node_id IN ({','.join('?' * len(fallback_ids))}))")
-        args.extend(fallback_ids)
+    if ids:  # legacy rows with no uuid follow their node id, as before nodes had identities
+        clauses.append(f"(node_uuid IS NULL AND node_id IN ({','.join('?' * len(ids))}))")
+        args.extend(ids)
     if not clauses:
         return {}
     with closing(_connect()) as conn:
@@ -239,7 +239,9 @@ def merge_nodes(job_id, node_ids, name='', reason='', base=None):
     document = current_document(job_id, base)
     target = _find(document, node_ids[0])
     try:
-        _move_worksheets(job_id, [(ids, node_ids[0], target['label'], target.get('nodeUuid')) for ids in edit['movedDeviations'].values()])
+        # A legacy row (no uuid) moves to the survivor's node id but stays unattached: a person confirms its owner.
+        _move_worksheets(job_id, [([row['id']], node_ids[0], target['label'], target.get('nodeUuid') if row['nodeUuid'] else None)
+                                  for rows in moved.values() for row in rows])
     except BaseException:
         _save_edits(job_id, base, previous_edits)
         raise

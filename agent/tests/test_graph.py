@@ -355,3 +355,28 @@ async def test_a_failed_result_already_kept_is_recomputed(jobs_dir, fake_model):
     assert again.get('failure') is None
     assert again['step_status']['step1'] == 'computed'
     assert 'pid_tile_inventory' in fake_model.calls
+
+
+async def test_an_unusable_step3_recompute_publishes_nothing_and_keeps_identities(jobs_dir, monkeypatch):
+    import sqlite3
+    from hazop_agent import node_identity
+    from hazop_agent.graph import nodes as gn
+    monkeypatch.setenv('OPENAI_API_KEY', 'x')
+    job = 'demo-0123456789ab'
+    jobs.ensure_job(job)
+    step1 = {'pages': [{'pageIndex': 0, 'entities': [{'id': 'e1', 'category': 'equipment', 'bbox': {'x': 1, 'y': 1, 'width': 2, 'height': 2}}]}]}
+    good = {'pages': [{'pageIndex': 0, 'nodes': [{'id': 'p0-node-1', 'label': 'N1', 'entityIds': ['e1']}]}], 'totals': {'nodes': 1}}
+    good = node_identity.assign_node_uuids(job, good, step1=step1, publish=lambda d: jobs.write_artifact(job, 'step3', d))
+
+    async def compute():
+        return {'raw': [], 'fileName': 'x.pdf', 'pages': [{'pageIndex': 0, 'nodes': []}], 'totals': {'nodes': 0}}
+
+    out = await gn._run_step({'job_id': job, 'upstream_changed': True, 'step1': step1}, step='step3', artifact='step3',
+                             compute=compute, replay=lambda r: r, summarize=lambda r: {},
+                             check=lambda r: ([], None if r['totals']['nodes'] else 'step3 produced no nodes'),
+                             raw_artifact='step3-nodes-raw')
+
+    assert out['failure']
+    assert jobs.read_artifact(job, 'step3') == good  # the good document is still on disk
+    db = jobs.results_dir(job) / 'node-identities.sqlite3'
+    assert sqlite3.connect(db).execute('select count(*) from node_identities where active=1').fetchone() == (1,)

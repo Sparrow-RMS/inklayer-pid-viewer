@@ -222,6 +222,8 @@ def _migrate_flat_rows(conn):
 
 def _current_nodes(study_id, base=None):
     """Read the viewer's current nodes with UUIDs verified in this job."""
+    if not jobs.is_job_id(study_id):
+        return []
     try:
         current = edits.current_document(study_id, base)
     except FileNotFoundError:
@@ -668,6 +670,18 @@ def _generation_nodes(study_id, node_id):
 _drafts = {}
 
 
+def refuse_waiting_rows(study_id, node_id, node):
+    """Before the paid call: Generate cannot see rows that wait for an owner."""
+    if not node.get('nodeUuid'):
+        return
+    with closing(_connect()) as conn:
+        (waiting,) = conn.execute('SELECT COUNT(*) FROM hazop_deviations WHERE study_id = ? AND node_uuid IS NULL AND node_id = ?',
+                                  (study_id, node_id)).fetchone()
+    if waiting:
+        raise HTTPException(409, f'This node has {waiting} older worksheet row(s) not attached to it yet. '
+                                 'Attach them from the note above the worksheet first, so Generate can see them.')
+
+
 @router.post('/studies/{study_id}/nodes/{node_id}/generate', response_class=StreamingResponse, dependencies=[Depends(require('admin'))])
 async def generate_node_worksheet(study_id: str, node_id: str, body: GenerateIn | None = None):
     """Step 4: drafts the node's worksheet (one model call, ~1-3 min) and adds it. Existing rows are never
@@ -692,13 +706,7 @@ async def generate_node_worksheet(study_id: str, node_id: str, body: GenerateIn 
         raise HTTPException(409, 'The node changed while this worksheet was open. Reload before generating.')
     if requested_uuid and requested_uuid != initial_node.get('nodeUuid'):
         raise HTTPException(409, 'This node identity is no longer current. Reload before generating.')
-    if initial_node.get('nodeUuid'):  # before the paid call: Generate cannot see rows that wait for an owner
-        with closing(_connect()) as conn:
-            (waiting,) = conn.execute('SELECT COUNT(*) FROM hazop_deviations WHERE study_id = ? AND node_uuid IS NULL AND node_id = ?',
-                                      (study_id, node_id)).fetchone()
-        if waiting:
-            raise HTTPException(409, f'This node has {waiting} older worksheet row(s) not attached to it yet. '
-                                     'Attach them from the note above the worksheet first, so Generate can see them.')
+    refuse_waiting_rows(study_id, node_id, initial_node)
     key = (study_id, initial_node.get('nodeUuid') or node_id)
     task = _drafts.get(key)
     if task is None:

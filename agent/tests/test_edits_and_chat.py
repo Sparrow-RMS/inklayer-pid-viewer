@@ -180,3 +180,29 @@ def test_the_display_line_is_not_sent_to_the_model_api():
     from langchain_openai.chat_models.base import _convert_message_to_dict
     m = HumanMessage('row data', additional_kwargs={'display': 'Comment on 1.1 cause'})
     assert 'display' not in _convert_message_to_dict(m)
+
+
+def test_a_merge_moves_legacy_rows_with_no_uuid_with_the_node_id_and_undo_returns_them(jobs_dir):
+    from hazop_agent import node_identity
+    jobs.ensure_job(JOB, fileName='pid-sample.pdf')
+    step1 = {'pages': [{'pageIndex': 0, 'entities': [
+        {'id': e, 'category': 'equipment', 'tag': e.upper(), 'type': 'tank', 'attributes': [], 'bbox': {'x': x, 'y': .1, 'width': .1, 'height': .1}}
+        for e, x in (('e1', .1), ('e2', .5))]}]}
+    jobs.write_artifact(JOB, 'step1', step1)
+    jobs.write_artifact(JOB, 'step3', {'pages': [{'pageIndex': 0, 'nodes': [
+        {**_node(1, ['e1']), 'bbox': {'x': .1, 'y': .1, 'width': .1, 'height': .1}},
+        {**_node(2, ['e2']), 'bbox': {'x': .5, 'y': .1, 'width': .1, 'height': .1}}]}]})
+    legacy = worksheet_row('p0-node-2')  # written before the nodes had identities: node_uuid is NULL
+    jobs.write_artifact(JOB, 'step3', node_identity.assign_node_uuids(JOB, jobs.read_artifact(JOB, 'step3'), step1=step1))
+
+    _, doc = edits.merge_nodes(JOB, ['p0-node-1', 'p0-node-2'], 'merged')
+    target = doc['pages'][0]['nodes'][0]
+    with sqlite3.connect(db_path()) as conn:  # moved by node id as before, but still unattached: a person confirms ownership
+        assert conn.execute('SELECT node_id, node_label, node_uuid FROM hazop_deviations WHERE id = ?', (legacy,)).fetchone() == (
+            'p0-node-1', target['label'], None)
+    r = client.post(f'/agent/hazop/studies/{JOB}/nodes/p0-node-1/attach-legacy', json={'deviationIds': [legacy], 'nodeUuid': target['nodeUuid']})
+    assert r.status_code == 200
+
+    edits.undo_last(JOB)  # back to the node they came from, as they were then (unattached)
+    with sqlite3.connect(db_path()) as conn:
+        assert conn.execute('SELECT node_id, node_uuid FROM hazop_deviations WHERE id = ?', (legacy,)).fetchone() == ('p0-node-2', None)

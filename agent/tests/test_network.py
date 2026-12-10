@@ -350,3 +350,21 @@ def test_a_short_stroke_on_a_vessel_with_other_short_marks_close_by_is_lettering
 
     net = build_network(0, W, H, straight, [], triangles, [tank], [], [])
     assert not net['spans']
+
+
+def test_a_hairline_sheet_of_20000_short_strokes_does_not_take_quadratic_time():
+    import random
+    import time
+    random.seed(1)
+    W_, H_ = 2384.0, 1684.0
+    boxes = [{'id': f'eq{i}', 'category': 'equipment', 'tag': f'TK-{i}', 'type': 'tank', 'attributes': [],
+              'bbox': {'x': 0.05 + 0.18 * (i % 5), 'y': 0.1 + 0.4 * (i // 5), 'width': 0.12, 'height': 0.3}} for i in range(10)]
+    strokes = []
+    for _ in range(20000):  # stroked lettering spread over the sheet, many of it inside the equipment boxes
+        x, y, n, o = random.uniform(50, W_ - 50), random.uniform(50, H_ - 50), random.uniform(0.5, 2.9), random.choice('HV')
+        strokes.append({'o': o, 'c': y if o == 'H' else x, 'lo': x if o == 'H' else y, 'hi': (x if o == 'H' else y) + n,
+                        'w': 0.0, 'red': False, 'symbol': False, 'path': None})
+    strokes += [h(10, 10, W_ - 10, w=0.0), h(H_ - 10, 10, W_ - 10, w=0.0)]  # a sheet border, hairline like the rest
+    started = time.perf_counter()
+    build_network(0, W_, H_, strokes, [], [], boxes, [])
+    assert time.perf_counter() - started < 10  # was about 28 s

@@ -359,6 +359,25 @@ async def test_a_draft_failure_comes_in_the_body(jobs_dir, monkeypatch):
     assert response.json() == {'error': {'status': 502, 'detail': 'RuntimeError: model overloaded'}}
 
 
+async def test_a_409_while_saving_the_draft_comes_in_the_body(jobs_dir, monkeypatch):
+    import httpx
+
+    from hazop_agent import worksheets
+
+    node_uuid = make_uuid_job()
+
+    async def draft_while_the_node_changes(**kwargs):
+        real = worksheets._generation_nodes  # the node's identity changes during the model call
+        monkeypatch.setattr(worksheets, '_generation_nodes', lambda s, n: [{**x, 'nodeUuid': 'other'} for x in real(s, n)])
+        return DRAFT
+    monkeypatch.setattr(step4, 'structured_call', draft_while_the_node_changes)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as http:
+        response = await http.post(f'{API}/studies/{JOB}/nodes/p0-node-1/generate', json={'nodeUuid': node_uuid})
+
+    assert response.status_code == 200
+    assert response.json() == {'error': {'status': 409, 'detail': 'The node changed while generating its worksheet. Generate again for the current node.'}}
+
+
 async def test_the_draft_is_saved_even_if_the_client_goes_away(jobs_dir, monkeypatch):
     import asyncio
 
@@ -655,3 +674,24 @@ def test_a_note_with_a_ref_that_names_nothing_stays_in_the_banner_as_well():
     assert [n['item'] for n in rows[0]['notes']] == ['need 0', 'need 1']  # still shown on the row it did reach
     attached = {n['idx'] for row in rows for n in row.get('notes', []) if not n.get('partial')}
     assert attached == {1} and 'need 0' in step4.notes_text(draft, attached)
+
+
+def test_the_cli_save_refuses_a_node_with_unattached_rows_before_the_model_call(jobs_dir, monkeypatch, capsys):
+    import sqlite3
+
+    from hazop_agent import cli
+    from hazop_agent.worksheets import db_path
+
+    node_uuid = make_uuid_job()
+    r = client.post(f'{API}/studies/{JOB}/deviations', json={'nodeId': 'p0-node-1', 'nodeUuid': node_uuid, 'parameter': 'Flow', 'guideword': 'NO', 'deviation': 'old'})
+    assert r.status_code == 201, r.text
+    row = r.json()['id']
+    with sqlite3.connect(db_path()) as conn:
+        conn.execute('UPDATE hazop_deviations SET node_uuid = NULL WHERE id = ?', (row,))
+
+    async def never(**kwargs):
+        raise AssertionError('the model must not be called')
+    monkeypatch.setattr(step4, 'structured_call', never)
+
+    assert cli.main(['worksheet', JOB, 'p0-node-1', '--save']) == 1
+    assert 'not attached to it yet' in capsys.readouterr().out

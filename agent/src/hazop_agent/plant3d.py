@@ -121,7 +121,7 @@ def _line(event):
 @router.get('/agent/plant3d/{job_id}')
 async def get_page(job_id: str):
     # Job ids are <slug>-<12 hex>; anything else could walk out of the jobs root.
-    if not re.fullmatch(r'[a-z0-9-]+', job_id):
+    if not jobs.is_job_id(job_id):
         raise HTTPException(404, 'no such 3D view')
     path = page_path(job_id)
     if not path.exists():

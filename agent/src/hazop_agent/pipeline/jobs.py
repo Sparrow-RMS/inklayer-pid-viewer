@@ -58,6 +58,11 @@ def job_dir(job_id):
     return jobs_root() / job_id
 
 
+def is_job_id(job_id):
+    """Job ids are <slug>-<12 hex>; a URL id that is anything else (`.`, `..`) could walk out of the jobs root."""
+    return re.fullmatch(r'[a-z0-9-]+', job_id) is not None
+
+
 def harness_dir(job_id):
     return job_dir(job_id) / 'harness'
 

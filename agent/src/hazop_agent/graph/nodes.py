@@ -124,7 +124,8 @@ async def _run_step(state: HazopState, *, step, artifact, compute, replay, summa
     # UUID decoration belongs at the finalized artifact boundary. Keep it out
     # of shared node assembly and out of the stable-change comparison above:
     # adding identities to an older cache must not trigger paid downstream work.
-    if step == 'step3':
+    # An unusable result (no nodes) is never published: it would overwrite step3.json and retire the saved identities.
+    if step == 'step3' and usable(result):
         from ..node_identity import assign_node_uuids, write_artifact_atomic
         published_for_job = previous is not None and previous.get('nodeIdentityJobId') == job_id
         allow_exact_record = published_for_job and (
@@ -137,7 +138,7 @@ async def _run_step(state: HazopState, *, step, artifact, compute, replay, summa
 
         result = assign_node_uuids(job_id, result, step1=state['step1'],
                                    allow_exact_record=allow_exact_record, publish=publish)
-    elif step == 'consolidate':
+    elif step == 'consolidate' and usable(result):
         from ..node_identity import assign_reduced_node_uuids, write_artifact_atomic
         published_for_job = previous is not None and previous.get('nodeIdentityJobId') == job_id
         allow_exact_record = published_for_job and (
