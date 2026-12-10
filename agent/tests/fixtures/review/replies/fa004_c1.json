@@ -1,0 +1,10 @@
+{"changes": [
+ {"itemId": "C1", "type": "set_connection", "reason": "reviewer says FA-004 also vents via GV-8", "evidence": "crop shows the line",
+  "drawingDisagrees": false,
+  "target": [{"key": "entity", "value": "\"tk01-fa4\""}],
+  "value": [{"key": "add", "value": "[\"tk01-gv8\"]"}, {"key": "remove", "value": "[]"}]},
+ {"itemId": "C1", "type": "add_flag", "reason": "same tag on TK-05", "evidence": "legend",
+  "drawingDisagrees": false,
+  "target": [{"key": "entity", "value": "\"tk05-e44\""}],
+  "value": [{"key": "text", "value": "\"check FA-004 duplicate tag\""}]}
+]}

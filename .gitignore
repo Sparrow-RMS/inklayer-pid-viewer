@@ -41,3 +41,7 @@ playwright-report
 .lavish/
 .e2e-tmp/
 __pycache__/
+.render-tools/
+*.zip
+vite.*.config.mjs
+.pytest_cache/

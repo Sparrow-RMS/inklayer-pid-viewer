@@ -23,7 +23,7 @@ import uuid
 from contextlib import closing
 
 from . import jobs
-from .step3.consolidate import _build_consolidated_node
+from .step3.consolidate import _build_consolidated_node, overlay_level_setpoints
 
 ARTIFACT = 'node-edits'
 BASES = ('step3', 'step3-consolidated')
@@ -78,7 +78,9 @@ def _merge(page, edit):
     merged = _build_consolidated_node(edit['nodeIds'], by_id)
     name = edit.get('name') or ' + '.join(_label_name(n) for n in members)
     merged = {**merged, 'id': members[0]['id'], 'page': members[0].get('page', page['pageIndex']), 'label': _relabel(members[0], name),
-              'mergedFrom': [{'id': n['id'], 'label': n['label']} for n in members]}
+              **({'nodeUuid': members[0]['nodeUuid']} if members[0].get('nodeUuid') else {}),
+              'mergedFrom': [{'id': n['id'], 'label': n['label'], **({'nodeUuid': n['nodeUuid']} if n.get('nodeUuid') else {})}
+                             for n in members]}
     if 'hazop' in merged:
         h = merged['hazop']
         reason = f"Merged by the reviewer: {', '.join(n['label'] for n in members)}" + (f" ({edit['reason']})" if edit.get('reason') else '')
@@ -105,25 +107,55 @@ def apply_edits(document, edits):
     pages = [dict(p) for p in document['pages']]
     stale = []
     for edit in edits:
+        identity_uuids = edit.get('nodeUuids') or ([edit['nodeUuid']] if edit.get('nodeUuid') else [])
         ids = edit['nodeIds'] if edit['type'] == 'merge' else [edit['nodeId']]
-        page = next((p for p in pages if {n['id'] for n in p['nodes']} >= set(ids)), None)
-        nodes = {n['id']: n for n in page['nodes']} if page else {}
-        if not page or any(fingerprint(nodes[i]) != edit['fingerprints'].get(i) for i in ids):
+        if identity_uuids:
+            page = next((p for p in pages if {n.get('nodeUuid') for n in p['nodes']} >= set(identity_uuids)), None)
+            nodes = {n.get('nodeUuid'): n for n in page['nodes']} if page else {}
+            keys = identity_uuids
+            resolved_ids = [nodes[key]['id'] for key in identity_uuids if key in nodes]
+        else:
+            page = next((p for p in pages if {n['id'] for n in p['nodes']} >= set(ids)), None)
+            nodes = {n['id']: n for n in page['nodes']} if page else {}
+            keys, resolved_ids = ids, ids
+        if not page or any(key not in nodes or fingerprint(nodes[key]) != edit['fingerprints'].get(key) for key in keys):
             stale.append(edit)
             continue
         i = pages.index(page)
         if edit['type'] == 'merge':
-            pages[i] = _merge(page, edit)
+            pages[i] = _merge(page, {**edit, 'nodeIds': resolved_ids})
         elif edit['type'] == 'rename':
+            rename_id = resolved_ids[0]
             pages[i] = {**page, 'nodes': [{**n, 'label': _relabel(n, edit['name']), **({'hazop': {**n['hazop'], 'name': edit['name']}} if n.get('hazop') else {})}
-                                          if n['id'] == edit['nodeId'] else n for n in page['nodes']]}
+                                          if n['id'] == rename_id else n for n in page['nodes']]}
     return {**document, 'pages': pages, 'edits': [e for e in edits if e not in stale]}, stale
+
+
+def apply_saved_edits(job_id, base, document):
+    """Apply accepted setpoint evidence and the saved edits to a breakdown."""
+    if base == 'step3-consolidated' and jobs.has_artifact(job_id, 'step3-reviewed'):
+        document = overlay_level_setpoints(document, jobs.read_artifact(job_id, 'step3'), jobs.read_effective(job_id, 'step3'))
+    return apply_edits(document, load_edits(job_id, base))
 
 
 def current_document(job_id, base=None):
     """The node breakdown as the viewer shows it: the base with the edits applied."""
     base = base or view_base(job_id)
-    document, _ = apply_edits(jobs.read_artifact(job_id, base), load_edits(job_id, base))
+    document = jobs.read_effective(job_id, base)
+    if base == 'step3-consolidated' and jobs.has_artifact(job_id, 'step3'):
+        from ..node_identity import resolve_reduced_node_uuids
+        document = resolve_reduced_node_uuids(
+            job_id, document, base_document=jobs.read_effective(job_id, 'step3'),
+            step1=jobs.read_artifact(job_id, 'step1') if jobs.has_artifact(job_id, 'step1') else None,
+        )
+    elif base == 'step3' and not jobs.has_artifact(job_id, 'step3-reviewed'):
+        from ..node_identity import resolve_node_uuids
+        document = resolve_node_uuids(
+            job_id, document,
+            step1=jobs.read_artifact(job_id, 'step1') if jobs.has_artifact(job_id, 'step1') else None,
+            allow_exact_record=document.get('nodeIdentityJobId') == job_id,
+        )
+    document, _ = apply_saved_edits(job_id, base, document)
     return document
 
 
@@ -136,30 +168,44 @@ def _find(document, node_id):
 
 
 def _move_worksheets(study_id, moves):
-    """Moves worksheet deviations: [(deviation ids, to node id, to label)]."""
-    from ..worksheets import db_path
+    """Moves worksheet deviations: [(ids, node id, label, UUID)]."""
+    from ..worksheets import _connect, db_path
     path = db_path()
     if not path.exists():
         return
-    with closing(sqlite3.connect(path)) as conn, conn:
-        for dev_ids, node_id, label in moves:
-            conn.executemany('UPDATE hazop_deviations SET node_id = ?, node_label = ? WHERE id = ?', [(node_id, label, d) for d in dev_ids])
+    with closing(_connect()) as conn, conn:
+        for dev_ids, node_id, label, node_uuid in moves:
+            conn.executemany('UPDATE hazop_deviations SET node_id = ?, node_label = ?, node_uuid = ? WHERE id = ?',
+                             [(node_id, label, node_uuid, d) for d in dev_ids])
 
 
-def _deviations_of(study_id, node_ids):
-    from ..worksheets import db_path
+def _deviations_of(study_id, nodes):
+    from ..worksheets import _connect, db_path
     path = db_path()
     if not path.exists():
         return {}
-    with closing(sqlite3.connect(path)) as conn:
-        try:
-            rows = conn.execute(f"SELECT id, node_id FROM hazop_deviations WHERE study_id = ? AND node_id IN ({','.join('?' * len(node_ids))})",
-                                (study_id, *node_ids)).fetchall()
-        except sqlite3.OperationalError:
-            return {}
+    node_by_uuid = {n['nodeUuid']: n for n in nodes if n.get('nodeUuid')}
+    fallback_ids = [n['id'] for n in nodes if not n.get('nodeUuid')]
+    clauses, args = [], [study_id]
+    if node_by_uuid:
+        clauses.append(f"node_uuid IN ({','.join('?' * len(node_by_uuid))})")
+        args.extend(node_by_uuid)
+    if fallback_ids:
+        clauses.append(f"(node_uuid IS NULL AND node_id IN ({','.join('?' * len(fallback_ids))}))")
+        args.extend(fallback_ids)
+    if not clauses:
+        return {}
+    with closing(_connect()) as conn:
+        rows = conn.execute(f"SELECT id, node_id, node_label, node_uuid FROM hazop_deviations WHERE study_id = ? AND ({' OR '.join(clauses)})",
+                            args).fetchall()
     out = {}
-    for dev_id, node_id in rows:
-        out.setdefault(node_id, []).append(dev_id)
+    for dev_id, node_id, label, node_uuid in rows:
+        owner = node_by_uuid.get(node_uuid) if node_uuid else None
+        current_id = owner['id'] if owner else node_id
+        out.setdefault(current_id, []).append({'id': dev_id,
+            'nodeId': owner['id'] if owner else node_id,
+            'nodeLabel': owner['label'] if owner else label,
+            'nodeUuid': owner.get('nodeUuid') if owner else None})
     return out
 
 
@@ -180,13 +226,23 @@ def merge_nodes(job_id, node_ids, name='', reason='', base=None):
     edit = {'id': uuid.uuid4().hex[:8], 'type': 'merge', 'nodeIds': node_ids, 'name': name.strip(), 'reason': reason.strip(),
             'fingerprints': {n['id']: fingerprint(n) for n in nodes}, 'at': jobs.now_iso(),
             'labels': [n['label'] for n in nodes]}
-    moved = _deviations_of(job_id, node_ids[1:])
-    edit['movedDeviations'] = moved
-    edits = [*load_edits(job_id, base), edit]
+    if all(n.get('nodeUuid') for n in nodes):
+        edit['nodeUuids'] = [n['nodeUuid'] for n in nodes]
+        edit['fingerprints'] = {n['nodeUuid']: fingerprint(n) for n in nodes}
+    moved = _deviations_of(job_id, nodes[1:])
+    edit['movedDeviations'] = {node_id: [row['id'] for row in rows] for node_id, rows in moved.items()}
+    edit['movedDeviationOwners'] = {row['id']: {key: row[key] for key in ('nodeId', 'nodeLabel', 'nodeUuid')}
+                                    for rows in moved.values() for row in rows}
+    previous_edits = load_edits(job_id, base)
+    edits = [*previous_edits, edit]
     _save_edits(job_id, base, edits)
     document = current_document(job_id, base)
     target = _find(document, node_ids[0])
-    _move_worksheets(job_id, [(ids, node_ids[0], target['label']) for ids in moved.values()])
+    try:
+        _move_worksheets(job_id, [(ids, node_ids[0], target['label'], target.get('nodeUuid')) for ids in edit['movedDeviations'].values()])
+    except BaseException:
+        _save_edits(job_id, base, previous_edits)
+        raise
     return edit, document
 
 
@@ -198,6 +254,9 @@ def rename_node(job_id, node_id, name, base=None):
         raise ValueError(f'no node {node_id}')
     edit = {'id': uuid.uuid4().hex[:8], 'type': 'rename', 'nodeId': node_id, 'name': name.strip(),
             'fingerprints': {node_id: fingerprint(node)}, 'at': jobs.now_iso(), 'labels': [node['label']]}
+    if node.get('nodeUuid'):
+        edit['nodeUuid'] = node['nodeUuid']
+        edit['fingerprints'] = {node['nodeUuid']: fingerprint(node)}
     _save_edits(job_id, base, [*load_edits(job_id, base), edit])
     return edit, current_document(job_id, base)
 
@@ -209,9 +268,19 @@ def undo_last(job_id, base=None):
     if not edits:
         return None, current_document(job_id, base)
     edit = edits[-1]
-    _save_edits(job_id, base, edits[:-1])
     document = current_document(job_id, base)
     if edit['type'] == 'merge':
-        _move_worksheets(job_id, [(ids, node_id, (_find(document, node_id) or {}).get('label', ''))
-                                  for node_id, ids in edit.get('movedDeviations', {}).items()])
-    return edit, document
+        owners = edit.get('movedDeviationOwners', {})
+        original_labels = {node_id: label for node_id, label in zip(edit.get('nodeIds', []), edit.get('labels', []))}
+        moves = []
+        for node_id, ids in edit.get('movedDeviations', {}).items():
+            for dev_id in ids:
+                owner = owners.get(dev_id, {})
+                moves.append(([dev_id], owner.get('nodeId', node_id),
+                              owner.get('nodeLabel', original_labels.get(node_id, '')), owner.get('nodeUuid')))
+        if moves:
+            _move_worksheets(job_id, moves)
+    # Persist the undo only after its worksheet owner changes have succeeded.
+    # If JSON publication fails, repeating undo safely reapplies the same row IDs.
+    _save_edits(job_id, base, edits[:-1])
+    return edit, current_document(job_id, base)

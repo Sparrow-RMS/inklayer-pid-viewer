@@ -28,6 +28,56 @@ P303B_PERMISSIVE = row('1257026', 'permissive', ['P-V303B'], states=[
 P303B_TRIP = row('1257027', 'trip', ['P-V303B'], cause=[
     'XV1-1257020', 'XV1-1257013', 'XV1-1257014', 'HV-1257050', 'HV-1257051', 'ZS-1257046'])
 
+def _linked(*items):
+    """Join entities both ways, as step 1's resolvedConnections does."""
+    for a in items:
+        for b in items:
+            if a is not b:
+                a['resolvedConnections'].append(b['id'])
+
+
+def test_a_thermal_relief_valve_protects_the_tank_its_pipe_reaches_not_the_nearest():
+    # DG-004: TRV-001 is drawn nearer TK-03, but its return line runs to TK-01.
+    tk01, tk03 = entity('tk01', 'equipment', '350-TK-01', x=0.10), entity('tk03', 'equipment', '350-TK-03', x=0.34)
+    trv = entity('trv', 'instrument', 'TRV-001', x=0.32, type='thermal relief valve')
+    line = entity('l64', 'line', '1"-HSD-064-A21A', x=0.30)
+    _linked(trv, line)
+    line['resolvedConnections'].append('tk01')
+    found = {r['id']: r for r in rules.relief_devices([tk01, tk03, trv, line])}['trv']
+    assert found['protects'] == ['tk01'] and found['alsoTouches'] == []
+
+
+def test_a_thermal_relief_valve_touching_another_tank_is_flagged_for_validation():
+    # DG-004: step 1 linked TRV-003 straight to TK-04, while its line goes to TK-02.
+    tk02, tk04 = entity('tk02', 'equipment', '350-TK-02', x=0.10), entity('tk04', 'equipment', '350-TK-04', x=0.34)
+    trv = entity('trv', 'instrument', 'TRV-003', x=0.32, type='thermal relief valve')
+    line = entity('l72', 'line', '1"-HSD-072-A21A', x=0.30)
+    _linked(trv, line)
+    _linked(trv, tk04)
+    line['resolvedConnections'].append('tk02')
+    found = {r['id']: r for r in rules.relief_devices([tk02, tk04, trv, line])}['trv']
+    assert found['protects'] == ['tk02'] and found['alsoTouches'] == ['tk04']
+    facts = rules_facts([tk02, tk04, trv, line])
+    assert 'TRV-003 (set UNVERIFIED) protects 350-TK-02; needs validation: also drawn touching 350-TK-04' in facts
+
+
+def test_a_psv_on_a_vessel_protects_the_vessel_not_where_its_outlet_goes():
+    vessel, drum = entity('v1', 'equipment', 'V-101'), entity('d1', 'equipment', 'D-900', x=0.5)
+    psv = entity('psv', 'valve', 'PSV-101', type='pressure safety valve')
+    outlet = entity('fl', 'line', '2"-FL-001')
+    _linked(psv, vessel)
+    _linked(psv, outlet)
+    outlet['resolvedConnections'].append('d1')
+    found = {r['id']: r for r in rules.relief_devices([vessel, drum, psv, outlet])}['psv']
+    assert found['protects'] == ['v1'] and found['alsoTouches'] == []  # a PSV outlet reaching a drum is normal, not a conflict
+
+
+def rules_facts(entities):
+    from hazop_agent.pipeline.step3.build_prompts import format_facts
+    by_id = {e['id']: e for e in entities}
+    return format_facts({}, rules.relief_devices(entities), [], [], by_id)
+
+
 NO_SCOPE = {'entities': []}
 HAZOP_FIELDS = {
     'boundaryFrom': [], 'boundaryTo': [], 'equipmentTags': [], 'designIntent': '',

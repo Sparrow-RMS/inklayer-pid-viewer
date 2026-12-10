@@ -209,6 +209,35 @@ async def test_force_from_recomputes_that_step_and_everything_after(jobs_dir, fa
     assert 'consolidate' not in state['step_status']  # no max_nodes -> routed straight to END
 
 
+async def test_a_failed_identity_publish_leaves_step3_recoverable(jobs_dir, fake_model, monkeypatch):
+    from hazop_agent import node_identity
+    real = node_identity.assign_node_uuids
+    calls = []
+
+    def fail_once(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError('registry unavailable')
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(node_identity, 'assign_node_uuids', fail_once)
+    job_id = jobs.job_id_for('pid-sample.pdf', FIXTURE_PDF.read_bytes())
+
+    with pytest.raises(RuntimeError):
+        await run({'pdf_path': str(FIXTURE_PDF)})
+
+    assert not jobs.has_artifact(job_id, 'step3') and jobs.has_artifact(job_id, 'step3-nodes-raw')
+    assert jobs.read_manifest(job_id)['lastStep'] != 'step3'
+
+    use_model(monkeypatch, FakeModel(fail=True))  # recovery must replay, not call the model
+    state = await run({'job_id': job_id})
+
+    assert state.get('failure') is None
+    assert state['step_status']['step3'] == 'replayed'
+    assert jobs.has_artifact(job_id, 'step3')
+    assert all(n.get('nodeUuid') for p in jobs.read_artifact(job_id, 'step3')['pages'] for n in p['nodes'])
+
+
 async def test_an_old_pairwise_job_gets_rules_based_nodes_then_replays_free(jobs_dir, monkeypatch):
     # A job the earlier pipeline built: step 1-3 and a 9-node consolidation,
     # plus cached relatedness scores for those OLD nodes.
