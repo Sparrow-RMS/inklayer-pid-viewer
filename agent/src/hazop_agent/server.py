@@ -27,6 +27,9 @@ The 3D plant view (Claude draws the P&ID as a Three.js page) is in plant3d.py,
 under /agent/plant3d. The 3D nodes view (the pipeline's own entities and
 pipes in 3D, so nodes map onto it) is in plant_scene.py, under /agent/plant-scene.
 Bots and MCP servers (bots/routes.py) are under /agent/bots and /agent/mcp-servers.
+The review loop (review/api.py, /agent/jobs/{job}/review) and the extraction harness
+(harness_runner.py, /agent/harness) are mounted below; POST /agent/jobs/match says which
+saved jobs an opened PDF belongs to.
 
 Threads: a drawing's job id is its thread id. A pipeline run and the chat
 assistant (chat.py) run under the same thread, so they share one
@@ -56,16 +59,16 @@ from .auth import router as auth_router
 from .bots.routes import router as bots_router
 from .comments import router as comments_router
 from .graph.builder import graph
+from .harness_runner import router as harness_router
+from .library import router as library_router
+from .locks import RUN_LOCK
 from .pipeline import edits, jobs, llm
 from .plant3d import router as plant3d_router
-from .library import router as library_router
 from .plant_scene import router as plant_scene_router
+from .review.api import router as review_router
 from .streaming import STREAM_HEADERS, with_heartbeat
 from .study_package import router as study_package_router
 from .worksheets import router as worksheets_router
-
-# One run at a time: two runs of the same drawing would write the same job directory.
-_run_lock = asyncio.Lock()
 
 app = FastAPI(
     title='hazop-agent',
@@ -82,6 +85,9 @@ access.install(app)
 app.include_router(auth_router)
 app.include_router(worksheets_router, dependencies=[Depends(writes_need('admin', 'member'))])
 app.include_router(comments_router, dependencies=[Depends(writes_need('admin', 'member'))])
+# One run at a time (locks.RUN_LOCK): the harness is admin-only. The review's routes name their own roles (mixed).
+app.include_router(harness_router, dependencies=[Depends(writes_need('admin'))])
+app.include_router(review_router)
 for _router in (study_package_router, plant3d_router, plant_scene_router, library_router, bots_router):
     app.include_router(_router, dependencies=[Depends(writes_need('admin'))])
 
@@ -89,7 +95,7 @@ for _router in (study_package_router, plant3d_router, plant_scene_router, librar
 @app.get('/agent/health')
 async def health():
     return {'ok': True, 'hasApiKey': llm.has_api_key(), 'provider': llm.provider(), 'model': llm.model_name(),
-            'busy': _run_lock.locked()}
+            'busy': RUN_LOCK.locked()}
 
 
 # The raw PDF is the body; described here because FastAPI can't infer it from Request.
@@ -98,7 +104,7 @@ async def run(request: Request, fileName: str = Query('document.pdf'), maxNodes:
     data = await request.body()
     if not data.startswith(b'%PDF'):
         raise HTTPException(400, 'request body must be a PDF')
-    if _run_lock.locked():
+    if RUN_LOCK.locked():
         raise HTTPException(409, 'a pipeline run is already in progress')
     # The job id hashes the file name as well as the bytes, so keep the
     # viewer's name (minus any directory part) for the temp copy.
@@ -106,6 +112,15 @@ async def run(request: Request, fileName: str = Query('document.pdf'), maxNodes:
     if not name.lower().endswith('.pdf'):
         name += '.pdf'
     return StreamingResponse(with_heartbeat(_stream(data, name, maxNodes)), media_type='application/x-ndjson', headers=STREAM_HEADERS)
+
+
+@app.post('/agent/jobs/match', dependencies=[Depends(current_user)])
+async def match_jobs(request: Request, fileName: str = Query('document.pdf')):
+    """Which saved jobs an opened PDF belongs to (see jobs.match_pdf). Body: the raw PDF."""
+    data = await request.body()
+    if not data.startswith(b'%PDF'):
+        raise HTTPException(400, 'request body must be a PDF')
+    return await asyncio.to_thread(jobs.match_pdf, Path(fileName).name or 'document.pdf', data)
 
 
 def _line(event):
@@ -116,7 +131,7 @@ async def _stream(data, name, max_nodes):
     # Imported here so the CLI module can import this one for `serve`.
     from .cli import describe_progress
 
-    async with _run_lock:
+    async with RUN_LOCK:
         with tempfile.TemporaryDirectory() as tmp:
             pdf_path = Path(tmp) / name
             pdf_path.write_bytes(data)
@@ -159,7 +174,7 @@ async def _stream(data, name, max_nodes):
     if job_id:
         # The reviewer's merges and renames, kept across runs.
         edits.set_view_base(job_id, base)
-        document, stale = edits.apply_edits(document, edits.load_edits(job_id, base))
+        document, stale = edits.apply_saved_edits(job_id, base, jobs.read_effective(job_id, base))
         issues += [{'step': 'edits', 'problem': f"your {e['type']} of {', '.join(e['labels'])} no longer fits the nodes and was not applied"}
                    for e in stale]
     yield _line({
