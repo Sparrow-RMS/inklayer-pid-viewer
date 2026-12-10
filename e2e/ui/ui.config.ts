@@ -2,7 +2,7 @@ import { defineConfig } from '@playwright/test'
 
 // UI checks for the redesign. Every /agent call is answered in the browser (fixture.ts), so no agent server
 // and nothing in data/ is needed. Serves the built app with `vite preview`: run `npm run build` first.
-// Run: npm run e2e:ui   (a spec name after `--` runs one file, e.g. npm run e2e:ui -- appbar)
+// Run: npm run e2e:ui   (a spec name after `--` runs one file, e.g. npm run e2e:ui -- sidebar)
 export default defineConfig({
   testDir: '.',
   testMatch: '*.spec.ts',

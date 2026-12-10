@@ -1,9 +1,11 @@
 import { expect, type Page, type Route } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
+import { seedSession, type Role } from '../mockAgent'
 
-// The in-memory /agent server for the UI specs, lifted from e2e/worksheet.spec.ts (which keeps its own copy).
-// Every /agent call is answered here, so no agent server and no file in data/ is needed.
+// The in-memory /agent server for the UI specs and e2e/worksheet.spec.ts: worksheet, review, proposal and Generate routes
+// that bots' e2e/mockAgent.ts does not have. Every /agent call is answered here, so no agent server and no file in data/ is needed.
+const userOf = (r: Role) => ({ id: `u-${r}`, email: `${r}@example.com`, name: `Test ${r}`, role: r })
 export const JOB = 'ws-job'
 export const NODE = { id: 'N1', nodeUuid: 'u1', label: 'Feed line', description: 'Feed to the tank', categories: [], entityIds: [], bbox: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 }, routes: [] as unknown[] }
 
@@ -28,14 +30,14 @@ function reviewState(n: number, nodeDocument: unknown) {
   return { questions, items, batches: [], cards, log: [], effectiveNodes: nodeDocument, nodeIds: {}, openCount: n, answeredCount: 0, recordedCount: 0 }
 }
 
-/** The in-memory server. `generate` picks what Generate answers. */
-export function stubServer(initial: Dev[], questions = 4, extra: { node?: typeof NODE; moveCard?: boolean; otherNode?: boolean; unassigned?: Dev[]; missing?: string[] } = {}) {
+/** The in-memory server. `server.generate` picks what Generate answers (it proposes one row by default). */
+export function stubServer(initial: Dev[], questions = 4, extra: { node?: typeof NODE; moveCard?: boolean; otherNode?: boolean; unassigned?: Dev[]; missing?: string[]; role?: Role } = {}) {
   const server = {
     devs: initial,
     unassigned: extra.unassigned ?? [],
     deleted: [] as string[], // DELETE /hazop/<kind>/<id> calls: `deviations/d1`
     proposals: [] as { id: string; status: string; change: unknown; [k: string]: unknown }[],
-    generate: 'busy' as 'busy' | 'propose',
+    generate: 'propose' as 'busy' | 'propose', // the server no longer answers 423, so 'busy' only exercises the old UI branch
     calls: [] as string[],
     clears: [] as unknown[], // bodies the clear route received
     sends: 0, // POST /review/send calls
@@ -87,6 +89,9 @@ export function stubServer(initial: Dev[], questions = 4, extra: { node?: typeof
       return route.fulfill({ json: { cards: [card], effectiveNodes: nodeDocument, stale: [] } })
     }
     if (p.endsWith('/review/preview')) return route.fulfill({ json: { findings: [{ severity: 'warning', text: 'Both change the tag of the same vessel.' }] } })
+    if (p === '/agent/auth/me') return route.fulfill({ json: { user: userOf(extra.role ?? 'admin') } })
+    if (p === '/agent/jobs') return route.fulfill({ json: [] })
+    if (p.endsWith('/comments') && method === 'GET') return route.fulfill({ json: { threads: [] } })
     if (p === '/agent/harness/run') return route.fulfill({ contentType: 'application/x-ndjson', body: JSON.stringify({ type: 'result', jobId: JOB, message: 'Harness complete' }) + '\n' })
     if (p.endsWith('/review')) return route.fulfill({ json: review })
     if (p.endsWith('/entities')) return route.fulfill({ json: [] })
@@ -141,7 +146,6 @@ export function stubServer(initial: Dev[], questions = 4, extra: { node?: typeof
     if (p.endsWith('/proposals')) return route.fulfill({ json: server.proposals })
     const decision = p.match(/\/proposals\/(p\d+)\/(accept|reject|undo)$/)
     if (decision) {
-      if (!request.postDataJSON()?.user?.id) return route.fulfill({ status: 422, json: { detail: [{ msg: 'Field required' }] } })
       const proposal = server.proposals.find((x) => x.id === decision[1])!
       const [needs, becomes] = { accept: ['pending', 'accepted'], reject: ['pending', 'rejected'], undo: ['accepted', 'undone'] }[decision[2]]! // worksheets.py _DECISIONS
       if (proposal.status !== becomes) {
@@ -164,23 +168,38 @@ export async function emulateTheme(page: Page, theme: 'light' | 'dark') {
   await page.emulateMedia({ colorScheme: theme })
 }
 
-/** Opens `/` without a file (every /agent call is still answered). */
-export async function startScreen(page: Page) {
-  await page.route('**/agent/**', stubServer([]).handler)
-  await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 120000 })
+/** Starts a signed-in session on the upload screen of bots' shell (every /agent call is still answered). */
+export async function startScreen(page: Page, role: Role = 'admin') {
+  await seedSession(page, role)
+  await page.route('**/agent/**', stubServer([], 4, { role }).handler)
+  await page.goto('/viewer', { waitUntil: 'domcontentloaded', timeout: 120000 })
 }
 
-/** Opens the viewer on a harness job whose only node is "Feed line": drawing open, harness run done, nodes painted. */
+/** Opens the PDF through the upload screen and waits until page 1 is painted (a loading overlay covers the toolbar until then). */
+export async function openFile(page: Page, name?: string) {
+  await page.locator('input[type=file]').first().setInputFiles(name ? { name, mimeType: 'application/pdf', buffer: fs.readFileSync(PDF) } : PDF)
+  await expect(page.locator('.pdfViewer .page[data-page-number="1"][data-loaded]')).toBeVisible({ timeout: 60000 })
+}
+
+/** Starts the harness run from the dock's Run options menu (admins only). */
+export async function runHarness(page: Page) {
+  await page.getByRole('button', { name: 'Run options' }).click()
+  await page.getByRole('menuitem', { name: /Harness run \(paid\)/ }).click()
+}
+
+/** Opens the viewer on a harness job whose only node is "Feed line": drawing open, harness run done, review loaded, nodes painted. */
 export async function openJob(page: Page, opts: { devs?: Dev[]; questions?: number; fileName?: string; node?: typeof NODE; moveCard?: boolean; otherNode?: boolean; unassigned?: Dev[]; missing?: string[] } = {}): Promise<Stub> {
   const stub = stubServer(opts.devs ?? [dev('d1'), dev('d2')], opts.questions ?? 4, opts)
+  await seedSession(page, 'admin')
   await page.route('**/agent/**', stub.handler)
-  await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 120000 })
-  await page.locator('input[type=file]').first().setInputFiles(opts.fileName ? { name: opts.fileName, mimeType: 'application/pdf', buffer: fs.readFileSync(PDF) } : PDF)
-  await expect(page.locator('.pdfViewer .page[data-page-number="1"][data-loaded]')).toBeVisible({ timeout: 60000 }) // a loading overlay covers the toolbar until then
-  await page.getByRole('button', { name: 'Run settings' }).click()
-  await page.getByRole('radio', { name: /Harness/ }).check()
-  await page.keyboard.press('Escape')
-  await page.getByRole('button', { name: 'Run analysis', exact: true }).click()
-  await expect(page.locator('button', { hasText: /HAZOP worksheet/ })).toBeAttached({ timeout: 30000 }) // the node cards sit in the Chat tab: attached, but hidden while the Questions tab is open (role queries skip hidden panels)
+  await page.goto('/viewer', { waitUntil: 'domcontentloaded', timeout: 120000 })
+  await openFile(page, opts.fileName)
+  const reviewLoaded = page.waitForResponse((r) => r.url().endsWith(`/agent/jobs/${JOB}/review`))
+  await runHarness(page)
+  await reviewLoaded
+  // The sidebar opens on Questions when the review has items, else on Chat; the node cards sit in the Chat tab.
+  await expect(page.getByRole('tab', { name: (opts.questions ?? 4) > 0 ? /^Questions/ : /^Chat$/ })).toHaveAttribute('aria-selected', 'true')
+  // The node boxes are painted a moment after the sidebar loads.
+  await page.waitForFunction(() => (window as unknown as { Konva?: { stages: { find: (s: string) => unknown[] }[] } }).Konva?.stages.some((st) => st.find('.InkLayer_Annotator_shape_group').length > 0))
   return stub.server
 }

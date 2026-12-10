@@ -16,13 +16,13 @@ const both = async (page: Page, name: string) => {
   await emulateTheme(page, 'light')
 }
 
-/** The painted annotations (More actions > Log annotations to console), as the annotator holds them. */
+/** The painted annotations, read from the annotator's Konva stage (bots' shell has no "Log annotations" action): each shape group, serialized. */
 async function annotations(page: Page): Promise<{ id: string; extensions: { konva: { serialized: string } } }[]> {
   await loaded(page)
-  const logged = page.waitForEvent('console', (m) => m.text().includes('current annotations'))
-  await page.getByRole('button', { name: 'More actions' }).click()
-  await page.getByRole('menuitem', { name: 'Log annotations to console' }).click()
-  return (await logged).args()[1].jsonValue()
+  return page.evaluate(() => {
+    const konva = (window as unknown as { Konva: { stages: { find: (selector: string) => { id: () => string; toJSON: () => string }[] }[] } }).Konva
+    return konva.stages.flatMap((stage) => stage.find('.InkLayer_Annotator_shape_group').map((g) => ({ id: g.id(), extensions: { konva: { serialized: g.toJSON() } } })))
+  })
 }
 
 test('a route is drawn as arrow, halo, chevrons and chip, with the arrow first', async ({ page }) => {
@@ -50,7 +50,7 @@ test('an accepted route is solid; hovering it does not remount the annotator', a
   await openJob(page, { node: ROUTE_NODE })
   expect(JSON.parse((await annotations(page))[0].extensions.konva.serialized).children[0].attrs.dash).toEqual([10, 6]) // pending: dashed
   await page.getByRole('tab', { name: 'Chat' }).click() // the node card (Accept the node) is in the Chat tab
-  await page.locator('.node-list').getByRole('button', { name: 'Accept', exact: true }).click()
+  await page.locator('.node-card').getByRole('button', { name: 'Accept', exact: true }).click()
   await expect.poll(async () => JSON.parse((await annotations(page))[0].extensions.konva.serialized).children[0].attrs.dash).toBeUndefined() // accepted: solid (the annotator remounts once on the click)
   const box = (await page1(page).boundingBox())!
   await page1(page).evaluate((el) => { el.dataset.probe = 'same' })

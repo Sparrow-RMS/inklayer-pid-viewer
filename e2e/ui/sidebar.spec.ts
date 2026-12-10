@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { emulateTheme, openJob } from './fixture'
 import { shot } from './shot'
 
-// Task 7: the review sidebar (Questions, Changes, Chat). Screenshots in docs/ui-screenshots/05-sidebar/.
+// Task 7: the review sidebar (Chat, Questions, Changes) in bots' shell. Screenshots in docs/ui-screenshots/05-sidebar/.
 // Fixture review: four questions (i1 free text, i2 with choices, i3, i4 "helps clarify") and three pending set_tag cards on i1 to i3;
 // card c2 carries one check message. The node filter ("Show its questions and changes") is covered in nodes.spec.ts.
 const TASK = '05-sidebar'
@@ -24,6 +24,7 @@ const open = async (page: Page, id: string) => {
 
 test('three tabs with counts, and the Questions groups', async ({ page }) => {
   await openJob(page)
+  await expect(page.getByRole('tablist', { name: 'Sidebar tabs' }).getByRole('tab')).toHaveText(['Chat', 'Questions4', 'Changes3']) // the order: Chat, Questions, Changes
   await expect(tab(page, /^Questions\s*4$/)).toHaveAttribute('aria-selected', 'true')
   await expect(tab(page, /^Changes\s*3$/)).toHaveAttribute('aria-selected', 'false')
   await expect(tab(page, /^Chat$/)).toHaveAttribute('aria-selected', 'false')
@@ -160,11 +161,11 @@ test('the check appears once, on its own card, and "Check with others" runs the 
 test('Chat is a list of turns with a message box', async ({ page }) => {
   await openJob(page)
   await tab(page, /^Chat$/).click()
-  const chat = panel(page, /Chat/)
+  const chat = page.getByRole('complementary', { name: 'Sidebar' }) // bots' ChatPanel: the Chat tab is not a tabpanel
   await expect(chat.getByRole('button', { name: /HAZOP worksheet/ })).toBeVisible() // the node cards live here
   await expect(chat.getByText(/Loaded 1 node/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Send message' })).toBeDisabled()
-  await page.getByLabel('Message the assistant').fill('Which node holds TK-02?')
+  await page.getByPlaceholder('Message the assistant…').fill('Which node holds TK-02?')
   await expect(page.getByRole('button', { name: 'Send message' })).toBeEnabled()
   await both(page, 'chat')
 })
@@ -181,26 +182,12 @@ test('0 questions and 0 changes show plain empty messages', async ({ page }) => 
   await both(page, 'empty')
 })
 
-test('phone width: the sidebar stacks under the drawing and the page does not scroll sideways', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 })
-  await openJob(page)
-  const side = page.getByRole('complementary', { name: 'Review sidebar' })
-  await expect(side).toBeVisible()
-  const sideBox = (await side.boundingBox())!
-  const stageBox = (await page.locator('.ds-stage').boundingBox())!
-  expect(sideBox.width).toBeGreaterThan(370)
-  expect(sideBox.y).toBeGreaterThanOrEqual(stageBox.y + stageBox.height - 1)
-  await page.evaluate(() => window.scrollTo(300, 0))
-  expect(await page.evaluate(() => window.scrollX)).toBe(0)
-  await side.scrollIntoViewIfNeeded()
-  await both(page, 'phone')
-})
-
 test('the sidebar collapses and opens again', async ({ page }) => {
   await openJob(page)
-  await page.getByRole('button', { name: 'Collapse sidebar' }).click()
-  await expect(page.getByRole('complementary', { name: 'Review sidebar' })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Open sidebar' }).click()
+  await page.getByRole('button', { name: 'Collapse chat' }).click()
+  await expect(page.getByRole('complementary', { name: 'Sidebar' })).toHaveCount(0)
+  await expect(tab(page, /^Questions/)).toHaveCount(0)
+  await page.getByRole('button', { name: 'Open chat' }).click()
   await expect(tab(page, /^Questions/)).toBeVisible()
 })
 

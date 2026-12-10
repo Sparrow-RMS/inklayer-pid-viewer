@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
-import fs from 'node:fs'
-import { PDF, dev, stubServer } from './fixture'
+import { dev, openFile as openFixtureFile, runHarness, stubServer } from './fixture'
+import { seedSession } from '../mockAgent'
 
 // Opening a PDF: the background match against saved jobs (POST /agent/jobs/match) and the "Same name, file has changed" toast.
 type Match = { exact: string | null; content: string | null; sameName: { jobId: string; fileName: string }[] }
@@ -25,41 +25,56 @@ async function setup(page: Page, answers: (Match | 'fail' | Promise<Match>)[]) {
     const answer = await answers[Math.min(n++, answers.length - 1)]
     return answer === 'fail' ? route.fulfill({ status: 500, json: { detail: 'x' } }) : route.fulfill({ json: answer })
   })
-  await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 120000 })
+  await seedSession(page, 'admin')
+  await page.goto('/viewer', { waitUntil: 'domcontentloaded', timeout: 120000 })
   return { server: stub.server, matchCalls: () => n }
 }
 
-async function openFile(page: Page, name = FILE) {
-  await page.locator('input[type=file]').first().setInputFiles({ name, mimeType: 'application/pdf', buffer: fs.readFileSync(PDF) })
-  await expect(page.locator('.pdfViewer .page[data-page-number="1"][data-loaded]')).toBeVisible({ timeout: 60000 })
-}
+const openFile = (page: Page, name = FILE) => openFixtureFile(page, name)
 
-/** Harness mode, chosen before any toast can cover the Run menu (the tests hold the match answer back until then). */
-async function chooseHarness(page: Page) {
-  await page.getByRole('button', { name: 'Run settings' }).click()
-  await page.getByRole('radio', { name: /Harness/ }).check()
-  await page.keyboard.press('Escape')
-}
+/** Back to the upload page: the portal's breadcrumb, as "Open another drawing…" was in the old app bar. */
+const openAnother = (page: Page) => page.getByRole('button', { name: 'P&ID Viewer', exact: true }).click()
 
 const toast = (page: Page) => page.locator('.ds-action-toast[role=status]') // its title changes to Done once accepted
+const workflowRuns = (calls: string[]) => calls.filter((c) => c.startsWith('POST /agent/run?')).length
 const harnessRuns = (calls: string[]) => calls.filter((c) => c.includes('/harness/run')).length
 
+// Workflow is the default mode: the toast repeats the last run mode, so it starts Workflow unless a harness run was tried first.
 test('same name, changed content: the toast offers a new run; the button runs it and the card goes inactive, then leaves', async ({ page }) => {
   const held = gate()
   const { server } = await setup(page, [held.answer])
   await openFile(page)
-  await chooseHarness(page)
   await expect(toast(page)).toHaveCount(0) // the open never waits for the check
   held.release(CHANGED)
   await expect(toast(page)).toBeVisible()
   await expect(toast(page)).toContainText('DG-004 Rev B.pdf matches a saved job, but the drawing content is different.')
   expect(server.calls.some((c) => c.startsWith('POST') && c.includes('fileName=DG-004'))).toBe(true)
+  expect(workflowRuns(server.calls)).toBe(0)
   expect(harnessRuns(server.calls)).toBe(0)
   await toast(page).getByRole('button', { name: 'Start a new run' }).click()
   await expect(toast(page)).toHaveAttribute('data-state', 'accepted')
   await expect(toast(page).getByRole('button', { name: 'New run started' })).toBeDisabled()
-  await expect.poll(() => server.calls.filter((c) => c === 'POST /agent/harness/run?fileName=DG-004+Rev+B.pdf').length).toBe(1)
+  await expect.poll(() => server.calls.filter((c) => c === 'POST /agent/run?fileName=DG-004+Rev+B.pdf').length).toBe(1)
+  expect(harnessRuns(server.calls)).toBe(0)
   await expect(toast(page)).toHaveCount(0)
+})
+
+test('after a harness run was tried, the toast repeats the harness run', async ({ page }) => {
+  const held = gate()
+  const { server } = await setup(page, [held.answer])
+  await page.route('**/agent/harness/run*', (route) => { // the first run fails at once: the mode stays Harness and nothing is busy or painted
+    server.calls.push(`POST ${new URL(route.request().url()).pathname}${new URL(route.request().url()).search}`)
+    return route.fulfill({ contentType: 'application/x-ndjson', body: JSON.stringify({ type: 'error', message: 'No budget left.' }) + '\n' })
+  })
+  await openFile(page)
+  await runHarness(page)
+  await expect(page.getByRole('button', { name: 'Run HAZOP pipeline' })).toBeEnabled() // the failed run is over
+  await expect.poll(() => server.calls.filter((c) => c === 'POST /agent/harness/run?fileName=DG-004+Rev+B.pdf').length).toBe(1)
+  held.release(CHANGED)
+  await toast(page).getByRole('button', { name: 'Start a new run' }).click()
+  await expect(toast(page)).toHaveAttribute('data-state', 'accepted')
+  await expect.poll(() => server.calls.filter((c) => c === 'POST /agent/harness/run?fileName=DG-004+Rev+B.pdf').length).toBe(2)
+  expect(workflowRuns(server.calls)).toBe(0)
 })
 
 test('no click for 10 s: the card goes inactive and leaves, and no run starts', async ({ page }) => {
@@ -67,7 +82,6 @@ test('no click for 10 s: the card goes inactive and leaves, and no run starts', 
   const held = gate()
   const { server } = await setup(page, [held.answer])
   await openFile(page)
-  await chooseHarness(page)
   held.release(CHANGED)
   await expect(toast(page)).toBeVisible()
   await page.clock.fastForward(9000)
@@ -78,6 +92,7 @@ test('no click for 10 s: the card goes inactive and leaves, and no run starts', 
   await page.clock.fastForward(500)
   await expect(toast(page)).toHaveCount(0)
   expect(harnessRuns(server.calls)).toBe(0)
+  expect(workflowRuns(server.calls)).toBe(0)
 })
 
 test('focus holds the 10 s timer', async ({ page }) => {
@@ -85,7 +100,6 @@ test('focus holds the 10 s timer', async ({ page }) => {
   const held = gate()
   await setup(page, [held.answer])
   await openFile(page)
-  await chooseHarness(page)
   held.release(CHANGED)
   await expect(toast(page)).toBeVisible()
   await toast(page).getByRole('button', { name: 'Start a new run' }).focus()
@@ -105,19 +119,20 @@ test('the button while a run is going starts nothing and does not claim it did',
     return route.abort()
   })
   await openFile(page)
-  await chooseHarness(page)
-  await page.getByRole('button', { name: 'Run analysis', exact: true }).click()
+  await runHarness(page)
   await expect.poll(() => harnessRuns(server.calls)).toBe(1)
   held.release(CHANGED)
   await toast(page).getByRole('button', { name: 'Start a new run' }).click()
   await expect(toast(page)).toHaveCount(0)
   await expect(page.getByText('New run started')).toHaveCount(0)
   expect(harnessRuns(server.calls)).toBe(1)
+  expect(workflowRuns(server.calls)).toBe(0)
 })
 
 test('a matched saved job is opened with a note, and no toast', async ({ page }) => {
   await setup(page, [{ exact: null, content: 'ws-job', sameName: CHANGED.sameName }])
   await openFile(page)
+  await page.getByRole('tab', { name: 'Chat' }).click() // the note is a chat message
   await expect(page.getByText('Matched saved job ws-job by content (file name differs).')).toBeAttached()
   await expect(toast(page)).toHaveCount(0)
 })
@@ -135,8 +150,7 @@ test('an answer that arrives after another PDF was opened paints nothing', async
   const { matchCalls } = await setup(page, [held.answer, NOTHING])
   await openFile(page, 'A.pdf')
   await expect.poll(matchCalls).toBe(1)
-  await page.getByRole('button', { name: 'More actions' }).click()
-  await page.getByRole('menuitem', { name: 'Open another drawing…' }).click()
+  await openAnother(page)
   await openFile(page, 'B.pdf')
   await expect.poll(matchCalls).toBe(2)
   held.release({ exact: 'ws-job', content: null, sameName: CHANGED.sameName }) // A's answer, late
@@ -149,10 +163,10 @@ test('a drawing run with Workflow is not swapped for its saved harness job on re
   const { matchCalls } = await setup(page, [NOTHING, { exact: 'ws-job', content: null, sameName: [] }])
   await openFile(page)
   await expect.poll(matchCalls).toBe(1)
-  await page.getByRole('button', { name: 'Run analysis', exact: true }).click() // Workflow is the default mode
+  await page.getByRole('button', { name: 'Run HAZOP pipeline' }).click() // Workflow is the default mode
+  await page.getByRole('tab', { name: 'Chat' }).click()
   await expect(page.getByText(/HAZOP pipeline failed/)).toBeAttached() // the stub has no /agent/run: the choice was still made
-  await page.getByRole('button', { name: 'More actions' }).click()
-  await page.getByRole('menuitem', { name: 'Open another drawing…' }).click()
+  await openAnother(page)
   await openFile(page)
   await page.waitForTimeout(800)
   expect(matchCalls()).toBe(1) // the check was skipped

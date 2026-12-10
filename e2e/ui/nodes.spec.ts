@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { emulateTheme, openJob } from './fixture'
 import { shot } from './shot'
 
-// Task 5: the dock, the node chips and the node menu. Screenshots in docs/ui-screenshots/03-nodes/.
+// Task 5: Ask about selection, the node chips and the node menu, in bots' shell. Screenshots in docs/ui-screenshots/03-nodes/.
 const TASK = '03-nodes'
 const both = async (page: Page, name: string) => {
   for (const theme of ['light', 'dark'] as const) {
@@ -11,8 +11,7 @@ const both = async (page: Page, name: string) => {
   }
   await emulateTheme(page, 'light')
 }
-const dock = (page: Page) => page.getByRole('toolbar', { name: 'Drawing tools' })
-const menu = (page: Page) => page.getByRole('menu', { name: /N1 Feed line/ })
+const menu = (page: Page) => page.locator('.node-merge-menu') // bots' merge menu is a plain panel, not role=menu
 
 /** The merge menu opens on a click on a painted node (the fixture's only node, a box at 10-30% of the page): try its inside, border and label. */
 async function openNodeMenu(page: Page) {
@@ -28,56 +27,48 @@ async function openNodeMenu(page: Page) {
   await expect(menu(page)).toBeVisible()
 }
 
-/** Annotations the annotator holds now, read through More actions > Log annotations to console. */
-async function annotations(page: Page): Promise<{ meta: { authorId: { name: string } } }[]> {
-  const logged = page.waitForEvent('console', (m) => m.text().includes('current annotations'))
-  await page.getByRole('button', { name: 'More actions' }).click()
-  await page.getByRole('menuitem', { name: 'Log annotations to console' }).click()
-  return (await logged).args()[1].jsonValue()
-}
+const ask = (page: Page) => page.getByRole('button', { name: 'Ask about selection' })
 
-test('dock holds Nodes and Comment on selection', async ({ page }) => {
+test('Ask about selection is a toggle in the Questions tab, and a drawn rectangle with no items says so', async ({ page }) => {
   await openJob(page)
-  await expect(dock(page).getByRole('button', { name: 'Nodes' })).toHaveAttribute('aria-pressed', 'true')
-  const comment = dock(page).getByRole('button', { name: 'Comment on selection' })
-  await expect(comment).toHaveAttribute('aria-pressed', 'false')
-  await comment.click()
-  await expect(comment).toHaveAttribute('aria-pressed', 'true')
-  await comment.click()
-  await both(page, 'dock')
-})
-
-test('Nodes off hides the node boxes and on brings them back', async ({ page }) => {
-  await openJob(page)
-  await expect.poll(async () => (await annotations(page)).length).toBe(1) // the nodes are painted a moment after the sidebar loads
-  const nodes = dock(page).getByRole('button', { name: 'Nodes' })
-  await nodes.click()
-  await expect(nodes).toHaveAttribute('aria-pressed', 'false')
-  await expect(page.locator('.pdfViewer .page[data-page-number="1"][data-loaded]')).toBeVisible({ timeout: 30000 })
-  expect(await annotations(page)).toHaveLength(0)
-  await both(page, 'nodes-off')
-  await nodes.click()
-  await expect(nodes).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.locator('.pdfViewer .page[data-page-number="1"][data-loaded]')).toBeVisible({ timeout: 30000 })
-  expect(await annotations(page)).toHaveLength(1)
-})
-
-test('a node is named on hover and carries an N label', async ({ page }) => {
-  await openJob(page)
-  await expect.poll(async () => (await annotations(page))[0]?.meta.authorId.name).toBe('Feed line') // the name InkLayer shows when the pointer rests on the node
+  await expect(page.getByRole('tab', { name: /^Questions/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(ask(page)).toHaveAttribute('aria-pressed', 'false')
+  await expect(ask(page)).toHaveAttribute('title', 'Then draw a rectangle with the rectangle tool: the items it touches are attached to your question')
+  await ask(page).click()
+  await expect(ask(page)).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByText('Draw a rectangle with the rectangle tool to select items.')).toBeVisible()
   const box = (await page.locator('.pdfViewer .page[data-page-number="1"]').boundingBox())!
+  await page.getByTitle('Rectangle', { exact: true }).click()
+  await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.6)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.8, { steps: 5 })
+  await page.mouse.up()
+  await expect(page.getByText('No items in that box. Draw another rectangle.')).toBeVisible() // the fixture has no entities
+  await both(page, 'ask-about-selection')
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(ask(page)).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByText('No items in that box. Draw another rectangle.')).toHaveCount(0)
+})
+
+test('a node is named by its author label and carries an N label', async ({ page }) => {
+  await openJob(page)
+  const box = (await page.locator('.pdfViewer .page[data-page-number="1"]').boundingBox())!
+  const author = page.locator('.InkLayer_Annotator_annotation_author_label') // the name InkLayer shows when the pointer rests on the node (or with Show annotation authors on)
+  await expect(author).toContainText('Feed line')
+  await page.getByTitle('Show annotation authors · Hold Alt to peek').click()
+  await expect(author).toBeVisible()
   await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.1)
-  await page.waitForTimeout(500)
-  await both(page, 'node-hover-chip') // the N1 chip sits on the box's top-left corner
+  const labels = await page.evaluate(() => (window as unknown as { Konva: { stages: { find: (s: string) => { text: () => string }[] }[] } }).Konva.stages.flatMap((st) => st.find('Text').map((t) => t.text())))
+  expect(labels).toEqual(['N1']) // the chip on the box's top-left corner
+  await both(page, 'node-hover-chip')
 })
 
 test('clicking a node opens its menu; Esc closes it', async ({ page }) => {
   await openJob(page)
   await openNodeMenu(page)
-  await expect(menu(page).getByRole('menuitem')).toContainText(['Open worksheet', 'Show its questions and changes', 'Rename (soon)'])
-  await expect(menu(page).getByText('Merge into…')).toBeVisible()
+  await expect(menu(page).getByRole('button')).toContainText(['Open HAZOP worksheet for Node 1', 'Show its questions and changes'])
+  await expect(menu(page).getByText('Merge Node 1 into…')).toBeVisible()
   await expect(menu(page).getByText('No other nodes to merge into yet.')).toBeVisible()
-  await expect(menu(page).getByRole('menuitem', { name: /^Rename/ })).toBeDisabled()
   await both(page, 'node-menu')
   await page.keyboard.press('Escape')
   await expect(menu(page)).toHaveCount(0)
@@ -86,8 +77,8 @@ test('clicking a node opens its menu; Esc closes it', async ({ page }) => {
 test('Open worksheet opens the node worksheet', async ({ page }) => {
   await openJob(page)
   await openNodeMenu(page)
-  await menu(page).getByRole('menuitem', { name: 'Open worksheet' }).click()
-  await expect(page.getByRole('region', { name: /HAZOP worksheet for Feed line/ })).toBeVisible()
+  await menu(page).getByRole('button', { name: 'Open HAZOP worksheet for Node 1' }).click()
+  await expect(page.getByRole('dialog', { name: /HAZOP worksheet for Feed line/ })).toBeVisible()
   await expect(menu(page)).toHaveCount(0)
 })
 
@@ -97,7 +88,7 @@ test('Show its questions and changes narrows the sidebar to the node', async ({ 
   await expect(questions.getByText('What is the tag of vessel 1?')).toBeVisible()
   await expect(page.getByRole('tab', { name: /^Questions\s*4$/ })).toBeVisible()
   await openNodeMenu(page)
-  await menu(page).getByRole('menuitem', { name: 'Show its questions and changes' }).click()
+  await menu(page).getByRole('button', { name: 'Show its questions and changes' }).click()
   await expect(menu(page)).toHaveCount(0)
   await expect(page.getByText(/Showing questions and changes for/)).toBeVisible()
   await expect(questions.getByText('What is the tag of vessel 1?')).toBeVisible()
