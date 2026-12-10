@@ -69,7 +69,8 @@ def main(argv=None):
     except ValueError as err:
         print(err)
         return 1
-    with tenancy.acting_for(tenant['id']), tracing.for_tenant():
+    from .. import usage
+    with tenancy.acting_for(tenant['id']), tracing.for_tenant(), usage.activity('survey', args.target if '/' not in args.target else None):
         result = asyncio.run(survey(args.target, force_from=args.force_from, on_event=_print, max_turns=args.max_turns))
     print('\ndone')
     for key in ('description', 'operations', 'nodes'):

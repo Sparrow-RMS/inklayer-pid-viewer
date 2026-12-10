@@ -17,6 +17,7 @@ from typing import Any, Awaitable, Callable
 from anthropic import AsyncAnthropic
 from langsmith.wrappers import wrap_anthropic
 
+from .. import usage
 from ..pipeline import llm
 
 _client = None
@@ -99,6 +100,7 @@ async def _call(system, messages, tools):
         cache_control={'type': 'ephemeral'},
     ) as stream:
         message = await stream.get_final_message()
+    usage.record_claude(message, llm.anthropic_model_name())
     if message.stop_reason == 'refusal':
         raise RuntimeError('Claude declined the request')
     if message.stop_reason == 'max_tokens':

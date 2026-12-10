@@ -63,6 +63,28 @@ don't open it, and an operator's session doesn't open the app). Operators can:
 Every operator action is recorded, with who did it, in `operator_events` in `accounts.sqlite3`.
 Operator accounts themselves are still made from the command line (below).
 
+### Billing (`/operator/billing`)
+
+What each organisation's AI use costs Sparrow, per month (UTC): cost in US dollars, model calls,
+drawings run, tokens, and the split by feature (HAZOP pipeline, worksheet drafts, chat, 3D view,
+3D nodes, survey). The clock icon on a row shows that organisation's last six months and the
+models its cost went to; **CSV** downloads the month for invoicing.
+
+Every model call is recorded (`usage_records` in `accounts.sqlite3`) with its organisation,
+feature, drawing, tokens and cost at the model's list price when it was made. Claude's prices
+are built in; for OpenAI's models (or to change a price) put them in a JSON file and set
+`MODEL_PRICES_FILE` in `agent/.env`, in US dollars per million tokens:
+
+```json
+{"gpt-5.6": {"input": 1.0, "output": 8.0, "cacheRead": 0.1}}
+```
+
+(Example numbers only: use OpenAI's current price list. A price of 0 really means free.)
+
+Calls on a model without a price are still counted, without a cost; the billing page warns
+about them. This is the cost to Sparrow, not what a client is charged: plans and invoices are
+worked out from it.
+
 Every `/agent` route needs a signed-in user. Roles are enforced on the server:
 **Admin** has full control and manages people, **Member** can edit the worksheet
 and comment but cannot chat, upload, run HAZOP or save drawing changes,

@@ -32,11 +32,13 @@ import statistics
 
 from fastapi import APIRouter, HTTPException, Query
 
+from . import tenancy, usage
 from .pipeline import jobs, llm
 from .pipeline.pdf import load_pdf, render_region, to_data_url
 
 router = APIRouter()
 # One sizing call per drawing at a time; different drawings in parallel.
+# By (organisation, job id): two organisations can have the same job id (the same drawing).
 _locks = collections.defaultdict(asyncio.Lock)
 
 FORMS = 'plant-scene-forms'
@@ -237,7 +239,8 @@ async def get_scene(job_id: str):
 @router.post('/agent/plant-scene/{job_id}')
 async def generate_forms(job_id: str, force: bool = Query(False)):
     step1 = _require(job_id)
-    lock = _locks[job_id]
+    lock = _locks[(tenancy.current_tenant_id(), job_id)]
+    usage.begin('3d-nodes', job_id)
     # A request that waits for one already sizing this drawing takes its answer
     # rather than paying again, even when it asked to force.
     waited = lock.locked()

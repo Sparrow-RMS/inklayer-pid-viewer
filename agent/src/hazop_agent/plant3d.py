@@ -41,7 +41,7 @@ from anthropic import AsyncAnthropic
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
-from . import tenancy, tracing
+from . import tenancy, tracing, usage
 from .pipeline import jobs
 from .streaming import STREAM_HEADERS, with_heartbeat
 
@@ -204,6 +204,7 @@ async def _run(key, name, data, generation):
     """Writes the page in the background, publishing its events; outlives the request that started it.
     The task was created inside the request, so it carries the request's organisation (tenancy.py)."""
     job_id = key[1]
+    usage.begin('3d-view', job_id)
     try:
         async for line in _write_page(job_id, name, data):
             await generation.publish(line)
@@ -255,6 +256,7 @@ async def _write_page(job_id, name, data):
                             yield _line({'type': 'progress', 'chars': written})
                 message = await stream.get_final_message()
             run.end(outputs=tracing.claude_output(message))
+            usage.record_claude(message, model_name())
     except Exception as err:  # noqa: BLE001 — reported to the viewer instead of a dropped stream
         yield _line({'type': 'error', 'message': f'{type(err).__name__}: {err}'})
         return

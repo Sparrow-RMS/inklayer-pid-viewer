@@ -92,6 +92,14 @@ CREATE TABLE IF NOT EXISTS operator_events (
     id TEXT PRIMARY KEY, operator_id TEXT REFERENCES platform_operators(id) ON DELETE SET NULL,
     tenant_id TEXT REFERENCES tenants(id), action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '{{}}', at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS usage_records (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, at TEXT NOT NULL, feature TEXT NOT NULL, job_id TEXT,
+    provider TEXT NOT NULL, model TEXT NOT NULL,
+    input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0, cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+    cost_usd REAL);
+CREATE INDEX IF NOT EXISTS usage_tenant_at ON usage_records (tenant_id, at);
+CREATE INDEX IF NOT EXISTS usage_at ON usage_records (at);
 """
 
 # Admin invitations come only from operators (operators.py): an admin's own invitations

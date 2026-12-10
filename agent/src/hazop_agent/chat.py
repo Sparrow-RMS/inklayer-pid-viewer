@@ -20,7 +20,7 @@ from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from langgraph.prebuilt import create_react_agent
 
-from . import tracing
+from . import tracing, usage
 from .pipeline import edits, jobs
 from .pipeline.llm import openai_model_name
 
@@ -240,10 +240,12 @@ async def chat(job_id, message, display=None):
     after an edit, and {type: message, text} for the reply."""
     agent = await get_agent()
     config = thread_config(job_id, 'hazop-chat')
+    usage.begin('chat', job_id)  # the stream runs in its own task (streaming.with_heartbeat)
     async for update in agent.astream({'messages': [HumanMessage(message, additional_kwargs={'display': display} if display else {})]}, config=config, stream_mode='updates'):
         for step, value in update.items():
             for m in (value or {}).get('messages', []):
                 if isinstance(m, AIMessage):
+                    usage.record_langchain(m, openai_model_name())
                     for call in m.tool_calls:
                         yield {'type': 'tool', 'name': call['name'], 'args': call['args']}
                     if not m.tool_calls and _text(m).strip():

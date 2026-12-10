@@ -64,3 +64,41 @@ export const listTenants = () => request<Tenant[]>('/tenants')
 export const createTenant = (tenant: NewTenant) => request<{ tenant: Tenant; invitation: AdminInvitation }>('/tenants', send('POST', tenant))
 export const updateTenant = (id: string, change: TenantChange) => request<Tenant>(`/tenants/${encodeURIComponent(id)}`, send('PATCH', change))
 export const inviteAdmin = (id: string, email: string) => request<AdminInvitation>(`/tenants/${encodeURIComponent(id)}/admin-invitations`, send('POST', { email }))
+
+// --- billing: what each organisation's AI use costs (agent usage.py) ---------------------------
+
+export const FEATURES = ['pipeline', 'worksheet', 'chat', '3d-view', '3d-nodes', 'survey', 'other'] as const
+export type Feature = typeof FEATURES[number]
+export interface Tokens { input: number; output: number; cacheRead: number; cacheWrite: number }
+export interface Totals { calls: number; cost: number; unpricedCalls: number; tokens: Tokens; drawingsRun: number }
+export interface TenantBilling extends Totals {
+  id: string; name: string; status: 'active' | 'suspended'; open: boolean; users: number; seats: number | null
+  byFeature: Partial<Record<Feature, { calls: number; cost: number }>>
+}
+export interface BillingReport {
+  month: string; currency: 'USD'; tenants: TenantBilling[]
+  total: { calls: number; cost: number; unpricedCalls: number }
+  /** Models used that month with no price: their calls have no cost. */
+  unpricedModels: string[]
+}
+export interface MonthBilling extends Totals { month: string; byFeature: Partial<Record<Feature, number>> }
+export interface ModelBilling { model: string; provider: string; calls: number; cost: number | null; unpricedCalls: number; inputTokens: number; outputTokens: number }
+export interface TenantHistory { tenant: Tenant; currency: 'USD'; months: MonthBilling[]; byModel: ModelBilling[] }
+
+export const getBilling = (month: string) => request<BillingReport>(`/billing?month=${encodeURIComponent(month)}`)
+export const getTenantBilling = (id: string, months = 6) => request<TenantHistory>(`/tenants/${encodeURIComponent(id)}/billing?months=${months}`)
+
+/** The month's billing as a CSV download (fetched with the operator's token, then saved). */
+export async function downloadBillingCsv(month: string): Promise<void> {
+  const headers = withApiKey()
+  const token = localStorage.getItem(TOKEN_KEY)
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  const response = await fetch(agentUrl(`/agent/operator/billing.csv?month=${encodeURIComponent(month)}`), { headers })
+  if (!response.ok) throw new Error(`Couldn't download the spreadsheet (${response.status})`)
+  const url = URL.createObjectURL(await response.blob())
+  const link = Object.assign(document.createElement('a'), { href: url, download: `inklayer-billing-${month}.csv` })
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
+}

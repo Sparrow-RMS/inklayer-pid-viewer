@@ -37,7 +37,7 @@ from dotenv import load_dotenv
 
 from .graph.builder import graph
 from .graph.state import STEPS
-from . import tenancy, tracing
+from . import tenancy, tracing, usage
 from .pipeline import jobs
 from .pipeline.llm import PROVIDERS, model_name, provider as current_provider
 
@@ -173,6 +173,7 @@ async def _run(args):
     config = tracing.run_config(thread_id, 'hazop-pipeline')
 
     final = {}
+    usage.begin('pipeline', thread_id)
     async for mode, chunk in graph.astream(payload, config=config, stream_mode=['custom', 'updates', 'values']):
         if mode == 'custom':
             line = describe_progress(chunk)
@@ -199,6 +200,7 @@ async def _run(args):
 
 
 async def _worksheet(args):
+    usage.begin('worksheet', args.job)
     if args.save:
         from .worksheets import GenerateIn, generate_node_worksheet
         out = await generate_node_worksheet(args.job, args.node, GenerateIn(replace=args.replace))

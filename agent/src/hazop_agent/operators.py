@@ -10,6 +10,10 @@ worksheets, only the organisations' accounts.
                                                            -> {tenant, invitation}: the first admin's invite link, shown once
     PATCH /agent/operator/tenants/{id}                     {status?, seats?, contractEnd?} (null clears seats or contractEnd)
     POST  /agent/operator/tenants/{id}/admin-invitations   {email} -> invitation: another admin, or a new link for the first
+    GET   /agent/operator/billing?month=YYYY-MM            every organisation's AI cost and use that month (usage.py)
+    GET   /agent/operator/billing.csv?month=YYYY-MM        the same, as a spreadsheet
+    GET   /agent/operator/tenants/{id}/billing?months=6    one organisation, month by month, by feature and model
+    GET   /agent/operator/prices                           the prices costs are worked out with
 
 Operators never set a client's password: an admin gets an invite link and picks their own.
 
@@ -18,17 +22,20 @@ The operator token is a JWT like a user's, but with aud='operator' and no organi
 and auth.current_user refuses a token that has one (and needs a tid). Every action is
 written to operator_events, with who did it.
 """
+import csv
+import io
 import json
+import os
 import uuid
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
-from . import auth
+from . import auth, usage
 
 AUDIENCE = 'operator'
 SESSION_HOURS = 8
@@ -197,3 +204,118 @@ def invite_admin(tenant_id: str, body: AdminInviteIn, operator=Depends(current_o
         invitation = auth.issue_invitation(conn, tenant_id, email, 'admin', operator_id=operator['id'])
         _record(conn, operator, tenant_id, 'invite-admin', email=email)
         return invitation
+
+
+# --- billing: what each organisation's AI use costs (usage.py) ------------------------------------
+
+def _month(value=None):
+    """'YYYY-MM' (default: this month, UTC) -> (month, first instant, first instant of the next)."""
+    if value is None:
+        now = datetime.now(timezone.utc)
+        value = f'{now.year:04d}-{now.month:02d}'
+    try:
+        year, month = (int(part) for part in value.split('-'))
+        start = datetime(year, month, 1, tzinfo=timezone.utc)
+    except ValueError:
+        raise HTTPException(422, 'month is YYYY-MM') from None
+    end = datetime(year + (month == 12), month % 12 + 1, 1, tzinfo=timezone.utc)
+    return value, start.isoformat(), end.isoformat()
+
+
+_TOTALS = """COUNT(r.id) AS calls, COALESCE(SUM(r.cost_usd), 0) AS cost, COALESCE(SUM(r.id IS NOT NULL AND r.cost_usd IS NULL), 0) AS unpriced,
+             COALESCE(SUM(r.input_tokens), 0) AS input, COALESCE(SUM(r.output_tokens), 0) AS output,
+             COALESCE(SUM(r.cache_read_tokens), 0) AS cache_read, COALESCE(SUM(r.cache_write_tokens), 0) AS cache_write,
+             COUNT(DISTINCT CASE WHEN r.feature = 'pipeline' THEN r.job_id END) AS drawings"""
+
+
+def _totals(row):
+    return {'calls': row['calls'], 'cost': round(row['cost'], 6), 'unpricedCalls': row['unpriced'],
+            'tokens': {'input': row['input'], 'output': row['output'], 'cacheRead': row['cache_read'], 'cacheWrite': row['cache_write']},
+            'drawingsRun': row['drawings']}
+
+
+def _billing(conn, month):
+    month, start, end = _month(month)
+    rows = conn.execute(f"""
+        SELECT t.id, t.name, t.status, t.contract_end, t.seat_limit,
+               (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id) AS users, {_TOTALS}
+        FROM tenants t LEFT JOIN usage_records r ON r.tenant_id = t.id AND r.at >= ? AND r.at < ?
+        GROUP BY t.id ORDER BY cost DESC, t.name""", (start, end)).fetchall()
+    features = {}
+    for f in conn.execute('SELECT tenant_id, feature, COUNT(*) AS calls, COALESCE(SUM(cost_usd), 0) AS cost FROM usage_records '
+                          'WHERE at >= ? AND at < ? GROUP BY tenant_id, feature', (start, end)):
+        features.setdefault(f['tenant_id'], {})[f['feature']] = {'calls': f['calls'], 'cost': round(f['cost'], 6)}
+    unpriced = [r[0] for r in conn.execute('SELECT DISTINCT model FROM usage_records WHERE at >= ? AND at < ? AND cost_usd IS NULL ORDER BY model',
+                                           (start, end))]
+    tenants = [{'id': r['id'], 'name': r['name'], 'status': r['status'], 'open': auth._tenant_open(r['status'], r['contract_end']),
+                'users': r['users'], 'seats': r['seat_limit'], **_totals(r), 'byFeature': features.get(r['id'], {})} for r in rows]
+    total = {'calls': sum(t['calls'] for t in tenants), 'cost': round(sum(t['cost'] for t in tenants), 6),
+             'unpricedCalls': sum(t['unpricedCalls'] for t in tenants)}
+    return {'month': month, 'currency': 'USD', 'tenants': tenants, 'total': total, 'unpricedModels': unpriced}
+
+
+@router.get('/billing')
+def billing(month: str | None = Query(None, pattern=r'^\d{4}-\d{2}$'), operator=Depends(current_operator)):
+    """Every organisation's AI cost and use for one month (UTC), most expensive first."""
+    with closing(auth._connect()) as conn:
+        return _billing(conn, month)
+
+
+@router.get('/billing.csv')
+def billing_csv(month: str | None = Query(None, pattern=r'^\d{4}-\d{2}$'), operator=Depends(current_operator)):
+    with closing(auth._connect()) as conn:
+        report = _billing(conn, month)
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(['month', 'organisation', 'organisation id', 'status', 'users', 'seats', 'model calls', 'drawings run',
+                     'input tokens', 'output tokens', 'cache read tokens', 'cache write tokens', 'cost (USD)', 'calls without a price',
+                     *[f'{f} (USD)' for f in usage.FEATURES]])
+    for t in report['tenants']:
+        writer.writerow([report['month'], t['name'], t['id'], t['status'], t['users'], t['seats'] or '', t['calls'], t['drawingsRun'],
+                         t['tokens']['input'], t['tokens']['output'], t['tokens']['cacheRead'], t['tokens']['cacheWrite'],
+                         f"{t['cost']:.4f}", t['unpricedCalls'],
+                         *[f"{t['byFeature'].get(f, {}).get('cost', 0):.4f}" for f in usage.FEATURES]])
+    name = f"inklayer-billing-{report['month']}.csv"
+    return Response(out.getvalue(), media_type='text/csv', headers={'Content-Disposition': f'attachment; filename="{name}"'})
+
+
+@router.get('/tenants/{tenant_id}/billing')
+def tenant_billing(tenant_id: str, months: int = Query(6, ge=1, le=24), operator=Depends(current_operator)):
+    """One organisation's cost month by month (the latest `months`, oldest first), by feature and by model."""
+    month, _, end = _month()
+    first = month
+    for _ in range(months - 1):
+        year, m = (int(p) for p in first.split('-'))
+        first = f'{year - (m == 1):04d}-{(m - 2) % 12 + 1:02d}'
+    start = _month(first)[1]
+    with closing(auth._connect()) as conn:
+        tenant = _tenant(conn, tenant_id)
+        by_month = {r['month']: _totals(r) for r in conn.execute(
+            f'SELECT substr(r.at, 1, 7) AS month, {_TOTALS} FROM usage_records r WHERE r.tenant_id = ? AND r.at >= ? AND r.at < ? GROUP BY month',
+            (tenant_id, start, end))}
+        features = {}
+        for f in conn.execute('SELECT substr(at, 1, 7) AS month, feature, COALESCE(SUM(cost_usd), 0) AS cost FROM usage_records '
+                              'WHERE tenant_id = ? AND at >= ? AND at < ? GROUP BY month, feature', (tenant_id, start, end)):
+            features.setdefault(f['month'], {})[f['feature']] = round(f['cost'], 6)
+        models = [{'model': r['model'], 'provider': r['provider'], 'calls': r['calls'], 'cost': round(r['cost'], 6) if r['priced'] else None,
+                   'unpricedCalls': r['unpriced'], 'inputTokens': r['input'], 'outputTokens': r['output']}
+                  for r in conn.execute('SELECT model, provider, COUNT(*) AS calls, SUM(cost_usd) AS cost, COUNT(cost_usd) AS priced, '
+                                        'SUM(cost_usd IS NULL) AS unpriced, SUM(input_tokens + cache_read_tokens + cache_write_tokens) AS input, '
+                                        'SUM(output_tokens) AS output FROM usage_records WHERE tenant_id = ? AND at >= ? AND at < ? '
+                                        'GROUP BY model, provider ORDER BY cost DESC', (tenant_id, start, end))]
+    empty = {'calls': 0, 'cost': 0, 'unpricedCalls': 0, 'tokens': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0}, 'drawingsRun': 0}
+    series, m = [], first
+    for _ in range(months):
+        series.append({'month': m, **by_month.get(m, empty), 'byFeature': features.get(m, {})})
+        year, mm = (int(p) for p in m.split('-'))
+        m = f'{year + (mm == 12):04d}-{mm % 12 + 1:02d}'
+    return {'tenant': tenant, 'currency': 'USD', 'months': series, 'byModel': models}
+
+
+@router.get('/prices')
+def model_prices(operator=Depends(current_operator)):
+    """The prices costs are worked out with (US dollars per million tokens), and models used without one."""
+    with closing(auth._connect()) as conn:
+        unpriced = [r[0] for r in conn.execute('SELECT DISTINCT model FROM usage_records WHERE cost_usd IS NULL ORDER BY model')]
+    return {'currency': 'USD', 'unit': 'per million tokens', 'prices': usage.prices(), 'modelsWithoutPrice': unpriced,
+            'pricesFile': bool(os.environ.get('MODEL_PRICES_FILE'))}

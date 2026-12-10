@@ -27,7 +27,7 @@ from anthropic import AsyncAnthropic, BadRequestError
 from langsmith.wrappers import wrap_openai
 from openai import AsyncOpenAI
 
-from .. import tracing
+from .. import tracing, usage
 
 _client = None
 _anthropic_client = None
@@ -148,6 +148,7 @@ async def _anthropic_message(*, system, messages, model, schema=None):
         fallbacks='default',
     ) as stream:
         message = await stream.get_final_message()
+    usage.record_claude(message, model)  # a refused or cut-off answer is paid for too
     if message.stop_reason == 'refusal':
         details = message.stop_details
         raise RuntimeError(f"Claude declined the request{f': {details.explanation}' if details and details.explanation else ''}")
@@ -245,6 +246,7 @@ async def structured_call(*, system, content, schema, schema_name, model=None):
             ],
             text={'format': {'type': 'json_schema', 'name': schema_name, 'strict': True, 'schema': schema}},
         )
+    usage.record_openai(response, model or model_name())
     return json.loads(response.output_text)
 
 

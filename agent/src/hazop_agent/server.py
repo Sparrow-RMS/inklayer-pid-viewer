@@ -51,7 +51,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from . import access, storage, tracing
+from . import access, storage, tracing, usage
 from . import chat as chat_agent
 from .auth import require, signed_in, writes_need
 from .auth import router as auth_router
@@ -156,6 +156,7 @@ async def _stream(data, name, max_nodes):
             yield _line({'type': 'run', 'jobId': thread_id, 'cached': jobs.has_artifact(thread_id, artifact)})
 
             final = {}
+            usage.begin('pipeline', thread_id)  # the stream runs in its own task (streaming.with_heartbeat)
             try:
                 async for mode, chunk in graph.astream(payload, config=config, stream_mode=['custom', 'updates', 'values']):
                     if mode == 'custom':

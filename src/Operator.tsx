@@ -1,15 +1,17 @@
 // The operator console, at /operator: Sparrow's sales and ops people create client organisations,
-// send the first admin an invite link, set seats and contract end, and suspend or reactivate.
+// send the first admin an invite link, set seats and contract end, and suspend or reactivate;
+// /operator/billing shows what each organisation's AI use costs, month by month.
 // Separate from the client application: its own sign-in, its own session (lib/operatorApi.ts).
 // Operators themselves are made with `hazop-agent create-operator`.
 
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { Navigate, Route, Routes, useNavigate } from 'react-router-dom'
+import { Navigate, NavLink, Route, Routes, useNavigate } from 'react-router-dom'
 import Symbol from './components/Symbol'
 import { inviteLink } from './lib/authApi'
 import {
-  createTenant, inviteAdmin, listTenants, operatorLogin, operatorLogout, operatorMe, storedOperator, updateTenant,
-  type AdminInvitation, type Operator, type Tenant,
+  createTenant, downloadBillingCsv, FEATURES, getBilling, getTenantBilling, inviteAdmin, listTenants, operatorLogin, operatorLogout,
+  operatorMe, storedOperator, updateTenant,
+  type AdminInvitation, type BillingReport, type Feature, type Operator, type Tenant, type TenantBilling, type TenantHistory,
 } from './lib/operatorApi'
 import './Portal.css'
 import './Operator.css'
@@ -203,6 +205,134 @@ function StatusPill({ tenant }: { tenant: Tenant }) {
   return <span className="status-pill op-status op-active"><i />Active</span>
 }
 
+function ConsoleHeader({ operator, onSignOut }: { operator: Operator; onSignOut: () => void }) {
+  return <header className="dashboard-header">
+    <div className="header-product"><Brand /><span className="header-divider" />
+      <nav aria-label="Operator console" className="op-tabs">
+        <NavLink end to="/operator"><Symbol>domain</Symbol>Organisations</NavLink>
+        <NavLink to="/operator/billing"><Symbol>payments</Symbol>Billing</NavLink>
+      </nav>
+    </div>
+    <div className="op-header-right">
+      <span className="op-who"><strong>{operator.name || operator.email}</strong><small>{operator.email}</small></span>
+      <button className="button-secondary" onClick={onSignOut} type="button"><Symbol>logout</Symbol>Sign out</button>
+    </div>
+  </header>
+}
+
+// --- billing ------------------------------------------------------------------------------------
+
+const FEATURE_LABELS: Record<Feature, string> = {
+  pipeline: 'HAZOP pipeline', worksheet: 'Worksheet drafts', chat: 'Chat', '3d-view': '3D view', '3d-nodes': '3D nodes', survey: 'Survey', other: 'Other',
+}
+const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const money = (value: number) => (value > 0 && value < 0.005 ? '< $0.01' : dollars.format(value))
+const count = new Intl.NumberFormat('en-US')
+const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
+const thisMonth = () => new Date().toISOString().slice(0, 7)
+const monthName = (month: string) => new Date(`${month}-01T00:00:00Z`).toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' })
+
+function FeatureSplit({ byFeature }: { byFeature: TenantBilling['byFeature'] }) {
+  const parts = FEATURES.filter((f) => byFeature[f]?.calls).map((f) => `${FEATURE_LABELS[f]} ${money(byFeature[f]!.cost)}`)
+  return <small>{parts.join(' · ') || 'No AI use'}</small>
+}
+
+function HistoryDialog({ tenant, onClose }: { tenant: TenantBilling; onClose: () => void }) {
+  const [history, setHistory] = useState<TenantHistory | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => { getTenantBilling(tenant.id, 6).then(setHistory, (err) => setError(message(err))) }, [tenant.id])
+  const months = history ? [...history.months].reverse() : []
+  return <Dialog blurb="The last six months of AI cost, newest first, and the models it went to." icon="receipt_long" onClose={onClose} title={tenant.name}>
+    {error && <p className="auth-error" role="alert">{error}</p>}
+    {!history && !error && <p className="op-muted">Loading…</p>}
+    {history && <>
+      <table className="op-mini-table"><thead><tr><th scope="col">Month</th><th scope="col">Cost</th><th scope="col">Calls</th><th scope="col">Drawings run</th></tr></thead><tbody>
+        {months.map((m) => <tr key={m.month} title={FEATURES.filter((f) => m.byFeature[f]).map((f) => `${FEATURE_LABELS[f]}: ${money(m.byFeature[f]!)}`).join('\n')}>
+          <td>{monthName(m.month)}</td><td className="op-num">{money(m.cost)}{m.unpricedCalls > 0 && <small className="op-warn">+{m.unpricedCalls} unpriced</small>}</td>
+          <td className="op-num">{count.format(m.calls)}</td><td className="op-num">{m.drawingsRun}</td>
+        </tr>)}
+      </tbody></table>
+      <span className="field-label">By model</span>
+      {history.byModel.length ? <table className="op-mini-table"><thead><tr><th scope="col">Model</th><th scope="col">Cost</th><th scope="col">Calls</th><th scope="col">Tokens in / out</th></tr></thead><tbody>
+        {history.byModel.map((m) => <tr key={`${m.provider}:${m.model}`}>
+          <td>{m.model}</td><td className="op-num">{m.cost === null ? <span className="op-warn">No price</span> : money(m.cost)}</td>
+          <td className="op-num">{count.format(m.calls)}</td><td className="op-num">{compact.format(m.inputTokens)} / {compact.format(m.outputTokens)}</td>
+        </tr>)}
+      </tbody></table> : <p className="op-muted">No AI use in these months.</p>}
+    </>}
+    <div className="op-dialog-actions"><button className="button-primary" onClick={onClose} type="button">Close</button></div>
+  </Dialog>
+}
+
+function Billing({ operator, onSignOut }: { operator: Operator; onSignOut: () => void }) {
+  const [month, setMonth] = useState(thisMonth)
+  // The last answer, with the month it is for: a month still loading shows nothing stale.
+  const [loaded, setLoaded] = useState<{ month: string; report?: BillingReport; error?: string } | null>(null)
+  const [history, setHistory] = useState<TenantBilling | null>(null)
+  const [csvError, setCsvError] = useState('')
+  useEffect(() => {
+    let cancelled = false
+    getBilling(month).then((report) => !cancelled && setLoaded({ month, report }), (err) => !cancelled && setLoaded({ month, error: message(err) }))
+    return () => { cancelled = true }
+  }, [month])
+  const report = loaded?.month === month ? loaded.report ?? null : null
+  const error = (loaded?.month === month ? loaded.error : '') || csvError
+  const setError = setCsvError
+
+  const tenants = report?.tenants ?? []
+  const stats = [
+    { label: `Cost, ${monthName(month)}`, value: money(report?.total.cost ?? 0), icon: 'payments', tone: 'indigo' },
+    { label: 'Model calls', value: count.format(report?.total.calls ?? 0), icon: 'bolt', tone: 'violet' },
+    { label: 'Drawings run', value: count.format(tenants.reduce((sum, t) => sum + t.drawingsRun, 0)), icon: 'schema', tone: 'teal' },
+    { label: 'Organisations using AI', value: `${tenants.filter((t) => t.calls).length} of ${tenants.length}`, icon: 'domain', tone: 'amber' },
+  ]
+  return <div className="dashboard-shell">
+    <ConsoleHeader onSignOut={onSignOut} operator={operator} />
+    <main className="team-content">
+      <header className="team-hero">
+        <div aria-hidden="true" className="team-hero-glow" />
+        <div className="team-title">
+          <p className="eyebrow">Operator console</p>
+          <h1>Billing</h1>
+          <p>What each organisation's AI use cost Sparrow, from every model call, at the models' list prices in US dollars. Not an invoice: it's the basis for one.</p>
+        </div>
+        <div className="op-billing-tools">
+          <label className="field-wrap op-month"><Symbol>calendar_month</Symbol><input aria-label="Month" max={thisMonth()} onChange={(event) => event.target.value && setMonth(event.target.value)} type="month" value={month} /></label>
+          <button className="button-secondary" disabled={!report} onClick={() => downloadBillingCsv(month).catch((err) => setError(message(err)))} type="button"><Symbol>download</Symbol>CSV</button>
+        </div>
+      </header>
+
+      <section aria-label="Summary" className="stat-grid">
+        {stats.map((stat) => <article className={`stat-card stat-${stat.tone}`} key={stat.label}>
+          <span className="stat-icon"><Symbol>{stat.icon}</Symbol></span>
+          <span className="stat-copy"><small>{stat.label}</small><strong>{stat.value}</strong></span>
+        </article>)}
+      </section>
+
+      {report && report.total.unpricedCalls > 0 && <p className="op-warning" role="status"><Symbol>warning</Symbol>
+        {count.format(report.total.unpricedCalls)} call(s) went to a model with no price ({report.unpricedModels.join(', ')}), so the costs above leave them out. Add its price to the agent's MODEL_PRICES_FILE.</p>}
+      {error && <p className="auth-error" role="alert">{error}</p>}
+
+      <section className="roster-card">
+        {!report && !error ? <div className="roster-no-match"><span>Loading…</span></div>
+          : tenants.length ? <div className="roster-table-wrap"><table className="roster-table"><thead><tr><th scope="col">Organisation</th><th scope="col">Cost</th><th scope="col">Calls</th><th scope="col">Drawings run</th><th scope="col">Tokens in / out</th><th aria-label="History" scope="col" /></tr></thead><tbody>
+            {tenants.map((t) => <tr key={t.id}>
+              <td><span className="op-org"><strong>{t.name}</strong><FeatureSplit byFeature={t.byFeature} /></span></td>
+              <td className="op-num"><strong>{money(t.cost)}</strong>{t.unpricedCalls > 0 && <small className="op-warn">+{t.unpricedCalls} unpriced</small>}</td>
+              <td className="op-num">{count.format(t.calls)}</td>
+              <td className="op-num">{t.drawingsRun}</td>
+              <td className="op-num">{compact.format(t.tokens.input + t.tokens.cacheRead + t.tokens.cacheWrite)} / {compact.format(t.tokens.output)}</td>
+              <td className="action-cell"><button aria-label={`Six-month history for ${t.name}`} className="icon-button" onClick={() => setHistory(t)} title="Six-month history" type="button"><Symbol>history</Symbol></button></td>
+            </tr>)}
+          </tbody></table></div>
+          : <div className="roster-no-match"><Symbol>domain_add</Symbol><strong>No organisations yet</strong></div>}
+        <footer className="roster-footer"><span>{monthName(month)} (UTC)</span><span><Symbol>info</Symbol>Model list prices; Claude's built in, others from MODEL_PRICES_FILE.</span></footer>
+      </section>
+    </main>
+    {history && <HistoryDialog onClose={() => setHistory(null)} tenant={history} />}
+  </div>
+}
+
 type Open = { kind: 'create' } | { kind: 'admin' | 'edit'; tenant: Tenant } | null
 
 function Console({ operator, onSignOut }: { operator: Operator; onSignOut: () => void }) {
@@ -242,13 +372,7 @@ function Console({ operator, onSignOut }: { operator: Operator; onSignOut: () =>
   ]
 
   return <div className="dashboard-shell">
-    <header className="dashboard-header">
-      <div className="header-product"><Brand /><span className="header-divider" /><nav aria-label="Breadcrumb" className="breadcrumb"><span>Operator console</span><Symbol>chevron_right</Symbol><strong>Organisations</strong></nav></div>
-      <div className="op-header-right">
-        <span className="op-who"><strong>{operator.name || operator.email}</strong><small>{operator.email}</small></span>
-        <button className="button-secondary" onClick={onSignOut} type="button"><Symbol>logout</Symbol>Sign out</button>
-      </div>
-    </header>
+    <ConsoleHeader onSignOut={onSignOut} operator={operator} />
     <main className="team-content">
       <header className="team-hero">
         <div aria-hidden="true" className="team-hero-glow" />
@@ -324,6 +448,7 @@ export default function OperatorConsole() {
   return <Routes>
     <Route path="login" element={operator ? <Navigate replace to="/operator" /> : <OperatorLogin onSignIn={signIn} />} />
     <Route index element={operator ? <Console onSignOut={signOut} operator={operator} /> : <Navigate replace to="/operator/login" />} />
+    <Route path="billing" element={operator ? <Billing onSignOut={signOut} operator={operator} /> : <Navigate replace to="/operator/login" />} />
     <Route path="*" element={<Navigate replace to="/operator" />} />
   </Routes>
 }

@@ -37,7 +37,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import tenancy
+from . import tenancy, usage
 from .auth import require
 from .pipeline import jobs
 from .streaming import STREAM_HEADERS, json_when_done
@@ -451,6 +451,7 @@ async def generate_node_worksheet(study_id: str, node_id: str, body: GenerateIn 
 
 async def _draft_and_save(study_id, node_id, replace):
     from .pipeline.step4.generate import generate
+    usage.begin('worksheet', study_id)  # its own task
     result = await generate(study_id, node_id)
 
     def save():
