@@ -101,8 +101,8 @@ function Toolbar(props: {
       {/* Runs the step1→2→3 LangGraph agent (agent/, `uv run hazop-agent
           serve`) on the open PDF and paints its nodes when it finishes. */}
       {props.isAnalyzing && props.onShowProgress ? (
-        <button className="primary" onClick={props.onShowProgress} title="Show the run's progress">
-          Running… view progress
+        <button className="primary" aria-label="Running, view progress" onClick={props.onShowProgress} title="Show the run's progress">
+          Running…<span className="viewer-toolbar-label"> view progress</span>
         </button>
       ) : (
         <div className="viewer-toolbar-menu viewer-toolbar-split">

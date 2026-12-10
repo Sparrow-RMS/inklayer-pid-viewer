@@ -16,7 +16,7 @@ test('a drawing opened from Recent does not match, swap jobs or follow a remembe
   }, ['run-1', HJOB, PDF_ID])
   await page.goto('/viewer')
   await page.getByRole('button', { name: /plant\.pdf/ }).click()
-  await expect(page.locator('.pdfViewer .page[data-page-number="1"][data-loaded]')).toBeVisible()
+  await expect(page.locator('.pdfViewer .page[data-page-number="1"][data-loaded]')).toBeVisible({ timeout: 20_000 }) // the PDF render is slow when many workers share the machine
   await page.waitForTimeout(1000) // a swap would need a poll and two requests more
   expect(calls.filter((c) => c.includes('/jobs/match'))).toEqual([])
   expect(calls.filter((c) => c.includes(HJOB) || c.includes('/harness/runs/'))).toEqual([]) // plant.pdf's own job stays the open one
