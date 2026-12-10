@@ -1,6 +1,7 @@
 import Konva from 'konva'
 import type { PdfAnnotatorProps } from 'inklayer-react'
 import type { ProposedNode } from '../components/ChatPanel'
+import { chevronPoints } from './chevrons'
 
 export type Annotation = NonNullable<PdfAnnotatorProps['initialAnnotations']>[number]
 
@@ -25,9 +26,12 @@ const STROKE_WIDTH = 2
 // highlighter), so they read better a bit bolder than a thin rect outline.
 const PATH_STROKE_WIDTH = 3
 const OPACITY = 1
+const CHIP_HEIGHT = 24 // 13px text + 2 x 4px padding, rounded up
 // A node not yet accepted is drawn dashed; accepting it swaps to a solid
 // stroke, same color/position/id — a visual state change, not a new shape.
 const PENDING_DASH = [10, 6]
+const HALO_EXTRA = 4 // the white halo under a route is this much wider than the line
+const CHEVRON_GAP = 100
 
 // Validated categorical palette (dataviz skill, references/palette.md) — 8
 // slots pass adjacent-pair CVD/contrast gates in both modes. Past 8 nodes
@@ -60,6 +64,16 @@ export function pickNodeColor(colorIndex: number): string {
   return palette[colorIndex % palette.length]
 }
 
+const cssVar = (name: string) => (typeof document === 'undefined' ? '' : getComputedStyle(document.documentElement).getPropertyValue(name).trim()) || undefined
+
+/** The "N3" label on a node's box (the design system's node chip, drawn on the canvas). Added after the shape so the shape stays the group's first child. */
+function addChip(group: Konva.Group, chip: { x: number; y: number; text: string }, color: string) {
+  const label = new Konva.Label({ x: chip.x, y: chip.y, listening: false })
+  label.add(new Konva.Tag({ fill: cssVar('--ds-surface') ?? 'white', stroke: color, strokeWidth: 2, cornerRadius: 4, strokeScaleEnabled: false }))
+  label.add(new Konva.Text({ text: chip.text, fontFamily: 'IBM Plex Mono, monospace', fontSize: 13, fontStyle: '500', fill: cssVar('--ds-ink') ?? 'black', padding: 4 }))
+  group.add(label)
+}
+
 function hexToRgba(hex: string, alpha: number): string {
   const n = parseInt(hex.slice(1), 16)
   const r = (n >> 16) & 255
@@ -83,6 +97,7 @@ function buildRectGroup(
   rect: { x: number; y: number; width: number; height: number },
   color: string,
   review: NodeReviewState,
+  chipText?: string,
 ) {
   const group = new Konva.Group({ draggable: false, name: SHAPE_GROUP_NAME, id })
   group.add(
@@ -99,6 +114,8 @@ function buildRectGroup(
       opacity: OPACITY,
     }),
   )
+  // Above the top-left corner, or inside it when the box touches the top of the page.
+  if (chipText) addChip(group, { x: rect.x, y: rect.y >= CHIP_HEIGHT ? rect.y - CHIP_HEIGHT : rect.y, text: chipText }, color)
   return group
 }
 
@@ -117,8 +134,10 @@ function buildPathGroup(
   color: string,
   review: NodeReviewState,
   arrow = true,
+  chipText?: string,
 ) {
   const group = new Konva.Group({ draggable: false, name: SHAPE_GROUP_NAME, id })
+  const line = points.map((p, i) => `${i ? 'L' : 'M'}${p.x} ${p.y}`).join(' ')
   group.add(
     new Konva.Arrow({
       points: points.flatMap((p) => [p.x, p.y]),
@@ -137,6 +156,19 @@ function buildPathGroup(
       opacity: OPACITY,
     }),
   )
+  // Halo: a white line drawn behind everything already on the layer, so the arrow stays the group's first
+  // child (InkLayer's export and transformer read children[0]) yet is readable over black linework.
+  // Path rather than Line/Arrow: the export's line writer only reads those two.
+  group.add(new Konva.Path({ data: line, stroke: 'white', strokeWidth: PATH_STROKE_WIDTH + HALO_EXTRA, lineCap: 'round', lineJoin: 'round', strokeScaleEnabled: false, globalCompositeOperation: 'destination-over', listening: false }))
+  // Chevrons along the route show the flow where it is known (the same rule as the arrowhead).
+  if (arrow) {
+    const chevrons = chevronPoints(points.map((p): [number, number] => [p.x, p.y]), CHEVRON_GAP).map(({ x, y, angle }) => {
+      const [c, s] = [Math.cos((angle * Math.PI) / 180), Math.sin((angle * Math.PI) / 180)]
+      return [[-5, -6], [3, 0], [-5, 6]].map(([u, v], i) => `${i ? 'L' : 'M'}${x + u * c - v * s} ${y + u * s + v * c}`).join(' ')
+    })
+    if (chevrons.length) group.add(new Konva.Path({ data: chevrons.join(' '), stroke: color, strokeWidth: PATH_STROKE_WIDTH, lineCap: 'round', lineJoin: 'round', strokeScaleEnabled: false, listening: false, opacity: OPACITY }))
+  }
+  if (chipText && points[0]) addChip(group, { x: points[0].x, y: Math.max(0, points[0].y - CHIP_HEIGHT), text: chipText }, color)
   return group
 }
 
@@ -156,8 +188,9 @@ function routeAnnotation(
   meta: Annotation['meta'],
   hazopNode: Record<string, unknown>,
   arrow = true,
+  chipText?: string,
 ): Annotation {
-  const konvaGroup = buildPathGroup(id, points, color, review, arrow)
+  const konvaGroup = buildPathGroup(id, points, color, review, arrow, chipText)
   const serialized = konvaGroup.toJSON()
   const clientRect = Konva.Node.create(serialized).getClientRect()
 
@@ -185,7 +218,7 @@ function routeAnnotation(
  * reusing `id` means the shape already on canvas gets restyled in place on
  * the next remount rather than a second copy being drawn; a stable, unique
  * `nodeNumber` is what lets InkLayer's own hover/selection label ("#N ·
- * Author") read as "#2 · Node 2" instead of an arbitrary, ever-climbing
+ * Author") read as "#2 · <node name>" instead of an arbitrary, ever-climbing
  * number — its numbering system only overrides numbers it hasn't seen
  * before or that collide, so a number we've already used for this node
  * stays put (see references/annotation_numbering.ts upstream).
@@ -201,7 +234,7 @@ export function nodeToAnnotation(
 ): Annotation {
   const color = pickNodeColor(colorIndex)
   const meta = {
-    authorId: { id: author.id, name: `Node ${nodeNumber}` },
+    authorId: { id: author.id, name: node.label }, // InkLayer's hover label reads "#<number> · <name>"
     referenceNumber: nodeNumber,
     createdAt: new Date().toISOString(),
     isNative: false,
@@ -211,7 +244,7 @@ export function nodeToAnnotation(
 
   if (node.shapeType === 'path') {
     const points = node.path.map((p) => ({ x: p.x * pageDims.width, y: p.y * pageDims.height }))
-    return routeAnnotation(id, node.pageIndex, points, color, review, meta, hazopNode)
+    return routeAnnotation(id, node.pageIndex, points, color, review, meta, hazopNode, true, `N${nodeNumber}`)
   }
 
   const rect = {
@@ -221,7 +254,7 @@ export function nodeToAnnotation(
     height: node.bbox.height * pageDims.height,
   }
 
-  const konvaGroup = buildRectGroup(id, rect, color, review)
+  const konvaGroup = buildRectGroup(id, rect, color, review, `N${nodeNumber}`)
   const serialized = konvaGroup.toJSON()
   const clientRect = Konva.Node.create(serialized).getClientRect()
 
@@ -237,6 +270,31 @@ export function nodeToAnnotation(
     appearance: { strokeColor: color, fillColor: hexToRgba(color, 0.15), strokeWidth: STROKE_WIDTH, opacity: OPACITY },
     meta,
     extensions: { konva: { serialized, clientRect }, hazopNode },
+  } as Annotation
+}
+
+// The open-questions review highlights an item's entities in cyan, apart from the node palette.
+const FOCUS_COLOR = '#06b6d4'
+
+/** A solid cyan rect over one entity bbox (page fractions), for the review's highlight. */
+export function focusBoxAnnotation(
+  id: string,
+  pageIndex: number,
+  box: { x: number; y: number; width: number; height: number },
+  pageDims: PageDimensions,
+  author: { id: string; name: string },
+  label: string,
+): Annotation {
+  const rect = { x: box.x * pageDims.width, y: box.y * pageDims.height, width: box.width * pageDims.width, height: box.height * pageDims.height }
+  const serialized = buildRectGroup(id, rect, FOCUS_COLOR, 'accepted').toJSON()
+  return {
+    id,
+    kind: 'shape',
+    target: { pageIndex, geometry: { type: 'rect', rect }, coordinateSystem: 'pdf-user-space' },
+    payload: { kind: 'shape', shape: 'rect' },
+    appearance: { strokeColor: FOCUS_COLOR, strokeWidth: STROKE_WIDTH, opacity: OPACITY },
+    meta: { authorId: { id: author.id, name: label }, createdAt: new Date().toISOString(), isNative: false, source: 'inklayer' },
+    extensions: { konva: { serialized, clientRect: Konva.Node.create(serialized).getClientRect() } },
   } as Annotation
 }
 
@@ -268,7 +326,7 @@ export function hazopNodeToAnnotations(
 ): Annotation[] {
   const color = pickNodeColor(colorIndex)
   const meta = {
-    authorId: { id: author.id, name: `Node ${nodeNumber}` },
+    authorId: { id: author.id, name: node.label }, // InkLayer's hover label reads "#<number> · <name>"
     referenceNumber: nodeNumber,
     createdAt: new Date().toISOString(),
     isNative: false,
@@ -282,7 +340,7 @@ export function hazopNodeToAnnotations(
       const points = route.points.map((p) => ({ x: p.x * pageDims.width, y: p.y * pageDims.height }))
       // Traced routes say whether their direction is known; the model's own
       // routes are always drawn upstream-first.
-      return routeAnnotation(id, node.pageIndex, points, color, review, meta, { ...hazopNode, entityId: route.entityId }, route.flow ?? true)
+      return routeAnnotation(id, node.pageIndex, points, color, review, meta, { ...hazopNode, entityId: route.entityId }, route.flow ?? true, i === 0 ? `N${nodeNumber}` : undefined)
     })
   }
 
@@ -294,7 +352,7 @@ export function hazopNodeToAnnotations(
     height: node.bbox.height * pageDims.height,
   }
 
-  const konvaGroup = buildRectGroup(id, rect, color, review)
+  const konvaGroup = buildRectGroup(id, rect, color, review, `N${nodeNumber}`)
   const serialized = konvaGroup.toJSON()
   const clientRect = Konva.Node.create(serialized).getClientRect()
 

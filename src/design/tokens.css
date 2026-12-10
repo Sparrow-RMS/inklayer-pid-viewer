@@ -1,0 +1,69 @@
+/* Design system tokens: "drawing-office" (warm paper, ink text, one accent).
+   Rules and reasons: ~/.claude/skills/pid-dashboard-taste (SKILL.md, references/tokens.md) and src/design/README.md.
+   Dark follows the OS; force with <html data-theme="dark|light">.
+   shortcut: fonts load from Google Fonts; swap for @fontsource packages if the tool must run offline. */
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap');
+
+:root {
+  color-scheme: light;
+  /* Surfaces and text. Contrast is against --ds-panel / --ds-paper. */
+  --ds-paper: #faf8f4;      /* bars, page behind panels */
+  --ds-panel: #ffffff;      /* scrolling body of a tab */
+  --ds-surface: #ffffff;    /* the one card level, inputs */
+  --ds-hairline: #d9d4c9;   /* dividers, borders (decorative) */
+  --ds-page: #eeeae2;       /* only behind a whole app or style guide */
+  --ds-ink: #1f1d1a;        /* 16.8 */
+  --ds-ink-2: #4a463f;      /* 9.4 */
+  --ds-muted: #5e5950;      /* 7.0, 12px labels */
+  --ds-disabled: #8c877d;   /* disabled text only, 3.6 */
+  /* The one accent */
+  --ds-accent: #1f4e79;     /* 8.7 */
+  --ds-accent-hover: #17405f;
+  --ds-on-accent: #ffffff;  /* text on accent, 8.7 */
+  /* Status (text on fill, all >= 7.2). Always with an icon and a word. */
+  --ds-pending-t: #6b3a00;  --ds-pending-f: #fcefd6;
+  --ds-rejected-t: #8a1a1a; --ds-rejected-f: #fbe4e2;
+  --ds-accepted-t: #17542d; --ds-accepted-f: #e0f1e5;
+  --ds-neutral-t: #4a463f;  --ds-neutral-f: #eeeae2;
+  --ds-selected-t: #1f4e79; --ds-selected-f: #e3ecf5;
+
+  /* Type */
+  --ds-font: 'IBM Plex Sans', 'Source Sans 3', 'Segoe UI', sans-serif;
+  --ds-mono: 'IBM Plex Mono', Consolas, monospace;
+  --ds-fs-meta: 12px;   /* meta, pills, labels */
+  --ds-fs-body: 13px;   /* sidebar body */
+  --ds-fs-head: 14px;   /* card headline, inputs */
+  --ds-fs-title: 17px;  /* panel title */
+
+  /* Space (4 / 8 / 12 / 16 / 24) and shape */
+  --ds-s1: 4px; --ds-s2: 8px; --ds-s3: 12px; --ds-s4: 16px; --ds-s5: 24px;
+  --ds-r-control: 6px; --ds-r-card: 8px;
+  --ds-target: 40px;    /* minimum control height */
+  --ds-appbar-height: 57px; /* one-row app bar (40px controls + 2 x 8px padding + 1px hairline); the drawing below is 100vh minus this */
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --ds-paper: #1b1a17; --ds-panel: #1b1a17; --ds-surface: #24221f; --ds-hairline: #3a3733; --ds-page: #121110;
+  --ds-ink: #f2efe9; --ds-ink-2: #cfcac1; --ds-muted: #a8a298; --ds-disabled: #847f76;
+  --ds-accent: #7fb0e0; --ds-accent-hover: #9cc4ea; --ds-on-accent: #0f2438;
+  --ds-pending-t: #f2c879;  --ds-pending-f: #3a2c10;
+  --ds-rejected-t: #f5a8a0; --ds-rejected-f: #3d1b19;
+  --ds-accepted-t: #8fd1a2; --ds-accepted-f: #17301f;
+  --ds-neutral-t: #cfcac1;  --ds-neutral-f: #33302b;
+  --ds-selected-t: #a9ccf0; --ds-selected-f: #1c3047;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --ds-paper: #1b1a17; --ds-panel: #1b1a17; --ds-surface: #24221f; --ds-hairline: #3a3733; --ds-page: #121110;
+    --ds-ink: #f2efe9; --ds-ink-2: #cfcac1; --ds-muted: #a8a298; --ds-disabled: #847f76;
+    --ds-accent: #7fb0e0; --ds-accent-hover: #9cc4ea; --ds-on-accent: #0f2438;
+    --ds-pending-t: #f2c879;  --ds-pending-f: #3a2c10;
+    --ds-rejected-t: #f5a8a0; --ds-rejected-f: #3d1b19;
+    --ds-accepted-t: #8fd1a2; --ds-accepted-f: #17301f;
+    --ds-neutral-t: #cfcac1;  --ds-neutral-f: #33302b;
+    --ds-selected-t: #a9ccf0; --ds-selected-f: #1c3047;
+  }
+}
