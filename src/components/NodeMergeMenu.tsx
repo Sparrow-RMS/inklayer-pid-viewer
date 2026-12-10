@@ -16,10 +16,12 @@ export interface NodeMergeMenuProps {
   targets: MergeTarget[]
   onSelect: (target: MergeTarget) => void
   onOpenWorksheet: () => void
+  /** Narrows the sidebar to this node's questions and changes; no item without it. */
+  onShowReview?: () => void
   onClose: () => void
 }
 
-export default function NodeMergeMenu({ x, y, sourceLabel, targets, onSelect, onOpenWorksheet, onClose }: NodeMergeMenuProps) {
+export default function NodeMergeMenu({ x, y, sourceLabel, targets, onSelect, onOpenWorksheet, onShowReview, onClose }: NodeMergeMenuProps) {
   const ref = useRef<HTMLDivElement>(null)
   const { isAdmin } = useRole()
 
@@ -47,6 +49,11 @@ export default function NodeMergeMenu({ x, y, sourceLabel, targets, onSelect, on
       <button className="node-merge-menu-item node-merge-menu-worksheet" onClick={onOpenWorksheet}>
         <span className="node-merge-menu-label">Open HAZOP worksheet for {sourceLabel}</span>
       </button>
+      {onShowReview && (
+        <button className="node-merge-menu-item" onClick={onShowReview}>
+          <span className="node-merge-menu-label">Show its questions and changes</span>
+        </button>
+      )}
       <div className="node-merge-menu-header">Merge {sourceLabel} into…</div>
       {targets.length === 0 ? (
         <div className="node-merge-menu-empty">No other nodes to merge into yet.</div>

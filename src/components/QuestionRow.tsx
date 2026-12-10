@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { cardHeadline, cardReason } from '../lib/cardText'
+import { useRole } from '../lib/role'
 import { isEditableReviewItem, isSendableReviewItem, MAX_TRIES, type AnswerScope, type Card, type Question, type ReviewItem } from '../lib/reviewApi'
 import Icon from './Icon'
 import Pill from './Pill'
@@ -61,6 +62,7 @@ export default function QuestionRow({ item, question, cards, passRunning, droppe
   onEditByHand: (itemId: string) => void
   onJumpToCard: (cardId: string) => void
 }) {
+  const { canEditWorksheet } = useRole() // viewers read: they get no way to answer, reuse or edit
   const choices = question?.choices ?? []
   const stored: AnswerDraft = { answer: item.answer, dontKnow: item.dontKnow ?? false }
   const [draft, setDraft] = useState<AnswerDraft>(stored)
@@ -101,10 +103,11 @@ export default function QuestionRow({ item, question, cards, passRunning, droppe
     setDraft(value)
   }
 
-  const editable = item.kind === 'question' && isEditableReviewItem(item)
+  const answerable = item.kind === 'question' && isEditableReviewItem(item)
+  const editable = canEditWorksheet && answerable
   const located = question ? question.located : item.entityIds.length > 0
   const tries = editable && !draft.dontKnow ? `Try ${item.tries + 1} of ${MAX_TRIES}.` : `${item.tries} of ${MAX_TRIES} tries used.`
-  const title = item.kind === 'question' ? item.text : `Your comment on ${item.entityIds.length} item${item.entityIds.length === 1 ? '' : 's'}`
+  const title = item.kind === 'question' ? item.text : `Your question about ${item.entityIds.length} item${item.entityIds.length === 1 ? '' : 's'}`
   const state = ITEM_STATE[itemState(item, cards.length > 0, passRunning)]
   const earlierSent = isSendableReviewItem(item) // the saved answer on the server goes out whatever the draft says
   const status = saveError ? 'Not saved.'
@@ -145,8 +148,8 @@ export default function QuestionRow({ item, question, cards, passRunning, droppe
             {question.whyItMatters && <p className="ds-body"><b>Why it matters:</b> {question.whyItMatters}</p>}
             {question.assumedMeanwhile && <p className="ds-body"><b>Assumed meanwhile:</b> {question.assumedMeanwhile}</p>}
           </div>}
-          {item.kind === 'comment' && <div className="ds-turn"><p className="ds-who">You · comment</p><p className="ds-body">{item.text}</p></div>}
-          {item.kind === 'question' && !editable && item.answer.trim() && <div className="ds-turn">
+          {item.kind === 'comment' && <div className="ds-turn"><p className="ds-who">You · question</p><p className="ds-body">{item.text}</p></div>}
+          {item.kind === 'question' && !answerable && item.answer.trim() && <div className="ds-turn">
             <p className="ds-who">You · sent</p>
             <p className="ds-body">{item.answer}</p>
           </div>}
@@ -206,14 +209,14 @@ export default function QuestionRow({ item, question, cards, passRunning, droppe
               </div>
             </div>
           )}
-          {question?.scope && item.answer.trim() && !!draft.answer.trim() && !draft.dontKnow && !item.reusedFrom && item.status !== 'sent' && item.status !== 'locked' && (
+          {canEditWorksheet && question?.scope && item.answer.trim() && !!draft.answer.trim() && !draft.dontKnow && !item.reusedFrom && item.status !== 'sent' && item.status !== 'locked' && (
             <ReuseScope key={question.scope.id} scope={question.scope} saved={item.answerScope} onSave={scope => void submit(draft, scope)} />
           )}
           {item.reusedFrom && <p className="ds-meta">Reused from {item.reusedFrom.fromQuestionId} · {item.reusedFrom.scope.source}</p>}
           {item.reuseNeedsReview && <p className="ds-callout"><Icon name="warn" />The source answer or question scope changed. Review or replace this response before sending it.</p>}
           <p className="ds-meta">
             {tries}{!located && ' No location on the drawing.'}
-            {item.status === 'locked' && <> <button type="button" className="ds-btn" onClick={() => onEditByHand(item.id)}>Edit by hand</button></>}
+            {canEditWorksheet && item.status === 'locked' && <> <button type="button" className="ds-btn" onClick={() => onEditByHand(item.id)}>Edit by hand</button></>}
           </p>
         </div>
       </details>

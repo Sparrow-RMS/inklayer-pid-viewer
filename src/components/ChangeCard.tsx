@@ -5,6 +5,7 @@ import { changeLines, plainChanges } from '../lib/changeDiff'
 import { focusSequence, nextFocus } from '../lib/focusSequence'
 import { cardHeadline, cardReason, plainCheck } from '../lib/cardText'
 import { CardPill } from './CardPill'
+import { useRole } from '../lib/role'
 
 type Props = {
   jobId: string; card: Card; entities: Entity[]
@@ -42,6 +43,7 @@ function nodeDiff(preview: CardPreview) {
 }
 
 export default function ChangeCard({ jobId, card, entities, cards, focusIds, onFocus, onDecide, selected, onSelect, grouped = false }: Props) {
+  const { canEditWorksheet } = useRole()
   const [open, setOpen] = useState(false)
   const [preview, setPreview] = useState<CardPreview | null>(null)
   const [error, setError] = useState('')
@@ -196,9 +198,9 @@ export default function ChangeCard({ jobId, card, entities, cards, focusIds, onF
     </div>}
     {decideError && <p className="ds-callout" role="alert"><Icon name="warn" />{decideError}</p>}
     <div className="ds-actions">
-      {card.status === 'pending' && card.change.type !== 'unresolved' && <button type="button" className="ds-btn ds-btn--primary" disabled={busy || !open || !preview || !!error} title={!preview ? 'Show it on the drawing first, to review its preview' : undefined} onClick={() => decide('accept')}>{nodeId ? `Accept ${nodeId}` : moving ? 'Accept move' : 'Accept'}</button>}
-      {card.status === 'pending' && <button type="button" className="ds-btn" disabled={busy} onClick={() => decide('reject')}>{nodeId ? `Reject ${nodeId}` : moving ? 'Reject move' : 'Reject proposal'}</button>}
-      {card.status === 'accepted' && <button type="button" className="ds-btn ds-btn--text" disabled={busy} onClick={() => decide('undo')}>{nodeId ? `Undo ${nodeId}` : moving ? 'Undo move' : 'Undo'}</button>}
+      {canEditWorksheet && card.status === 'pending' && card.change.type !== 'unresolved' && <button type="button" className="ds-btn ds-btn--primary" disabled={busy || !open || !preview || !!error} title={!preview ? 'Show it on the drawing first, to review its preview' : undefined} onClick={() => decide('accept')}>{nodeId ? `Accept ${nodeId}` : moving ? 'Accept move' : 'Accept'}</button>}
+      {canEditWorksheet && card.status === 'pending' && <button type="button" className="ds-btn" disabled={busy} onClick={() => decide('reject')}>{nodeId ? `Reject ${nodeId}` : moving ? 'Reject move' : 'Reject proposal'}</button>}
+      {canEditWorksheet && card.status === 'accepted' && <button type="button" className="ds-btn ds-btn--text" disabled={busy} onClick={() => decide('undo')}>{nodeId ? `Undo ${nodeId}` : moving ? 'Undo move' : 'Undo'}</button>}
       <button type="button" className="ds-btn ds-btn--text" onClick={toggle} aria-expanded={open}>{open ? 'Hide from drawing' : 'Show on drawing'}</button>
       {card.status === 'pending' && card.change.type !== 'unresolved' && <label className="ds-check"><input type="checkbox" checked={selected} onChange={e => onSelect(e.target.checked)} /> Check with others</label>}
     </div>

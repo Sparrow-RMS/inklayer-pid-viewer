@@ -11,7 +11,7 @@ const STATUS = {
 } as const
 
 /** One proposal as plain text: what Generate would add, and the buttons that decide it. */
-export default function ProposalCard({ proposal, deviations, busy, onDecide }: { proposal: Proposal; deviations: Deviation[]; busy: boolean; onDecide: (action: 'accept' | 'reject' | 'undo') => void }) {
+export default function ProposalCard({ proposal, deviations, busy, readOnly, onDecide }: { proposal: Proposal; deviations: Deviation[]; busy: boolean; readOnly?: boolean; onDecide: (action: 'accept' | 'reject' | 'undo') => void }) {
   const { change, status } = proposal
   const v = change.value
   const adding = change.type === 'add_deviation'
@@ -52,7 +52,7 @@ export default function ProposalCard({ proposal, deviations, busy, onDecide }: {
           <span>Near a cause the team deleted earlier: {proposal.deletedNearby.join('; ')}</span>
         </p>
       ) : null}
-      {(status === 'pending' || status === 'accepted') && (
+      {!readOnly && (status === 'pending' || status === 'accepted') && (
         <div className="ds-actions">
           {status === 'pending' && (
             <>

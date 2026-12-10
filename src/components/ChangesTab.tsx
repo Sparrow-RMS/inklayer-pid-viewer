@@ -118,7 +118,7 @@ export default function ChangesTab({ jobId, review, entities, cards, manualItem,
                 <h3 className="ds-group-head">
                   {item?.kind === 'question'
                     ? <button type="button" className="ds-link" onClick={() => onOpenQuestion(itemId)}><span className="ds-tag">{itemId}</span> {item.text} <Icon name="arrow" /></button>
-                    : <span className="ds-where"><span className="ds-tag">{itemId}</span> {item ? 'Your comment' : ''}</span>}
+                    : <span className="ds-where"><span className="ds-tag">{itemId}</span> {item ? 'Your question' : ''}</span>}
                 </h3>
                 {itemCards.map(card => {
                   const group = groups.get(card.id)

@@ -63,6 +63,7 @@ def _summary(job_id, counts):
         'deviations': deviations,
         'nodesWithWorksheet': worksheet_nodes,
         'has3dView': (jobs.job_dir(job_id) / 'plant3d.html').exists(),
+        'source': manifest.get('source'),
     }
 
 

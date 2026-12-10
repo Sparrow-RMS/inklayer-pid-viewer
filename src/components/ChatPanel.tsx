@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { pickNodeColor } from '../lib/annotationFromNode'
 import { worksheetNodeId } from '../lib/hazopApi'
 import { DENIED, useRole } from '../lib/role'
@@ -22,6 +22,8 @@ interface ProposedNodeBase {
   description: string
   /** Step 3's node id, for pipeline nodes — keys the node's HAZOP worksheet. */
   nodeId?: string
+  /** Persistent study-local identity used to bind worksheet writes and reads. */
+  nodeUuid?: string
 }
 
 /** One member line's traced route inside a pipeline-clustered node —
@@ -76,6 +78,14 @@ export interface HazopConsequence {
   safeguards: string[]
 }
 
+interface LevelSetpoint {
+  point: string
+  value: string
+  unit: string
+  source: string
+  mode: string
+}
+
 export interface HazopDetails {
   localId: string
   name: string
@@ -84,6 +94,8 @@ export interface HazopDetails {
   equipmentTags: string[]
   designIntent: string
   designConditions: { pressure: string; temperature: string; material: string; source: string }
+  levelSetpoints?: LevelSetpoint[]
+  levelSetpointsByNode?: { nodeId: string; nodeName: string; setpoints: LevelSetpoint[] }[]
   controlLoops: string[]
   interlockRefs: string[]
   reliefDevices: { tag: string; setPressure: string }[]
@@ -134,7 +146,7 @@ export type NodeStatus = 'pending' | 'accepted' | 'rejected'
 export type ReviewedNode = ProposedNode & { status: NodeStatus; colorIndex: number; nodeNumber: number; mergedInto?: number }
 
 export type ChatMessage =
-  | { id: string; role: 'user' | 'assistant'; kind: 'text'; text: string; /** Set for a worksheet comment: shown as this line, the full text folded under it. */ display?: string }
+  | { id: string; role: 'user' | 'assistant'; kind: 'text'; text: string; /** Set for a worksheet comment: shown as this line, the full text folded under it. */ display?: string; /** A button under the message (admins only). */ action?: { label: string; onClick: () => void } }
   | { id: string; role: 'assistant'; kind: 'nodes'; nodes: ReviewedNode[] }
 
 export interface ChatPanelProps {
@@ -147,6 +159,14 @@ export interface ChatPanelProps {
   onOpenWorksheet: (node: ReviewedNode) => void
   /** Worksheet row count per node id, for the button label. */
   worksheetCounts: Record<string, number>
+  /** Deviations flagged "needs review" per node id. */
+  worksheetFlagged?: Record<string, number>
+  /** Replaces the "Assistant" title in the header (the sidebar's tab bar). */
+  tabs?: ReactNode
+  /** Another tab is showing: no messages, read-only note or input row. */
+  chatHidden?: boolean
+  /** Rendered under the header (the other tabs' panels). */
+  children?: ReactNode
 }
 
 let nextId = 0
@@ -158,6 +178,8 @@ const boundaries = (items: HazopBoundary[]) =>
 
 /** The Step 6 table for one node, collapsed by default so the card list stays scannable. */
 function HazopSheet({ h }: { h: HazopDetails }) {
+  const setpointRow = ({ point, value, unit, mode, source }: LevelSetpoint, node = ''): [string, string] =>
+    [`Level setpoint · ${node}${point}${mode.trim() ? ` (${mode})` : ''}`, `${value} ${unit} · ${source}`]
   const rows: [string, string][] = [
     ['Boundary from', boundaries(h.boundaryFrom)],
     ['Boundary to', boundaries(h.boundaryTo)],
@@ -167,6 +189,9 @@ function HazopSheet({ h }: { h: HazopDetails }) {
     ['Controls', list(h.controlLoops)],
     ['Interlocks', list(h.interlockRefs)],
     ['Relief devices', h.reliefDevices.length ? h.reliefDevices.map((r) => `${r.tag} @ ${r.setPressure}`).join(', ') : '—'],
+    ...(h.levelSetpoints ?? []).map((point) => setpointRow(point)),
+    ...(h.levelSetpointsByNode ?? []).flatMap(({ nodeId, nodeName, setpoints }) =>
+      setpoints.map((point) => setpointRow(point, `${nodeId} ${nodeName} · `))),
     ...h.parameters.map((p): [string, string] => [p.name || p.parameter, `HIGH: ${list(p.highSafeguards)}; LOW: ${list(p.lowSafeguards)}`]),
     ...(h.vacuumProtection ? [['Vacuum', h.vacuumProtection] as [string, string]] : []),
     ['Operating modes', list(h.operatingModes)],
@@ -233,12 +258,14 @@ function NodeCard({
   onOpenWorksheet,
   canReview,
   worksheetCount,
+  needsReview,
 }: {
   node: ReviewedNode
   onStatusChange: (status: NodeStatus) => void
   onOpenWorksheet: () => void
   canReview: boolean
   worksheetCount: number
+  needsReview: number
 }) {
   return (
     <div className={`node-card node-card-${node.status}`} data-node-number={node.nodeNumber}>
@@ -277,8 +304,13 @@ function NodeCard({
         {node.status !== 'rejected' && <button onClick={() => onStatusChange('rejected')} disabled={!canReview} title={canReview ? undefined : DENIED}>Reject</button>}
         {node.status !== 'pending' && <button onClick={() => onStatusChange('pending')} disabled={!canReview} title={canReview ? undefined : DENIED}>Undo</button>}
         {node.status !== 'rejected' && (
-          <button className="node-card-worksheet" onClick={onOpenWorksheet}>
+          <button
+            className="node-card-worksheet"
+            onClick={onOpenWorksheet}
+            aria-label={`HAZOP worksheet${worksheetCount ? ` (${worksheetCount})` : ''}${needsReview > 0 ? `, ${needsReview} need${needsReview === 1 ? 's' : ''} review` : ''}`}
+          >
             HAZOP worksheet{worksheetCount ? ` (${worksheetCount})` : ''}
+            {needsReview > 0 && <span className="node-badge node-badge-review">{needsReview} need{needsReview === 1 ? 's' : ''} review</span>}
           </button>
         )}
       </div>
@@ -295,6 +327,10 @@ export default function ChatPanel({
   onToggleCollapsed,
   onOpenWorksheet,
   worksheetCounts,
+  worksheetFlagged = {},
+  tabs,
+  chatHidden = false,
+  children,
 }: ChatPanelProps) {
   const { isAdmin } = useRole()
   const [draft, setDraft] = useState('')
@@ -303,7 +339,7 @@ export default function ChatPanel({
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' })
-  }, [messages, isSending])
+  }, [messages, isSending, chatHidden])
 
   if (collapsed) {
     return (
@@ -321,15 +357,16 @@ export default function ChatPanel({
   }
 
   return (
-    <div className="chat-panel">
+    <aside className="chat-panel" aria-label="Sidebar">
       <div className="chat-panel-header">
-        <span>Assistant</span>
+        {tabs ?? <span>Assistant</span>}
         <button className="chat-panel-icon-btn" onClick={onToggleCollapsed} title="Collapse chat" aria-label="Collapse chat">
           ›
         </button>
       </div>
 
-      <div className="chat-panel-messages" ref={listRef}>
+      {children}
+      {!chatHidden && <div className="chat-panel-messages" ref={listRef}>
         {messages.length === 0 && (
           <div className="chat-panel-empty">
             Run the HAZOP pipeline to get this drawing's nodes, then ask about them here: merge, rename or inspect nodes.
@@ -347,6 +384,7 @@ export default function ChatPanel({
                     onOpenWorksheet={() => onOpenWorksheet(node)}
                     canReview={isAdmin}
                     worksheetCount={worksheetCounts[worksheetNodeId(node)] ?? 0}
+                    needsReview={worksheetFlagged[worksheetNodeId(node)] ?? 0}
                   />
                 ))}
               </div>
@@ -362,6 +400,11 @@ export default function ChatPanel({
               ) : (
                 m.text
               )}
+              {m.action && (
+                <button type="button" className="ds-btn" onClick={m.action.onClick} disabled={!isAdmin} title={isAdmin ? undefined : DENIED}>
+                  {m.action.label}
+                </button>
+              )}
             </div>
           )
         })}
@@ -372,10 +415,10 @@ export default function ChatPanel({
             <span />
           </div>
         )}
-      </div>
+      </div>}
 
-      {!isAdmin && <div className="chat-panel-readonly" role="note">Read-only: only admins can chat with the assistant or accept and reject nodes.</div>}
-      <div className="chat-panel-input-row">
+      {!chatHidden && !isAdmin && <div className="chat-panel-readonly" role="note">Read-only: only admins can chat with the assistant or accept and reject nodes.</div>}
+      {!chatHidden && <div className="chat-panel-input-row">
         <textarea
           ref={textareaRef}
           value={draft}
@@ -394,7 +437,7 @@ export default function ChatPanel({
         <button onClick={submit} disabled={!draft.trim() || isSending || !isAdmin} title={isAdmin ? undefined : DENIED} aria-label="Send message">
           ↑
         </button>
-      </div>
-    </div>
+      </div>}
+    </aside>
   )
 }

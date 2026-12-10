@@ -17,6 +17,8 @@ export interface SavedDrawing {
   deviations: number
   nodesWithWorksheet: number
   has3dView: boolean
+  /** 'harness' for a job made by a harness run. */
+  source?: string | null
 }
 
 /** The nodes as the viewer last showed them: same shape as /agent/run's result event. */

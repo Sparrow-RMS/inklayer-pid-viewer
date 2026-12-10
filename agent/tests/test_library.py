@@ -37,7 +37,15 @@ def test_lists_drawings_with_nodes_newest_first(jobs_dir):
     assert [d['fileName'] for d in listed] == ['New.pdf', 'Old.pdf']
     assert listed[0] | {'updatedAt': None} == {
         'jobId': 'new-bbbbbbbbbbbb', 'fileName': 'New.pdf', 'updatedAt': None, 'pages': 1, 'nodes': 2,
-        'consolidated': False, 'deviations': 1, 'nodesWithWorksheet': 1, 'has3dView': False}
+        'consolidated': False, 'deviations': 1, 'nodesWithWorksheet': 1, 'has3dView': False, 'source': None}
+
+
+def test_a_harness_run_is_listed_with_its_source(jobs_dir):
+    make_job('x-aaaaaaaaaaaa-h1', 'Harness.pdf', [node('p0-node-1', 'N1 Tank')], '2026-10-01T00:00:00Z')
+    manifest = jobs.read_manifest('x-aaaaaaaaaaaa-h1')
+    (jobs.results_dir('x-aaaaaaaaaaaa-h1') / 'job.json').write_text(__import__('json').dumps({**manifest, 'source': 'harness'}))
+
+    assert [d['source'] for d in client.get('/agent/jobs').json()] == ['harness']
 
 
 def test_reopening_returns_the_pdf_and_the_nodes_as_last_edited(jobs_dir):

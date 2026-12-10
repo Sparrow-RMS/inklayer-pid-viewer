@@ -1,7 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PdfAnnotator } from 'inklayer-react'
 import 'inklayer-react/style'
-import ChatPanel, { makeMessageId, type ChatMessage, type NodeStatus, type ProposedNode, type ReviewedNode } from './components/ChatPanel'
+import { makeMessageId, type ChatMessage, type NodeStatus, type ProposedNode, type ReviewedNode } from './components/ChatPanel'
+import ReviewSidebar, { type NodeFilter, type SidebarTab } from './components/ReviewSidebar'
 import NodeMergeMenu, { type MergeTarget } from './components/NodeMergeMenu'
 import HazopWorksheet from './components/HazopWorksheet'
 import RecommendationsModal from './components/RecommendationsModal'
@@ -9,12 +10,14 @@ import StudyPackage from './components/StudyPackage'
 import BotsPanel from './components/BotsPanel'
 import Plant3DView from './components/Plant3DView'
 import UploadScreen from './components/UploadScreen'
+import ActionToast from './design/ActionToast'
 import PipelineRunDialog, { type PipelineRun } from './components/PipelineRunDialog'
 // Three.js is only downloaded when the window is first opened.
 const PlantNodes3D = lazy(() => import('./components/PlantNodes3D'))
 import './components/ViewerToolbar.css'
 import { getPackage, type StudyPackage as Package } from './lib/studyApi'
 import { getSummary, studyIdFor, worksheetNodeId } from './lib/hazopApi'
+import { useWorksheetGeneration } from './lib/useWorksheetGeneration'
 import { renderPdfPagesToImages } from './lib/renderPdfPages'
 import { nodeToAnnotation, hazopNodeToAnnotations, pickNodeColor, type Annotation, type PageDimensions } from './lib/annotationFromNode'
 import { pipelineNodesToProposedNodes, isPipelineNodeFile } from './lib/pipelineNodes'
@@ -22,6 +25,11 @@ import { formatValidation, runPipeline } from './lib/runPipeline'
 import { openSavedDrawing, type SavedDrawing, type SavedNodes } from './lib/libraryApi'
 import { describeTool, getChatHistory, sendChat } from './lib/chatApi'
 import { DENIED, useRole } from './lib/role'
+import { getHarnessRun, matchJobs, runHarness } from './lib/harnessApi'
+import { addComment, confirmSavedAnswer, decideCard, estimate, getEntities, getReview, isSendableReviewItem, putAnswer, sendBatch, type AnswerScope, type Box, type ChangeLine, type Entity, type FocusItem, type NodeDrawingPreview, type ReviewState } from './lib/reviewApi'
+import { drawNodeRoutePreview, hideOriginalNodeRoutes } from './lib/drawNodeRoutePreview'
+import { entitiesInRect } from './lib/selection'
+import { clearFocus, droppedNote, formatElapsed, markZoom, recall, remember, reviewOutcomeCounts, setFocusOverlayCleanup, zoomViewerTo } from './lib/drawingFocus'
 
 // Room taken by PdfAnnotator's own header controls left of our toolbar.
 const TOOLBAR_LEADING_PX = 120
@@ -31,11 +39,16 @@ const TOOLBAR_LEADING_PX = 120
 // it as a flex/percentage size — see the layoutStyle comment below.
 const CHAT_WIDTH_PX = 360
 
+// "N3 Feed line"; pipeline labels already start with their number.
+const nodeName = (n?: ReviewedNode) => (!n ? 'Node' : /^N\d+/.test(n.label) ? n.label : `N${n.nodeNumber} ${n.label}`)
+
 const ICON = { viewBox: '0 0 16 16', 'aria-hidden': true } as const
 
 function Toolbar(props: {
   exportToPdf: (fileName?: string) => Promise<void>
   onRunPipeline: () => void
+  /** The paid harness run (Run options menu, admins only). */
+  onRunHarness: () => void
   onOpenPackage: () => void
   onOpenBots: () => void
   onOpenRecommendations: () => void
@@ -56,18 +69,23 @@ function Toolbar(props: {
   onJumpToNode: (nodeNumber: number) => void
 }) {
   const { isAdmin } = useRole()
-  const [menu, setMenu] = useState<'3d' | 'jump' | null>(null)
+  const [menu, setMenu] = useState<'3d' | 'jump' | 'run' | null>(null)
+  const trigger = useRef<HTMLElement | null>(null) // the button that opened the menu: Esc gives focus back to it
   const [menuPos, setMenuPos] = useState<{ top: number; left?: number; right?: number }>({ top: 0 })
-  const toggle = (which: '3d' | 'jump', e: React.MouseEvent<HTMLElement>) => {
+  const toggle = (which: '3d' | 'jump' | 'run', e: React.MouseEvent<HTMLElement>) => {
+    trigger.current = e.currentTarget
     const r = e.currentTarget.getBoundingClientRect()
-    setMenuPos(which === 'jump' ? { top: r.bottom + 4, left: r.left } : { top: r.bottom + 4, right: window.innerWidth - r.right })
+    setMenuPos(which !== '3d' ? { top: r.bottom + 4, left: r.left } : { top: r.bottom + 4, right: window.innerWidth - r.right })
     setMenu((m) => (m === which ? null : which))
   }
   useEffect(() => {
     if (!menu) return
     // A press inside any dock menu is that menu's own business (its button toggles it).
     const close = (e: MouseEvent | KeyboardEvent) => {
-      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !(e.target as Element).closest('.viewer-toolbar-menu, .viewer-toolbar-menu-list')) setMenu(null)
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !(e.target as Element).closest('.viewer-toolbar-menu, .viewer-toolbar-menu-list')) {
+        if (e instanceof KeyboardEvent) trigger.current?.focus()
+        setMenu(null)
+      }
     }
     document.addEventListener('mousedown', close)
     document.addEventListener('keydown', close)
@@ -87,10 +105,27 @@ function Toolbar(props: {
           Running… view progress
         </button>
       ) : (
-        <button className="primary" aria-label="Run HAZOP pipeline" onClick={props.onRunPipeline} disabled={props.isAnalyzing || !isAdmin} title={isAdmin ? undefined : DENIED}>
-          <svg {...ICON}><path d="M4.5 3v10l8-5z" /></svg>
-          {props.isAnalyzing ? 'Running…' : <>Run<span className="viewer-toolbar-label"> HAZOP pipeline</span></>}
-        </button>
+        <div className="viewer-toolbar-menu viewer-toolbar-split">
+          <button className="primary" aria-label="Run HAZOP pipeline" onClick={props.onRunPipeline} disabled={props.isAnalyzing || !isAdmin} title={isAdmin ? undefined : DENIED}>
+            <svg {...ICON}><path d="M4.5 3v10l8-5z" /></svg>
+            {props.isAnalyzing ? 'Running…' : <>Run<span className="viewer-toolbar-label"> HAZOP pipeline</span></>}
+          </button>
+          {!props.isAnalyzing && (
+            <button className="primary icon" aria-label="Run options" aria-haspopup="menu" aria-expanded={menu === 'run'} title="Run options" onClick={(e) => toggle('run', e)}>
+              <svg {...ICON}><path d="M4 6l4 4 4-4" /></svg>
+            </button>
+          )}
+          {menu === 'run' && (
+            <div className="viewer-toolbar-menu-list" role="menu" style={menuPos}>
+              <button role="menuitem" disabled={!isAdmin} title={isAdmin ? undefined : DENIED} onClick={() => { setMenu(null); props.onRunPipeline() }}>
+                <span>Workflow<small>The normal pipeline run</small></span>
+              </button>
+              <button role="menuitem" disabled={!isAdmin} title={isAdmin ? undefined : DENIED} onClick={() => { setMenu(null); props.onRunHarness() }}>
+                <span>Harness run (paid)<small>Agents read the drawing and ask questions. Costs money.</small></span>
+              </button>
+            </div>
+          )}
+        </div>
       )}
       {props.nodes.length > 0 && (
         <div className="viewer-toolbar-menu">
@@ -157,7 +192,7 @@ function Toolbar(props: {
 
 export default function App({ embedded = false }: { embedded?: boolean }) {
   // The signed-in person, as the reviewer on the nodes this session paints.
-  const { user, canEditWorksheet } = useRole()
+  const { user, canEditWorksheet, isAdmin } = useRole()
   const REVIEWER = useMemo(() => ({ id: user?.id ?? 'unknown', name: user?.name ?? 'Reviewer' }), [user])
   const [pdfData, setPdfData] = useState<ArrayBuffer | null>(null)
   const [fileName, setFileName] = useState('')
@@ -221,13 +256,37 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
   const closePlant3d = useCallback(() => setPlant3dOpen(false), [])
   const [nodes3dOpen, setNodes3dOpen] = useState(false)
   const closeNodes3d = useCallback(() => setNodes3dOpen(false), [])
+  // "Show its questions and changes": the node the sidebar is narrowed to.
+  const [reviewNode, setReviewNode] = useState<ReviewedNode | null>(null)
+  // node id -> deviations flagged "needs review", for the badge on the node card.
+  const [worksheetFlagged, setWorksheetFlagged] = useState<Record<string, number>>({})
+  // Bumped after a review decision or a Generate, so an open worksheet reloads.
+  const [worksheetVersion, setWorksheetVersion] = useState(0)
+  // Which run the next "Start a new run" repeats, and which sidebar tab is showing (null: not picked yet).
+  const [mode, setMode] = useState<'workflow' | 'harness'>('workflow')
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab | null>(null)
+  // Harness helpers, defined further down; the open-PDF effect reads them through this ref.
+  const openedRef = useRef<{
+    restoreHarnessJob: (pdfId: string, isCancelled: () => boolean) => Promise<string>
+    reattachHarness: (pdfId: string, isCancelled: () => boolean, busy: { on: boolean }) => Promise<void>
+    matchSavedJob: (pdfId: string, openId: string, name: string, data: ArrayBuffer, isCancelled: () => boolean) => Promise<void>
+  }>({ restoreHarnessJob: async (id) => id, reattachHarness: async () => {}, matchSavedJob: async () => {} })
+  const [changedFileToast, setChangedFileToast] = useState<string | null>(null) // the open file's name, while its "same name, file has changed" toast shows
+  const workflowRunsRef = useRef(0)
+  const pdfSessionRef = useRef(0) // bumped on every file change
+  const pdfIdRef = useRef<string | null>(null) // the open PDF's own study id (never a harness job)
 
   // Called wherever the open PDF changes, so nothing from the last drawing lingers.
   const resetWorksheets = useCallback(() => {
+    pdfSessionRef.current++ // runs still in flight for the old PDF stop painting
+    setIsBusy(false) // the old run no longer blocks this drawing; its finally/cleanup won't clear a newer run's busy
     setRecsOpen(false)
     setStudyId(null)
     setWorksheetNode(null)
+    setReviewNode(null)
     setWorksheetCounts({})
+    setWorksheetFlagged({})
+    setSidebarTab(null)
     setStudyPackage(null)
     setPackageOpen(false)
     setPlant3dOpen(false)
@@ -244,13 +303,37 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
     return () => window.removeEventListener('inklayer:new-file', back)
   }, [resetWorksheets])
 
+  // Row counts plus "needs review" counts per node (the second is optional: older servers lack it).
+  const loadWorksheetCounts = useCallback(async (id: string, isCancelled: () => boolean = () => false) => {
+    const [counts, flagged] = await Promise.all([getSummary(id), getSummary(id, true).catch(() => ({}))])
+    if (isCancelled()) return
+    setWorksheetCounts(counts)
+    setWorksheetFlagged(flagged)
+  }, [])
+  const studyIdRef = useRef(studyId)
+  useEffect(() => {
+    studyIdRef.current = studyId
+  }, [studyId])
+  const refreshWorksheetCounts = useCallback(() => {
+    setWorksheetVersion((v) => v + 1)
+    if (studyId) loadWorksheetCounts(studyId, () => studyIdRef.current !== studyId).catch(() => {})
+  }, [studyId, loadWorksheetCounts])
+  const worksheetGeneration = useWorksheetGeneration(studyId, refreshWorksheetCounts)
+
   useEffect(() => {
     if (!pdfData) return
     let cancelled = false
+    const reattach = { on: false } // set only by this effect's own reattach loop
     void (async () => {
-      const id = savedStudyId.current ?? (await studyIdFor(fileName, pdfData))
+      const pdfId = await studyIdFor(fileName, pdfData)
+      if (cancelled) return
+      pdfIdRef.current = pdfId
+      // A drawing opened from Recent is never swapped for another job and never runs the match.
+      const fromLibrary = savedStudyId.current !== null
+      const id = fromLibrary ? savedStudyId.current! : await openedRef.current.restoreHarnessJob(pdfId, () => cancelled)
       if (cancelled) return
       setStudyId(id)
+      void openedRef.current.reattachHarness(pdfId, () => cancelled, reattach)
       try {
         const turns = await getChatHistory(id)
         if (cancelled) return
@@ -264,9 +347,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
         console.warn('[pid-viewer] could not load the chat history', err)
       }
       try {
-        const counts = await getSummary(id)
-        if (cancelled) return
-        setWorksheetCounts(counts)
+        await loadWorksheetCounts(id, () => cancelled)
       } catch (err) {
         console.warn('[pid-viewer] could not load HAZOP worksheet counts', err)
       }
@@ -276,18 +357,24 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
       } catch (err) {
         console.warn('[pid-viewer] could not load the study package', err)
       }
+      // Last and in the background: the drawing is already open. Never blocks, never fails the open.
+      if (!fromLibrary) void openedRef.current.matchSavedJob(pdfId, id, fileName, pdfData, () => cancelled)
     })()
     return () => {
       cancelled = true
+      setChangedFileToast(null)
+      if (reattach.on) setIsBusy(false)
     }
-  }, [pdfData, fileName])
+  }, [pdfData, fileName, loadWorksheetCounts])
 
-  const handleWorksheetRowsChanged = useCallback((nodeId: string, count: number) => {
+  const handleWorksheetRowsChanged = useCallback((nodeId: string, count: number, flagged: number) => {
     setWorksheetCounts((prev) => (prev[nodeId] === count ? prev : { ...prev, [nodeId]: count }))
+    setWorksheetFlagged((prev) => ((prev[nodeId] ?? 0) === flagged ? prev : { ...prev, [nodeId]: flagged }))
   }, [])
 
   const openWorksheet = useCallback((node: ReviewedNode) => {
     setMergeMenu(null)
+    clearFocus() // a card's boxes on the drawing would show through the worksheet
     setWorksheetFocus(null) // a target from an earlier "Show in worksheet" must not fire again
     setWorksheetNode(node)
   }, [])
@@ -309,10 +396,12 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
 
   // Re-derives canvasAnnotations from paintedNodes + whatever the human has
   // drawn by hand (identified by id NOT being one of ours, so we don't
-  // double-count our own shapes), then remounts to show it.
-  const syncCanvas = useCallback(() => {
+  // double-count our own shapes), then remounts to show it. `dropId` leaves
+  // out one hand-drawn shape (the selection rectangle).
+  const syncCanvas = useCallback((dropId?: string) => {
+    clearFocus()
     const humanDrawn = (annotatorApiRef.current?.getAnnotations() ?? []).filter(
-      (a) => !findKeyForAnnotationId(a.id) && !retiredNodeIds.current.has(a.id),
+      (a) => !findKeyForAnnotationId(a.id) && !retiredNodeIds.current.has(a.id) && a.id !== dropId,
     )
     setCanvasAnnotations([...humanDrawn, ...Array.from(paintedNodes.current.values()).flat()])
     setAnnotatorKey((k) => k + 1)
@@ -412,6 +501,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
   }, [messages])
   const jumpToNode = useCallback((nodeNumber: number) => {
     setChatCollapsed(false)
+    setSidebarTab('chat') // the node cards live on the Chat tab
     // After the panel has had a render to open.
     setTimeout(() => {
       const cards = document.querySelectorAll(`[data-node-number="${nodeNumber}"]`)
@@ -419,8 +509,8 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
     }, 0)
   }, [])
 
-  const addAssistantText = useCallback((text: string) => {
-    setMessages((prev) => [...prev, { id: makeMessageId(), role: 'assistant', kind: 'text', text }])
+  const addAssistantText = useCallback((text: string, action?: { label: string; onClick: () => void }) => {
+    setMessages((prev) => [...prev, { id: makeMessageId(), role: 'assistant', kind: 'text', text, ...(action && { action }) }])
   }, [])
 
   // Paints a step3.json / step3-consolidated.json document: one card and one
@@ -477,9 +567,9 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
   const handleBotNodesChanged = useCallback(
     (document: unknown) => {
       void paintPipelineDocument(document, 'a Bot', true)
-      if (studyId) getSummary(studyId).then(setWorksheetCounts, () => {})
+      if (studyId) loadWorksheetCounts(studyId).catch(() => {})
     },
-    [paintPipelineDocument, studyId],
+    [paintPipelineDocument, studyId, loadWorksheetCounts],
   )
 
   const handleSend = useCallback(
@@ -503,7 +593,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
           if (event.type === 'tool') setStatus(describeTool(event.name))
           else if (event.type === 'nodes') {
             void paintPipelineDocument(event.document, 'the assistant', true)
-            getSummary(threadId).then(setWorksheetCounts, () => {})
+            loadWorksheetCounts(threadId).catch(() => {})
           } else if (event.type === 'message') {
             replied = true
             reply(event.text)
@@ -520,7 +610,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
         setIsBusy(false)
       }
     },
-    [studyId, paintPipelineDocument, addAssistantText],
+    [studyId, paintPipelineDocument, addAssistantText, loadWorksheetCounts],
   )
 
   // Reopening a drawing already analysed (the upload screen's list): its PDF
@@ -615,6 +705,486 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
       setIsBusy(false)
     }
   }, [pdfData, fileName, maxNodes, isBusy, paintPipelineDocument, addAssistantText])
+
+  // Harness runs. Harness jobs are named `<pdf job id>-h<stamp>`, so the PDF's
+  // own study id can't find them: the last one is remembered per PDF.
+  const runWorkflowRef = useRef<() => Promise<void>>(async () => {})
+  // Workflow files its job under the PDF's own id, so leave any harness job first.
+  const runWorkflow = useCallback(() => {
+    workflowRunsRef.current++ // a restore still loading must not paint over this session
+    setMode('workflow')
+    const pdfId = pdfIdRef.current
+    if (pdfId) {
+      remember(`harnessJob:${pdfId}`, null)
+      remember(`workflowChosen:${pdfId}`, '1') // reopening must not swap in the saved harness job again (see matchSavedJob)
+      setStudyId(pdfId)
+    }
+    return handleRunPipeline()
+  }, [handleRunPipeline])
+  useEffect(() => {
+    runWorkflowRef.current = runWorkflow
+  }, [runWorkflow])
+  const paintHarnessJob = useCallback(
+    async (jobId: string, isCancelled: () => boolean = () => false) => {
+      const review = await getReview(jobId) // nothing changes unless the job loads
+      if (isCancelled()) return
+      setStudyId(jobId)
+      loadWorksheetCounts(jobId, isCancelled).catch(() => {})
+      getPackage(jobId).then((p) => !isCancelled() && setStudyPackage(p), () => {})
+      await paintPipelineDocument(review.effectiveNodes, 'the harness run', true, true)
+    },
+    [paintPipelineDocument, loadWorksheetCounts],
+  )
+  const harnessEnded = useCallback(
+    async (pdfId: string, jobId: string, message: string, isCancelled: () => boolean = () => false) => {
+      remember(`harnessRun:${pdfId}`, null) // keys are per PDF, so these hold even when another PDF is open
+      remember(`harnessJob:${pdfId}`, jobId)
+      remember(`workflowChosen:${pdfId}`, null)
+      if (isCancelled()) return
+      workflowRunsRef.current++ // a saved-job match still in flight must not paint over this newer job
+      addAssistantText(message)
+      try {
+        await paintHarnessJob(jobId, isCancelled)
+      } catch (err) {
+        if (!isCancelled()) addAssistantText(`The harness run finished (job ${jobId}) but its nodes couldn't be loaded: ${(err as Error).message}`)
+      }
+    },
+    [addAssistantText, paintHarnessJob],
+  )
+
+  const handleRunHarness = useCallback(async () => {
+    if (!pdfData || isBusy) return
+    setIsBusy(true)
+    setMode('harness')
+    setChatCollapsed(false)
+    setPipelineRun(null)
+    const session = pdfSessionRef.current
+    const gone = () => pdfSessionRef.current !== session // another file was opened: the run goes on, just don't paint it
+    const pdfId = await studyIdFor(fileName, pdfData)
+    remember(`workflowChosen:${pdfId}`, null)
+    addAssistantText('Starting the harness run…')
+    let lastPost = Date.now()
+    let ended = false
+    try {
+      await runHarness(pdfData.slice(0), fileName, (event) => {
+        if (event.type === 'started') remember(`harnessRun:${pdfId}`, event.runId)
+        else if (event.type === 'progress') {
+          if (gone() || Date.now() - lastPost < 5000) return
+          lastPost = Date.now()
+          addAssistantText(`Harness: ${event.message.trim()} (${formatElapsed(event.elapsedS)}, $${event.costUsd.toFixed(2)})`)
+        } else if (event.type === 'result') {
+          ended = true
+          void harnessEnded(pdfId, event.jobId, event.message, gone)
+        } else if (event.type === 'error') {
+          ended = true
+          remember(`harnessRun:${pdfId}`, null)
+          if (gone()) return
+          addAssistantText(event.message)
+          if (event.offerWorkflow)
+            addAssistantText('The normal pipeline can run on this drawing instead.', { label: 'Run Workflow instead', onClick: () => void runWorkflowRef.current() })
+        }
+      })
+      if (!ended && !gone()) {
+        if (!recall(`harnessRun:${pdfId}`)) // the stream dropped before `started`: there is no run id to poll
+          addAssistantText('Lost the connection before the harness run reported in, so it can not be followed from here. It may still be running on the server: check the agent server, and wait before starting another run (a second run is paid again).')
+        else {
+          addAssistantText('Lost the harness progress stream. Checking on the run…')
+          await openedRef.current.reattachHarness(pdfId, gone, { on: false }) // via the ref: reattachHarness is defined below
+        }
+      }
+    } catch (err) {
+      if (!gone()) {
+        const status = (err as { status?: number }).status
+        addAssistantText(status ? `The harness didn't start: ${(err as Error).message}` : `The harness isn't reachable: ${(err as Error).message}`)
+      }
+    } finally {
+      if (!gone()) setIsBusy(false) // a newer drawing owns the busy flag now
+    }
+  }, [pdfData, fileName, isBusy, addAssistantText, harnessEnded])
+
+  const onRun = mode === 'harness' ? handleRunHarness : runWorkflow
+
+  // On opening a PDF: the remembered harness job replaces the PDF's own study
+  // id when it still loads; returns the id to use.
+  const restoreHarnessJob = useCallback(
+    async (pdfId: string, isCancelled: () => boolean) => {
+      const job = recall(`harnessJob:${pdfId}`)
+      if (!job) return pdfId
+      const started = workflowRunsRef.current
+      const stale = () => isCancelled() || workflowRunsRef.current !== started
+      try {
+        await paintHarnessJob(job, stale)
+        return stale() ? pdfId : job
+      } catch {
+        return pdfId
+      }
+    },
+    [paintHarnessJob],
+  )
+
+  // After opening a PDF whose own study id has no remembered harness job: is this file (or its drawing,
+  // under another name) already a saved job? Then open that job. Same name but changed content: offer a new run.
+  const matchSavedJob = useCallback(
+    async (pdfId: string, openId: string, name: string, data: ArrayBuffer, isCancelled: () => boolean) => {
+      if (openId !== pdfId || recall(`workflowChosen:${pdfId}`)) return // a remembered run of this very file is open, or the user chose Workflow for it
+      const started = workflowRunsRef.current
+      const stale = () => isCancelled() || workflowRunsRef.current !== started
+      try {
+        const match = await matchJobs(data, name)
+        if (stale()) return
+        const job = match.exact ?? match.content
+        if (job) {
+          await paintHarnessJob(job, stale)
+          if (stale()) return
+          remember(`harnessJob:${pdfId}`, job)
+          addAssistantText(match.exact ? `Matched saved job ${job}: this file was run before.` : `Matched saved job ${job} by content (file name differs).`)
+        } else if (match.sameName.length) setChangedFileToast(name)
+      } catch (err) {
+        console.warn('[pid-viewer] could not match this file to a saved job', err)
+      }
+    },
+    [paintHarnessJob, addAssistantText],
+  )
+
+  // A run started before a reload: show it and poll until it ends.
+  const reattachHarness = useCallback(
+    async (pdfId: string, isCancelled: () => boolean, busy: { on: boolean }) => {
+      const runId = recall(`harnessRun:${pdfId}`)
+      if (!runId) return
+      try {
+        let run = await getHarnessRun(runId)
+        if (run.status === 'running') {
+          busy.on = true
+          setIsBusy(true)
+          addAssistantText('A harness run is still going…')
+          while (run.status === 'running') {
+            await new Promise((r) => setTimeout(r, 5000))
+            if (isCancelled()) return
+            run = await getHarnessRun(runId)
+          }
+        }
+        if (isCancelled()) return
+        if (run.status === 'done' && run.jobId) await harnessEnded(pdfId, run.jobId, run.message, isCancelled)
+        else {
+          remember(`harnessRun:${pdfId}`, null)
+          addAssistantText(run.message)
+        }
+      } catch (err) {
+        addAssistantText(`Couldn't check the earlier harness run: ${(err as Error).message}`)
+      } finally {
+        if (busy.on && !isCancelled()) setIsBusy(false)
+        busy.on = false
+      }
+    },
+    [addAssistantText, harnessEnded],
+  )
+  useEffect(() => {
+    openedRef.current = { restoreHarnessJob, reattachHarness, matchSavedJob }
+  }, [restoreHarnessJob, reattachHarness, matchSavedJob])
+
+  // The open-questions review of a harness job. Tagged with its job so a
+  // review still showing from the last job is never taken for this one's.
+  const [loadedReview, setLoadedReview] = useState<{ jobId: string; state: ReviewState; entities: Entity[] } | null>(null)
+  const review = loadedReview && loadedReview.jobId === studyId ? loadedReview : null
+  const [manualItem, setManualItem] = useState<string | null>(null)
+  const reviewSending = useRef(false)
+  const answerQueue = useRef<Promise<void>>(Promise.resolve())
+  const answerErrors = useRef(new Set<string>())
+  const [estimateUsd, setEstimateUsd] = useState<number | null>(null)
+  // "Ask about selection" mode and its current selection, tagged with the job like the review.
+  const [selectState, setSelectState] = useState<{ jobId: string; selection: { ids: string[]; rect: Box } | null } | null>(null)
+  const selecting = !!studyId && selectState?.jobId === studyId
+  const selection = selecting ? selectState!.selection : null
+  const setSelection = useCallback(
+    (s: { ids: string[]; rect: Box } | null) => setSelectState((prev) => prev && { ...prev, selection: s }),
+    [],
+  )
+  const setSelecting = useCallback((on: boolean) => setSelectState(on && studyId ? { jobId: studyId, selection: null } : null), [studyId])
+  const reviewDoneJobs = useRef(new Set<string>()) // "review complete" is posted once per job
+  useEffect(() => {
+    clearFocus()
+    // Harness jobs only: GET /review seeds review items on the server, and a
+    // workflow job (the PDF's own id) has no harness questions to review.
+    if (!studyId || studyId === pdfIdRef.current) return
+    let cancelled = false
+    Promise.all([getReview(studyId), getEntities(studyId)]).then(
+      ([state, entities]) => !cancelled && setLoadedReview({ jobId: studyId, state, entities }),
+      (err) => console.warn('[pid-viewer] no review for job', studyId, err), // 404 etc.: no accordion
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [studyId])
+
+  const reloadReview = useCallback(async (jobId: string) => {
+    try {
+      const state = await getReview(jobId)
+      setLoadedReview((prev) => (prev?.jobId === jobId ? { ...prev, state } : prev))
+    } catch (err) {
+      console.warn('[pid-viewer] could not reload the review', err)
+    }
+  }, [])
+
+  const runningReview = review?.state.batches.some(b => b.status === 'running') ?? false
+  useEffect(() => {
+    if (!runningReview || !studyId) return
+    const timer = window.setInterval(() => void reloadReview(studyId), 5000)
+    return () => window.clearInterval(timer)
+  }, [runningReview, studyId, reloadReview])
+
+  useEffect(() => {
+    if (!review || review.state.openCount > 0 || reviewDoneJobs.current.has(review.jobId)) return
+    reviewDoneJobs.current.add(review.jobId)
+    addAssistantText('The review is complete: no open questions.')
+  }, [review, addAssistantText])
+
+  // The cost of the next send, refetched (debounced) whenever the review changes.
+  const reviewState = review?.state
+  useEffect(() => {
+    if (!reviewState || !studyId) return
+    const timer = window.setTimeout(() => estimate(studyId).then((e) => setEstimateUsd(e.usd), () => setEstimateUsd(null)), 600)
+    return () => window.clearTimeout(timer)
+  }, [reviewState, studyId])
+
+  const handleAnswer = useCallback(async (itemId: string, answer: string, dontKnow: boolean, answerScope?: AnswerScope) => {
+    if (!studyId) throw new Error('Open a drawing first.')
+    const job = studyId
+    const run = answerQueue.current.then(async () => {
+      await putAnswer(job, itemId, answer, dontKnow, answerScope)
+      answerErrors.current.delete(`${job}:${itemId}`)
+      await reloadReview(job)
+    })
+    // The queue itself never rejects (a later write still runs); the caller gets `run` and shows its error on the row.
+    answerQueue.current = run.catch(err => {
+      answerErrors.current.add(`${job}:${itemId}`)
+      addAssistantText(`Couldn't save the answer to ${itemId}: ${(err as Error).message}. Edit the answer again to retry.`)
+    })
+    return run
+  }, [studyId, addAssistantText, reloadReview])
+
+  const handleReuse = useCallback(async (itemId: string, fromQuestionId: string, version: string) => {
+    if (!studyId) return null
+    const job = studyId
+    const result = answerQueue.current.then(() => confirmSavedAnswer(job, itemId, fromQuestionId, version))
+    answerQueue.current = result.then(() => { answerErrors.current.delete(`${job}:${itemId}`) }, () => {})
+    try {
+      return await result
+    } catch (err) {
+      addAssistantText(`Couldn't reuse the saved answer for ${itemId}: ${(err as Error).message}`)
+      return null
+    } finally {
+      await reloadReview(job)
+    }
+  }, [studyId, addAssistantText, reloadReview])
+
+  const handleReviewSend = useCallback(async () => {
+    if (!studyId || reviewSending.current) return
+    reviewSending.current = true
+    const job = studyId
+    try {
+      await answerQueue.current
+      if ([...answerErrors.current].some(key => key.startsWith(`${job}:`))) throw new Error('An answer was not saved. Edit it again before sending.')
+      const batchId = crypto.randomUUID()
+      const current = await getReview(job)
+      const count = current.items.filter(isSendableReviewItem).length
+      if (!count) { addAssistantText('There are no answers ready to send.'); return }
+      console.info('[pid-viewer] send estimate (usd)', estimateUsd) // the cost goes to the log, not the sidebar
+      setMessages(prev => [...prev, { id: makeMessageId(), role: 'user', kind: 'text', text: `Sent ${count} answer${count === 1 ? '' : 's'}` }])
+      try { localStorage.setItem(`review-batch:${job}`, batchId) } catch { /* recovery is unavailable */ }
+      let finished = false
+      await sendBatch(job, batchId, event => {
+        if (event.type === 'error') { try { localStorage.removeItem(`review-batch:${job}`) } catch { /* storage is optional */ }; throw new Error(event.message) }
+        if (event.type === 'done') {
+          if (event.batch.status === 'failed') { try { localStorage.removeItem(`review-batch:${job}`) } catch { /* storage is optional */ }; throw new Error(event.batch.error || 'The review pass failed') }
+          finished = true
+          try { localStorage.removeItem(`review-batch:${job}`) } catch { /* storage is optional */ }
+          addAssistantText(`Done. ${reviewOutcomeCounts(event.cards)}${droppedNote(event.batch.dropped ?? [])}.`)
+        }
+      })
+      if (!finished) addAssistantText('The connection ended before the result arrived. Reopen this drawing to recover the saved review.')
+    } catch (err) {
+      addAssistantText(`Couldn't send the review: ${(err as Error).message}`)
+      throw err // the send bar shows it too
+    } finally {
+      await reloadReview(job)
+      reviewSending.current = false
+    }
+  }, [studyId, estimateUsd, addAssistantText, reloadReview])
+
+  const reviewJobId = review?.jobId
+  useEffect(() => {
+    if (!studyId || reviewJobId !== studyId || reviewSending.current) return
+    let batchId: string | null = null
+    try { batchId = localStorage.getItem(`review-batch:${studyId}`) } catch { return }
+    if (!batchId) return
+    const job = studyId
+    reviewSending.current = true
+    let finished = false
+    void sendBatch(job, batchId, event => {
+      if (event.type === 'error') { try { localStorage.removeItem(`review-batch:${job}`) } catch { /* storage is optional */ }; throw new Error(event.message) }
+      if (event.type === 'done') {
+        if (event.batch.status === 'failed') { try { localStorage.removeItem(`review-batch:${job}`) } catch { /* storage is optional */ }; throw new Error(event.batch.error || 'The review pass failed') }
+        finished = true
+        try { localStorage.removeItem(`review-batch:${job}`) } catch { /* storage is optional */ }
+        addAssistantText(`Recovered the review: ${reviewOutcomeCounts(event.cards)}${droppedNote(event.batch.dropped ?? [])}.`)
+      }
+    }).catch(err => addAssistantText(`Couldn't reconnect to the review: ${(err as Error).message}`))
+      .finally(() => { reviewSending.current = false; void reloadReview(job); if (!finished) addAssistantText('The saved review can be recovered when you reopen this drawing.') })
+  }, [studyId, reviewJobId, addAssistantText, reloadReview])
+
+  const handleCardDecision = useCallback(async (id: string, action: 'accept' | 'reject' | 'undo') => {
+    if (!studyId) return
+    const job = studyId
+    try {
+      const result = await decideCard(job, id, action)
+      clearFocus()
+      await paintPipelineDocument(result.effectiveNodes, 'reviewed changes', true)
+      const state = await getReview(job)
+      setLoadedReview(prev => prev?.jobId === job ? { ...prev, state } : prev)
+      refreshWorksheetCounts() // a decision can flag a node's worksheet rows
+      if (result.stale.length) addAssistantText(`Changes needing another review: ${result.stale.join(', ')}.`)
+      if (!state.cards.some(c => c.status === 'pending' && c.change.type !== 'unresolved')) {
+        const accepted = state.cards.filter(c => c.status === 'accepted').length
+        const rejected = state.cards.filter(c => c.status === 'rejected').length
+        addAssistantText(`Review decisions: ${accepted} accepted, ${rejected} rejected; ${state.openCount} items still open.`)
+      }
+    } catch (err) { addAssistantText(`Couldn't ${action} the change: ${(err as Error).message}`); throw err } // the card shows it too
+  }, [studyId, paintPipelineDocument, addAssistantText, refreshWorksheetCounts])
+
+  // Boxes entities by role (replacing any earlier focus) and zooms to fit them all.
+  // Used by an opened question row and by a clicked change card.
+  const handleFocusEntities = useCallback(
+    (label: string | null, items: FocusItem[], lines: ChangeLine[] = [], fitAll = true, zoom = true, nodePreview?: NodeDrawingPreview) => {
+      clearFocus()
+      if (label) markZoom(`click: focus ${label}`, true)
+      const entities = review?.entities ?? []
+      const boxed = label ? items.flatMap(({ id, role }) => { const entity = entities.find((e) => e.id === id); return entity && (entity.pageIndex ?? 0) === 0 && entity.bbox ? [{ entity, role }] : [] }) : []
+      const routes = nodePreview?.routes.filter(route => route.pageIndex === 0 && route.points.length > 1) ?? []
+      if (label) markZoom(`boxes found: ${boxed.length} of ${items.length}`)
+      const page = document.querySelector<HTMLElement>('.pdfViewer .page[data-page-number="1"]')
+      const container = page?.parentElement?.parentElement
+      if (!label || !page || !container || (!boxed.length && !routes.length)) return
+      const overlay = document.createElement('div')
+      overlay.dataset.focusOverlay = label
+      overlay.style.cssText = 'position:fixed;z-index:10;pointer-events:none;overflow:hidden'
+      for (const { entity, role } of boxed) {
+        const highlight = document.createElement('div')
+        highlight.dataset.focusEntity = entity.id
+        highlight.dataset.role = role
+        highlight.title = `${label} · ${entity.tag ?? entity.id}`
+        highlight.style.cssText = `position:absolute;box-sizing:border-box;border:${role === 'before' ? '4px dashed #ff5a52' : `2px solid ${role === 'after' ? '#3d8bff' : '#06b6d4'}`}`
+        overlay.appendChild(highlight)
+      }
+      const updateRoutes = routes.length ? drawNodeRoutePreview(overlay, routes) : undefined
+      const routeIds = new Set(routes.map(route => route.id))
+      const baseRouteIds = new Set([...paintedNodes.current.values()].flatMap(annotations => annotations.flatMap(annotation => {
+        const node = annotation.extensions?.hazopNode as { entityId?: string } | undefined
+        return node?.entityId && routeIds.has(node.entityId) ? [annotation.id] : []
+      })))
+      const restoreRoutes = baseRouteIds.size ? hideOriginalNodeRoutes(baseRouteIds) : undefined
+      const routePoints = routes.flatMap(route => route.points)
+      const anchors = boxed.filter(({entity}) => nodePreview?.anchors?.includes(entity.id))
+      const anchorPoints = routePoints.length ? routePoints : (anchors.length ? anchors : boxed).map(({entity}) => entity.bbox!)
+      // The change label: one line per old (red, struck through) or new (blue) value. textContent only: the text is model output.
+      let labelBox: HTMLElement | undefined
+      if (nodePreview?.reason) {
+        labelBox = document.createElement('div')
+        labelBox.dataset.nodeChangeCallout = label
+        labelBox.style.cssText = 'position:absolute;pointer-events:auto;max-width:min(360px,95%);background:#fff;color:#182638;border:1px solid #2a78d6;border-radius:6px;padding:6px 8px;box-shadow:0 2px 8px #17243d29;font:12px/1.4 system-ui,sans-serif;overflow-wrap:anywhere'
+        labelBox.textContent = nodePreview.reason
+        overlay.appendChild(labelBox)
+      } else if (lines.length) {
+        labelBox = document.createElement('div')
+        labelBox.dataset.focusLabel = label
+        labelBox.style.cssText = 'position:absolute;pointer-events:auto;max-width:360px;background:#fff;border:1px solid #06b6d4;font:12px system-ui,sans-serif'
+        for (const { role, text } of lines) {
+          const line = document.createElement('div')
+          line.dataset.change = role
+          line.textContent = text
+          line.title = text
+          line.style.cssText = `white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:${role === 'before' ? '#c62828;text-decoration:line-through' : '#1f5fd1'}`
+          labelBox.appendChild(line)
+        }
+        overlay.appendChild(labelBox)
+      }
+      document.body.appendChild(overlay)
+      const updateOverlay = () => {
+        const p = page.getBoundingClientRect(), c = container.getBoundingClientRect()
+        Object.assign(overlay.style, { left: `${c.left}px`, top: `${c.top}px`, width: `${c.width}px`, height: `${c.height}px` })
+        boxed.forEach(({ entity }, i) => {
+          const box = entity.bbox!
+          const child = overlay.children[i] as HTMLElement
+          Object.assign(child.style, { left: `${p.left + page.clientLeft - c.left + box.x * page.clientWidth}px`, top: `${p.top + page.clientTop - c.top + box.y * page.clientHeight}px`, width: `${box.width * page.clientWidth}px`, height: `${box.height * page.clientHeight}px` })
+        })
+        updateRoutes?.(p.left + page.clientLeft - c.left, p.top + page.clientTop - c.top, page.clientWidth, page.clientHeight,
+          pageDims[0]?.width ? page.clientWidth / pageDims[0].width : 1)
+        if (labelBox) { // just above the top-left of the boxes' union, or at the top edge when there is no room
+          const left = Math.min(...anchorPoints.map(point => point.x)), top = Math.min(...anchorPoints.map(point => point.y))
+          const labelLeft = p.left + page.clientLeft - c.left + left * page.clientWidth
+          Object.assign(labelBox.style, { left: `${nodePreview?.reason ? Math.max(4, Math.min(labelLeft, c.width - labelBox.offsetWidth - 4)) : labelLeft}px`, top: `${Math.max(0, p.top + page.clientTop - c.top + top * page.clientHeight - labelBox.offsetHeight - 4)}px` })
+        }
+      }
+      const observer = new ResizeObserver(updateOverlay)
+      observer.observe(page)
+      observer.observe(container)
+      container.addEventListener('scroll', updateOverlay, { passive: true })
+      window.addEventListener('resize', updateOverlay)
+      setFocusOverlayCleanup(() => { observer.disconnect(); container.removeEventListener('scroll', updateOverlay); window.removeEventListener('resize', updateOverlay); restoreRoutes?.(); overlay.remove() })
+      updateOverlay()
+      if (!zoom) return
+      // A question row keeps zooming to its first item; a card fits all of its boxes.
+      const boxes = nodePreview && (routes.length || anchors.length)
+        ? (routes.length ? routePoints.map(({x, y}) => ({x,y,width:0,height:0})) : anchors.map(({entity}) => entity.bbox!))
+        : (fitAll ? boxed : boxed.slice(0, 1)).map(({ entity }) => entity.bbox!)
+      const x = Math.min(...boxes.map((b) => b.x)), y = Math.min(...boxes.map((b) => b.y))
+      zoomViewerTo({ x, y, width: Math.max(...boxes.map((b) => b.x + b.width)) - x, height: Math.max(...boxes.map((b) => b.y + b.height)) - y }, 0)
+    },
+    [review, pageDims],
+  )
+  const handleFocusItem = useCallback(
+    (itemId: string | null) => {
+      const item = itemId ? review?.state.items.find((i) => i.id === itemId) : undefined
+      handleFocusEntities(item ? item.id : null, (item?.entityIds ?? []).map((id) => ({ id, role: 'about' as const })), [], false)
+    },
+    [review, handleFocusEntities],
+  )
+
+  // "Ask about selection": the next rectangle drawn becomes a selection, and is removed.
+  const handleAnnotationAdded = useCallback(
+    (a: Annotation) => {
+      if (!selecting || !review || a.target.geometry.type !== 'rect') return
+      if (a.target.pageIndex !== 0) {
+        addAssistantText('Selection is available on page 1 only; this drawing page cannot yet be matched safely to entities.')
+        syncCanvas(a.id)
+        return
+      }
+      const dims = pageDims[a.target.pageIndex]
+      if (!dims) {
+        addAssistantText('The page size is not known yet, so the selection could not be read. Try again once the nodes are painted.')
+        return
+      }
+      const g = a.target.geometry.rect
+      const rect = { x: g.x / dims.width, y: g.y / dims.height, width: g.width / dims.width, height: g.height / dims.height }
+      setSelection({ ids: entitiesInRect(review.entities.filter(e => (e.pageIndex ?? 0) === 0), rect), rect })
+      syncCanvas(a.id)
+    },
+    [selecting, review, pageDims, addAssistantText, syncCanvas, setSelection],
+  )
+
+  const handleAddComment = useCallback(
+    async (text: string) => {
+      if (!studyId || !selection) return
+      try {
+        await addComment(studyId, text, selection.ids, selection.rect)
+      } catch (err) {
+        addAssistantText(`Couldn't add the question: ${(err as Error).message}`)
+        throw err // the selection prompt shows it too
+      }
+      setSelecting(false)
+      await reloadReview(studyId)
+    },
+    [studyId, selection, addAssistantText, reloadReview, setSelecting],
+  )
 
   const handleNodeStatusChange = useCallback(
     (messageId: string, nodeIndex: number, node: ReviewedNode, status: NodeStatus) => {
@@ -750,6 +1320,9 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
       </>
     )
 
+  const nodeFilter: NodeFilter | null = reviewNode
+    ? { label: nodeName(reviewNode), matches: (ids: string[]) => ids.some((id) => id === reviewNode.nodeId || id === reviewNode.nodeUuid), onClear: () => setReviewNode(null) }
+    : null
   return (
     <>
       {/* onMouseDownCapture, not onClick: it needs to fire before InkLayer's
@@ -796,7 +1369,8 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
             return (
               <Toolbar
                 {...props}
-                onRunPipeline={handleRunPipeline}
+                onRunPipeline={runWorkflow}
+                onRunHarness={handleRunHarness}
                 onOpenPackage={() => setPackageOpen(true)}
                 onOpenBots={() => setBotsOpen(true)}
                 onOpenRecommendations={() => setRecsOpen(true)}
@@ -819,7 +1393,10 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
           // set, is already surfaced here.
           onLoad={() => console.log('[pid-viewer] loaded', fileName)}
           onSave={(annotations) => console.log('[pid-viewer] saved', annotations)}
-          onAnnotationAdded={(a) => console.log('[pid-viewer] annotation added', a)}
+          onAnnotationAdded={(a) => {
+            console.log('[pid-viewer] annotation added', a)
+            handleAnnotationAdded(a)
+          }}
           onAnnotationUpdated={(a) => console.log('[pid-viewer] annotation updated', a)}
           onAnnotationDeleted={(id) => console.log('[pid-viewer] annotation deleted', id)}
           onAnnotationSelected={handleAnnotationClicked}
@@ -839,18 +1416,40 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
             const node = getNodeByKey(mergeMenu.key)
             if (node) openWorksheet(node)
           }}
+          onShowReview={review ? () => { setReviewNode(getNodeByKey(mergeMenu.key) ?? null); setMergeMenu(null) } : undefined}
           onClose={() => setMergeMenu(null)}
         />
       )}
-      <ChatPanel
-        messages={messages}
-        isSending={isBusy}
-        onSend={handleSend}
-        onNodeStatusChange={handleNodeStatusChange}
+      <ReviewSidebar
+        jobId={review?.jobId ?? null}
+        review={review?.state ?? null}
+        entities={review?.entities ?? []}
+        tab={sidebarTab}
+        onTabChange={setSidebarTab}
         collapsed={chatCollapsed}
         onToggleCollapsed={() => setChatCollapsed((c) => !c)}
+        messages={messages}
+        isSending={isBusy}
+        onSendMessage={handleSend}
+        onNodeStatusChange={handleNodeStatusChange}
         onOpenWorksheet={openWorksheet}
         worksheetCounts={worksheetCounts}
+        worksheetFlagged={worksheetFlagged}
+        selecting={selecting}
+        onToggleSelecting={() => setSelecting(!selecting)}
+        selection={selection}
+        onAnswer={handleAnswer}
+        onReuse={handleReuse}
+        onSendAnswers={handleReviewSend}
+        onFocusItem={handleFocusItem}
+        onEditByHand={setManualItem}
+        onAddComment={handleAddComment}
+        onCancelSelection={() => setSelecting(false)}
+        manualItem={manualItem}
+        onCloseManual={() => { setManualItem(null); if (review) void reloadReview(review.jobId) }}
+        onDecide={handleCardDecision}
+        onFocus={handleFocusEntities}
+        nodeFilter={nodeFilter}
       />
       {recsOpen && studyId && (
         <RecommendationsModal
@@ -879,6 +1478,10 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
           allNodes={reviewedNodes}
           focus={worksheetFocus}
           onRowsChanged={handleWorksheetRowsChanged}
+          refreshKey={worksheetVersion}
+          generate={worksheetGeneration.stateOf(worksheetNodeId(worksheetNode))}
+          onGenerate={() => void worksheetGeneration.start(worksheetNodeId(worksheetNode), worksheetNode.nodeUuid)}
+          onClearGenerate={() => worksheetGeneration.clear(worksheetNodeId(worksheetNode))}
           packageMissing={studyPackage ? studyPackage.checklist.missing : null}
           onOpenPackage={() => setPackageOpen(true)}
           readOnly={!canEditWorksheet}
@@ -924,6 +1527,22 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
           rightOffset={chatCollapsed ? 0 : CHAT_WIDTH_PX}
           onClose={() => setBotsOpen(false)}
           onNodesChanged={handleBotNodesChanged}
+        />
+      )}
+      {changedFileToast && (
+        <ActionToast
+          key={changedFileToast}
+          title="Same name, file has changed"
+          text={`${changedFileToast} matches a saved job, but the drawing content is different.`}
+          actionLabel="Start a new run"
+          doneTitle="Done"
+          doneLabel="New run started"
+          onAction={() => {
+            if (!isAdmin || isBusy || !pdfData) return false // the run action would do nothing
+            void onRun()
+            return true
+          }}
+          onClose={() => setChangedFileToast(null)}
         />
       )}
     </>

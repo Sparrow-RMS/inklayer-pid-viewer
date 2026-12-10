@@ -1,22 +1,42 @@
-import { expect, test } from '@playwright/test'
-import { mockAgent } from './mockAgent'
+import { expect, test, type Page } from '@playwright/test'
+import { mockAgent, signInAndOpenDrawing, type Role } from './mockAgent'
+
+async function openDrawing(page: Page, role: Role) {
+  await mockAgent(page, role)
+  await signInAndOpenDrawing(page)
+}
 
 test('dock never scrolls and the node list jumps the chat to that node', async ({ page }) => {
-  await mockAgent(page, 'admin')
-  await page.goto('/login')
-  await page.getByLabel('Email').fill('someone@example.com')
-  await page.getByLabel('Password', { exact: true }).fill('correct-password')
-  await page.getByRole('button', { name: /^Sign in/ }).click()
-  await page.getByRole('button', { name: /P&ID Viewer/ }).click()
-  await page.getByText('plant.pdf').click()
-  await page.getByRole('button', { name: /HAZOP worksheet/ }).waitFor()
+  await openDrawing(page, 'admin')
 
-  // The last button must end before the chat panel starts (nothing hidden behind it, no scrollbar).
+  // The last button must end before the sidebar starts (nothing hidden behind it, no scrollbar).
   const last = await page.getByRole('button', { name: 'Export PDF' }).boundingBox()
-  const chat = await page.locator('.chat-panel').boundingBox()
-  expect(last!.x + last!.width).toBeLessThanOrEqual(chat!.x)
+  const sidebar = await page.getByRole('complementary', { name: 'Sidebar' }).boundingBox()
+  expect(last!.x + last!.width).toBeLessThanOrEqual(sidebar!.x)
 
+  // From another tab, the jump brings the Chat tab back, then scrolls to the node's card.
+  await page.getByRole('tab', { name: /Questions/ }).click()
   await page.getByRole('button', { name: 'Jump to node in chat' }).click()
   await page.getByRole('menuitem').first().click()
+  await expect(page.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
   await expect(page.locator('[data-node-number="1"]')).toBeInViewport()
+})
+
+test('run options menu: harness run is admin only, Esc closes it and gives focus back', async ({ page }) => {
+  await openDrawing(page, 'admin')
+  const options = page.getByRole('button', { name: 'Run options' })
+  await options.click()
+  await expect(page.getByRole('menuitem', { name: /Workflow/ })).toBeEnabled()
+  await expect(page.getByRole('menuitem', { name: /Harness run \(paid\)/ })).toBeEnabled()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(options).toBeFocused()
+})
+
+test('run options menu: a member sees the harness run disabled with the reason', async ({ page }) => {
+  await openDrawing(page, 'member')
+  await page.getByRole('button', { name: 'Run options' }).click()
+  const harness = page.getByRole('menuitem', { name: /Harness run \(paid\)/ })
+  await expect(harness).toBeDisabled()
+  await expect(harness).toHaveAttribute('title', /can't do this/)
 })

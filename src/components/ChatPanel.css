@@ -53,6 +53,26 @@
   flex-shrink: 0;
 }
 
+/* The sidebar's tab bar sits in the header; the other tabs' panels fill the space under it. */
+.chat-panel-header .ds-tabs {
+  flex: 1;
+  border-bottom: 0;
+}
+
+.chat-panel > .ds-panel {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.chat-panel > .ds-bar {
+  flex-shrink: 0;
+}
+
+.chat-bubble > .ds-btn {
+  display: block;
+  margin-top: 8px;
+}
+
 .chat-panel-icon-btn {
   background: none;
   border: none;
@@ -369,6 +389,13 @@
   color: var(--node-revised);
   background: var(--node-revised-bg);
   border-color: transparent;
+}
+
+.node-badge-review {
+  margin-left: 6px;
+  color: #7a4a00;
+  background: #fff3d6;
+  border-color: #d98e04;
 }
 
 .hazop-sheet {

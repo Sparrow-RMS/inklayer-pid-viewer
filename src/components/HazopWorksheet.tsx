@@ -8,11 +8,15 @@ import {
   addConsequence,
   addRecommendation,
   addSafeguard,
+  attachLegacyRows,
+  clearNeedsReview,
   createDeviations,
+  decideProposal,
   deleteItem,
-  generateWorksheet,
+  dismissNote,
+  getProposals,
+  getUnassignedWorksheet,
   getWorksheet,
-  parameterRank,
   riskOf,
   updateItem,
   worksheetNodeId,
@@ -20,11 +24,17 @@ import {
   type Cause,
   type Consequence,
   type Deviation,
-  type GenerateResult,
   type ItemKind,
+  type Proposal,
 } from '../lib/hazopApi'
+import type { GenerateState } from '../lib/useWorksheetGeneration'
 import { DENIED, useRole } from '../lib/role'
 import type { ReviewedNode } from './ChatPanel'
+import Icon from './Icon'
+import { Notes, OriginPill } from './worksheet/Cells'
+import Messages from './worksheet/Messages'
+import { ordered } from './worksheet/model'
+import ProposalCard from './worksheet/ProposalCard'
 import { CommentsLayer, Pins, useThreads } from './WorksheetComments'
 import RecommendationAdder, { type RecommendationSuggestion } from './RecommendationAdder'
 import './HazopWorksheet.css'
@@ -36,8 +46,14 @@ export interface HazopWorksheetProps {
   /** Room to leave on the right for the chat panel, in px. */
   rightOffset: number
   onClose: () => void
-  /** Called with the node's deviation count after every load or change. */
-  onRowsChanged: (nodeId: string, count: number) => void
+  /** Called with the node's deviation count and how many need review, after every load or change. */
+  onRowsChanged: (nodeId: string, count: number, flagged: number) => void
+  /** Changes when something outside the worksheet (a review decision, a finished Generate) may have changed the rows. */
+  refreshKey: number
+  /** Generate for this node lives in App, so closing the worksheet does not lose it. */
+  generate?: GenerateState
+  onGenerate: () => void
+  onClearGenerate: () => void
   /** Study-package documents still missing; null while unknown. */
   packageMissing?: string[] | null
   onOpenPackage?: () => void
@@ -121,11 +137,6 @@ function Rating({ value, label, onChange }: { value: number | null; label: strin
   )
 }
 
-/** Deviations in the order the worksheet shows them: grouped by parameter. */
-function ordered(deviations: Deviation[]) {
-  return [...deviations].sort((a, b) => parameterRank(a.parameter) - parameterRank(b.parameter) || a.position - b.position)
-}
-
 /** One table row per consequence (or per cause / deviation that has none yet). */
 interface Row {
   dev: Deviation
@@ -164,15 +175,23 @@ function layout(deviations: Deviation[]): Row[] {
   return rows
 }
 
-export default function HazopWorksheet({ node, studyId, rightOffset, onClose, onRowsChanged, packageMissing, onOpenPackage, readOnly = false, onSendToAgent, agentBusy, allNodes = [], focus = null }: HazopWorksheetProps) {
+export default function HazopWorksheet({ node, studyId, rightOffset, onClose, onRowsChanged, refreshKey, generate, onGenerate, onClearGenerate, packageMissing, onOpenPackage, readOnly = false, onSendToAgent, agentBusy, allNodes = [], focus = null }: HazopWorksheetProps) {
   const { isAdmin } = useRole()
   const nodeId = worksheetNodeId(node)
   const [deviations, setDeviations] = useState<Deviation[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [generating, setGenerating] = useState(false)
-  const [generated, setGenerated] = useState<GenerateResult | null>(null)
+  const [proposals, setProposals] = useState<Proposal[]>([])
+  const [unassigned, setUnassigned] = useState<Deviation[]>([])
+  const [checks, setChecks] = useState(0) // bumped to reload after a proposal decision or "Check again"
+  const latest = useRef<Deviation[]>([]) // the newest list, so a slow request never builds on an older copy
+  const edits = useRef(0) // counts local edits; a GET that started before one is out of date
+  const loadedAt = useRef<string | null>(null) // when the rows on screen were requested: "Mark node reviewed" sends it as seenAt
+  const nodeUuid = node.nodeUuid
+  const generating = generate?.status === 'running'
+  const generated = generate?.result
+  const proposed = (generated?.proposedRows ?? 0) + (generated?.proposedCauses ?? 0)
   // The consequence whose "+ recommendation" box is open, and the drawing's other recommendations it suggests from.
   const [adding, setAdding] = useState<string | null>(null)
   const [drawingDeviations, setDrawingDeviations] = useState<Deviation[] | null>(null)
@@ -197,8 +216,9 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
 
   const commit = useCallback(
     (next: Deviation[]) => {
+      latest.current = next
       setDeviations(next)
-      onRowsChanged(nodeId, next.length)
+      onRowsChanged(nodeId, next.length, next.filter((d) => d.needsReview).length)
     },
     [nodeId, onRowsChanged],
   )
@@ -206,9 +226,12 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
   useEffect(() => {
     if (!studyId) return
     let cancelled = false
-    getWorksheet(studyId, nodeId)
+    const startedAt = new Date().toISOString()
+    const startedEdits = edits.current
+    getWorksheet(studyId, nodeId, nodeUuid)
       .then((loaded) => {
-        if (cancelled) return
+        if (cancelled || edits.current !== startedEdits) return
+        loadedAt.current = startedAt
         commit(loaded)
         setError(null)
       })
@@ -217,7 +240,17 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
     return () => {
       cancelled = true
     }
-  }, [studyId, nodeId, commit])
+  }, [studyId, nodeId, nodeUuid, commit, refreshKey, checks])
+
+  useEffect(() => {
+    if (!studyId) return
+    let cancelled = false
+    getProposals(studyId, nodeId, nodeUuid).then((p) => !cancelled && setProposals(p), () => {}) // older servers have no proposals route
+    getUnassignedWorksheet(studyId).then((r) => !cancelled && setUnassigned(r), () => {})
+    return () => {
+      cancelled = true
+    }
+  }, [studyId, nodeId, nodeUuid, refreshKey, checks])
 
   // Every recommendation of the drawing, fetched the first time a "+ recommendation" box opens.
   useEffect(() => {
@@ -271,11 +304,13 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
     setBusy(true)
     try {
       const result = await action()
-      if (removedDeviation) commit(deviations.filter((d) => d.id !== removedDeviation))
-      else if (Array.isArray(result)) commit([...deviations, ...result])
+      const current = latest.current // read after the await: a reload may have replaced the list meanwhile
+      edits.current++
+      if (removedDeviation) commit(current.filter((d) => d.id !== removedDeviation))
+      else if (Array.isArray(result)) commit([...current, ...result])
       else if (result) {
-        const known = deviations.some((d) => d.id === result.id)
-        commit(known ? deviations.map((d) => (d.id === result.id ? result : d)) : [...deviations, result])
+        const known = current.some((d) => d.id === result.id)
+        commit(known ? current.map((d) => (d.id === result.id ? result : d)) : [...current, result])
       }
       setError(null)
       return true
@@ -297,37 +332,68 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
     return change(async () => {
       await deleteItem(kind, id)
       comments.reload()
-      return (await getWorksheet(studyId!, nodeId)).find((d) => d.id === dev.id)
+      return (await getWorksheet(studyId!, nodeId, nodeUuid)).find((d) => d.id === dev.id)
     })
   }
 
-  /** Step 4: the agent drafts this node's worksheet and adds it. */
-  const generate = async (replace: boolean) => {
-    const threadCount = comments.threads.length
-    if (replace && !window.confirm(`Delete this node's ${deviations.length} deviations and replace them with a new draft?${threadCount ? ` This also deletes ${threadCount} comment thread${threadCount === 1 ? '' : 's'}.` : ''}`)) return
+  const flagged = deviations.filter((d) => d.needsReview)
+
+  /** Clears the flag on the whole node; the server only clears rows flagged at or before what this screen has seen. */
+  const markReviewed = async () => {
+    if (!window.confirm(`Mark all ${flagged.length} flagged deviation${flagged.length === 1 ? '' : 's'} of ${node.label} as reviewed?`)) return
     setBusy(true)
-    setGenerating(true)
-    setGenerated(null)
     try {
-      const result = await generateWorksheet(studyId!, nodeId, replace)
-      commit(result.deviations)
-      comments.reload()
-      setGenerated(result)
+      // seenAt is required by the server: the newest flag time, or (legacy rows have none) when these rows were loaded
+      const seenAt = flagged.map((d) => d.needsReviewAt ?? '').sort().pop() || loadedAt.current || new Date().toISOString()
+      edits.current++
+      commit(await clearNeedsReview(studyId!, nodeId, nodeUuid ?? flagged[0].nodeUuid ?? null, seenAt))
       setError(null)
     } catch (err) {
       setError((err as Error).message)
     } finally {
       setBusy(false)
-      setGenerating(false)
+    }
+  }
+
+  const mine = nodeUuid ? unassigned.filter((d) => d.nodeId === nodeId) : []
+
+  /** The person confirms this node's older rows are its own; the server returns the node's rows with them. */
+  const attachLegacy = async () => {
+    setBusy(true)
+    try {
+      edits.current++
+      commit(await attachLegacyRows(studyId!, nodeId, nodeUuid!, mine.map((d) => d.id)))
+      setUnassigned((rows) => rows.filter((d) => !mine.some((m) => m.id === d.id)))
+      setError(null)
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const decide = async (proposal: Proposal, action: 'accept' | 'reject' | 'undo') => {
+    setBusy(true)
+    try {
+      await decideProposal(proposal.id, action)
+      comments.reload()
+      setError(null)
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setChecks((c) => c + 1) // reload either way: a refused decision usually means the proposal went out of date
+      setBusy(false)
     }
   }
 
   const addDeviation = () =>
-    change(async () => (await createDeviations(studyId!, nodeId, node.label, [{ parameter: 'Flow', guideword: 'NO/LESS', deviation: '', causes: [] }]))[0])
+    change(async () => (await createDeviations(studyId!, nodeId, node.label, [{ parameter: 'Flow', guideword: 'NO/LESS', deviation: '', causes: [] }], nodeUuid))[0])
 
   const consequences = deviations.flatMap((d) => d.causes.flatMap((c) => c.consequences))
   const openRecs = consequences.flatMap((q) => q.recommendations).filter((r) => r.status !== 'closed').length
   const highRisk = consequences.filter((q) => ['high', 'very-high'].includes(riskOf(q)?.band ?? '')).length
+  const waiting = proposals.filter((p) => p.status === 'pending')
+  const decided = proposals.filter((p) => p.status !== 'pending')
 
   return (
     <div className="hazop-ws-backdrop" style={{ right: rightOffset }} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -380,22 +446,22 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
             </button>
           )}
           <button
-            onClick={() => generate(false)}
-            disabled={busy || !studyId || loading || !isAdmin}
+            onClick={onGenerate}
+            disabled={busy || generating || !studyId || loading || !isAdmin}
             title={isAdmin ? "Draft this node's deviations, causes (with their valve / line tags), consequences, safeguards and recommendations from the drawing, the C&E table and the study package. Deviations already here are kept." : DENIED}
           >
             {generating ? 'Generating…' : 'Generate worksheet'}
           </button>
-          {deviations.length > 0 && (
-            <button onClick={() => generate(true)} disabled={busy || !studyId || loading || !isAdmin} title={isAdmin ? "Delete this node's deviations and draft them again" : DENIED}>
-              Replace with new draft
+          {!readOnly && flagged.length > 0 && (
+            <button onClick={markReviewed} disabled={busy || !studyId || loading} title="Clear the needs-review flag on every flagged deviation of this node">
+              Mark node reviewed ({flagged.length})
             </button>
           )}
           <button onClick={() => studyId && downloadWorksheetXlsx(studyId).catch((e) => setError(e.message))} disabled={!studyId} title="Every node of this drawing, one sheet each">
             Export Excel
           </button>
           <span className="hazop-summary">
-            {deviations.length} deviations · {consequences.length} consequences · {openRecs} open recommendations · {highRisk} high risk
+            {deviations.length} deviations · {consequences.length} consequences · {openRecs} open recommendations · {highRisk} high risk{flagged.length > 0 && <> · {flagged.length} need review</>}
           </span>
         </div>
 
@@ -409,26 +475,30 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
           </div>
         )}
         {error && <div className="hazop-error">{error}</div>}
-        {generating && (
-          <div className="hazop-generate-note">
-            Drafting the worksheet for this node from the drawing, the C&E table and the study package. This usually takes 1–3 minutes.
-          </div>
-        )}
-        {generated && (
-          <div className="hazop-generate-note">
-            <div>
-              Added {generated.added} drafted deviation{generated.added === 1 ? '' : 's'}
-              {generated.skipped > 0 && <> ({generated.skipped} already in the worksheet, skipped)</>}. Review every row: severity, likelihood
-              and owners are for the team.
-              <button className="ws-del" onClick={() => setGenerated(null)} aria-label="Dismiss">
-                ×
-              </button>
-            </div>
-            {[...generated.warnings, ...(generated.notes ? [generated.notes] : [])].map((w, i) => (
-              <div key={i} className="hazop-generate-warning">
-                {w}
-              </div>
-            ))}
+        <Messages error={null} generate={generate} proposed={proposed} onClearGenerate={onClearGenerate} onCheckAgain={() => { onClearGenerate(); setChecks((c) => c + 1) }} />
+
+        {(proposals.length > 0 || unassigned.length > 0) && (
+          <div className="ws-panels">
+            {proposals.length > 0 && (
+              <section className="ds-ws-panel" aria-label="Proposed by Generate">
+                <h3 className="ds-ws-h">Proposed by Generate ({waiting.length})</h3>
+                {waiting.map((p) => <ProposalCard key={p.id} proposal={p} deviations={deviations} busy={busy} readOnly={readOnly} onDecide={(action) => decide(p, action)} />)}
+                {decided.length > 0 && (
+                  <details className="ws-decided">
+                    <summary>Decided ({decided.length})</summary>
+                    {decided.map((p) => <ProposalCard key={p.id} proposal={p} deviations={deviations} busy={busy} readOnly={readOnly} onDecide={(action) => decide(p, action)} />)}
+                  </details>
+                )}
+              </section>
+            )}
+            {unassigned.length > 0 && (
+              <details className="ds-ws-panel ws-decided" aria-label="Legacy rows">
+                <summary>{unassigned.length} legacy row{unassigned.length === 1 ? ' needs' : 's need'} an owner</summary>
+                <p>These rows are not attached to this node because their historical owner cannot be proven.</p>
+                <ul className="ds-ws-list">{unassigned.map((row) => <li key={row.id}>{row.nodeLabel || row.nodeId}: {row.parameter} · {row.deviation}</li>)}</ul>
+                {!readOnly && mine.length > 0 && <button className="ds-btn" type="button" onClick={attachLegacy} disabled={busy}>Attach {mine.length} row{mine.length === 1 ? '' : 's'} to this node</button>}
+              </details>
+            )}
           </div>
         )}
 
@@ -497,6 +567,14 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
                           <span className="ws-no">{r.devNo}.</span>
                           <EditableText value={dev.deviation} placeholder="Describe the deviation" onSave={(v) => edit('deviations', dev.id, { deviation: v })} />
                           <Pins anchor={`deviations:${dev.id}`} />
+                          <OriginPill origin={dev.origin} edited={dev.edited} />
+                          {dev.needsReview && (
+                            <span className="ws-flag" title={dev.needsReview}>
+                              <Icon name="warn" />
+                              Needs review
+                            </span>
+                          )}
+                          <Notes notes={dev.notes} busy={busy} readOnly={readOnly} onDismiss={(id) => change(() => dismissNote(id))} />
                           {!readOnly && (
                             <div className="ws-actions">
                               <button onClick={() => change(() => addCause(dev.id))} disabled={busy}>
@@ -517,6 +595,8 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
                             <span className="ws-no">{r.causeNo}.</span>
                             <EditableText value={cause.text} placeholder="Describe the cause" onSave={(v) => edit('causes', cause.id, { text: v })} />
                             <Pins anchor={`causes:${cause.id}`} />
+                            <OriginPill origin={cause.origin} edited={cause.edited} />
+                            <Notes notes={cause.notes} busy={busy} readOnly={readOnly} onDismiss={(id) => change(() => dismissNote(id))} />
                             {!readOnly && (
                               <div className="ws-actions">
                                 <button onClick={() => change(() => addConsequence(cause.id))} disabled={busy}>

@@ -89,6 +89,7 @@ export default function RecentDrawings({ onOpen, opening, openError }: RecentDra
                       {d.updatedAt ? ` · ${formatDate(d.updatedAt)}` : ''}
                     </small>
                   </span>
+                  {d.source === 'harness' && <span className="recent-badge">Harness run</span>}
                   {d.has3dView && <span className="recent-badge">3D</span>}
                   <span className="recent-open">{busy ? <span className="recent-spinner" aria-label="Opening" /> : <Icon name="arrow_forward" />}</span>
                 </button>

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { Box } from '../lib/reviewApi'
 import Icon from './Icon'
 
-/** "Comment on selection": what the last drawn rectangle hit, and a box for the comment. */
+/** "Ask about selection": what the last drawn rectangle hit, and a box for the question. */
 export default function SelectionPrompt({ selection, onAddComment, onCancel }: {
   selection: { ids: string[]; rect: Box } | null
   onAddComment: (text: string) => Promise<void>
@@ -21,8 +21,8 @@ export default function SelectionPrompt({ selection, onAddComment, onCancel }: {
   return (
     <div className="ds-notice ds-field">
       <p className="ds-body">{selection.ids.length} item{selection.ids.length === 1 ? '' : 's'} selected</p>
-      <textarea aria-label="Comment on the selected items" value={text} rows={2} placeholder="What is wrong or missing here?" onChange={(e) => setText(e.target.value)} />
-      {error && <p className="ds-callout" role="alert"><Icon name="warn" />Couldn't add the comment: {error}</p>}
+      <textarea aria-label="Your question about the selected items" value={text} rows={2} placeholder="What is wrong or missing here?" onChange={(e) => setText(e.target.value)} />
+      {error && <p className="ds-callout" role="alert"><Icon name="warn" />Couldn't add the question: {error}</p>}
       <div className="ds-savebar">
         <button
           type="button"
@@ -34,7 +34,7 @@ export default function SelectionPrompt({ selection, onAddComment, onCancel }: {
             onAddComment(text.trim()).catch(e => setError((e as Error).message)).finally(() => setBusy(false))
           }}
         >
-          Add comment
+          Ask
         </button>
         <button type="button" className="ds-btn ds-btn--text" onClick={onCancel}>Cancel</button>
       </div>

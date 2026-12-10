@@ -36,13 +36,22 @@ const OTHER_DEVIATION = {
 /** A one-page PDF, enough for pdf.js to open. */
 const PDF = '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R/Size 4>>\n%%EOF'
 
+/** The harness job of `mockAgent(..., { harness: true })`: the review loop and the Recent chip. */
+const HJOB = 'plant-0123456789ab-h1'
+const HNODES = { pages: [{ pageIndex: 0, nodes: [{ id: 'h1', nodeUuid: 'hu1', label: 'Harness node', description: 'From a harness run', categories: [], entityIds: [], bbox: { x: 0.1, y: 0.1, width: 0.3, height: 0.2 }, routes: [] }] }] }
+const hQuestion = { id: 'q1', source: 'fixture', kind: 'identity', question: 'What is the tag of the vessel?', whyItMatters: 'The worksheet names it.', assumedMeanwhile: 'Unnamed.', entityIds: [], nodeIds: ['h1'], interlockRefs: [], located: false, purpose: 'needed', effect: '', scope: null }
+const hItem = { id: 'i1', kind: 'question', questionId: 'q1', text: hQuestion.question, answer: '', dontKnow: false, entityIds: [], nodeIds: ['h1'], area: null, tries: 0, status: 'draft', updatedBy: null, updatedAt: null }
+const hCard = { id: 'c1', batchId: 'b1', itemId: 'i1', status: 'pending', findings: [], warnings: [], pipelineIds: [], decidedBy: null, decidedAt: null,
+  change: { id: 'c1', type: 'set_tag', itemId: 'i1', reason: 'The answer names it', target: { entityId: 'e1' }, value: { tag: 'TK-01' } } }
+const noRows = { entities: [], nodes: [], interlocks: [] }
+
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
 
 /**
  * Answers every /agent call from memory. `calls` records "METHOD /path" so a spec can check
  * that a role never sent a request its role can't make.
  */
-export async function mockAgent(page: Page, role: Role, threads: MockThread[] = []) {
+export async function mockAgent(page: Page, role: Role, threads: MockThread[] = [], { harness = false } = {}) {
   // What /agent/auth/me answers with: a spec changes `current.role` to play an admin changing someone's role.
   const current = { role }
   const userOf = (r: Role) => ({ id: `u-${r}`, email: `${r}@example.com`, name: `Test ${r}`, role: r })
@@ -51,6 +60,7 @@ export async function mockAgent(page: Page, role: Role, threads: MockThread[] = 
   const chatMessages: string[] = []
   const chatDisplays: (string | undefined)[] = []
   let seq = 0
+  const review = { questions: [hQuestion], items: [{ ...hItem }], batches: [] as unknown[], cards: [{ ...hCard }], log: [], effectiveNodes: HNODES, nodeIds: {}, openCount: 1, answeredCount: 0, recordedCount: 0 }
   const invitations: { id: string; email: string; role: string; expiresAt: string; createdAt: string }[] = []
   await page.route('**/agent/**', (route) => {
     const request = route.request()
@@ -90,9 +100,40 @@ export async function mockAgent(page: Page, role: Role, threads: MockThread[] = 
       chatDisplays.push(sent.display)
       return route.fulfill({ status: 200, contentType: 'application/x-ndjson', body: '{"type":"message","text":"Noted."}\n' })
     }
+    if (path === '/agent/jobs/match' && request.method() === 'POST') return json(route, { exact: null, content: null, sameName: [] })
+    if (path === '/agent/harness/run' && request.method() === 'POST') {
+      const body = [{ type: 'started', runId: 'run-1' }, { type: 'result', jobId: HJOB, message: 'Harness complete' }]
+      return route.fulfill({ status: 200, contentType: 'application/x-ndjson', body: body.map((e) => JSON.stringify(e)).join('\n') + '\n' })
+    }
+    if (path.startsWith('/agent/harness/runs/')) return json(route, { runId: 'run-1', status: 'done', startedAt: '2026-01-01T00:00:00Z', elapsedS: 1, costUsd: 0, message: 'Harness complete', jobId: HJOB })
+    if (harness && path.startsWith(`/agent/jobs/${HJOB}/`)) {
+      const rest = path.slice(`/agent/jobs/${HJOB}`.length)
+      const card = rest.match(/^\/review\/cards\/c1\/(accept|reject|undo|preview)$/)
+      if (rest === '/source.pdf') return route.fulfill({ status: 200, contentType: 'application/pdf', body: PDF })
+      if (rest === '/nodes') return json(route, { jobId: HJOB, fileName: 'harness.pdf', consolidated: false, document: HNODES, validation: [] })
+      if (rest === '/review') return json(route, review)
+      if (rest === '/entities') return json(route, [])
+      if (rest === '/review/estimate') return json(route, { tokens: 0, usd: 0, items: [] })
+      if (rest === '/review/items/i1' && request.method() === 'PUT') {
+        const { answer, dontKnow } = request.postDataJSON()
+        return json(route, Object.assign(review.items[0], { answer, dontKnow: !!dontKnow }))
+      }
+      if (rest === '/review/send') {
+        const batch = { id: 'b2', itemIds: ['i1'], status: 'done', startedAt: '', endedAt: null, model: null, usage: null, costUsd: null, error: null, cardIds: [], dropped: [] }
+        return route.fulfill({ status: 200, contentType: 'application/x-ndjson', body: JSON.stringify({ type: 'done', batch, cards: [] }) + '\n' })
+      }
+      if (card?.[1] === 'preview') return json(route, { before: noRows, after: noRows })
+      if (card) {
+        review.cards[0].status = { accept: 'accepted', reject: 'rejected', undo: 'pending' }[card[1] as 'accept' | 'reject' | 'undo']
+        return json(route, { cards: review.cards, effectiveNodes: HNODES, stale: [] })
+      }
+    }
     if (path === '/agent/auth/me') return json(route, { user: userOf(current.role) })
     if (path.startsWith('/agent/plant-scene/')) return json(route, { jobId: JOB, forms: null, formsStale: false, pages: [] })
-    if (path === '/agent/jobs') return json(route, [{ jobId: JOB, fileName: 'plant.pdf', updatedAt: null, pages: 1, nodes: 1, consolidated: false, deviations: 1, nodesWithWorksheet: 1, has3dView: true }])
+    if (path === '/agent/jobs') {
+      const plant = { jobId: JOB, fileName: 'plant.pdf', updatedAt: null, pages: 1, nodes: 1, consolidated: false, deviations: 1, nodesWithWorksheet: 1, has3dView: true, source: null }
+      return json(route, harness ? [plant, { ...plant, jobId: HJOB, fileName: 'harness.pdf', deviations: 0, nodesWithWorksheet: 0, has3dView: false, source: 'harness' }] : [plant])
+    }
     if (path === `/agent/jobs/${JOB}/source.pdf`) return route.fulfill({ status: 200, contentType: 'application/pdf', body: PDF })
     if (path === `/agent/jobs/${JOB}/nodes`) return json(route, { jobId: JOB, fileName: 'plant.pdf', consolidated: false, document: NODES, validation: [] })
     if (path === '/agent/hazop/consequences/q1/recommendations' && request.method() === 'POST') {
@@ -100,11 +141,12 @@ export async function mockAgent(page: Page, role: Role, threads: MockThread[] = 
       const q = DEVIATION.causes[0].consequences[0]
       return json(route, { ...DEVIATION, causes: [{ ...DEVIATION.causes[0], consequences: [{ ...q, recommendations: [...q.recommendations, { id: 'r-new', text, owner, status: 'open' }] }] }] }, 201)
     }
+    if (path.endsWith('/worksheet/unassigned') || path.endsWith('/proposals')) return json(route, [])
     if (path.endsWith('/worksheet')) {
       const nodeId = new URL(request.url()).searchParams.get('nodeId')
       return json(route, [DEVIATION, OTHER_DEVIATION].filter((d) => !nodeId || d.nodeId === nodeId))
     }
-    if (path.endsWith('/summary')) return json(route, { n1: 1 })
+    if (path.endsWith('/summary')) return json(route, new URL(request.url()).searchParams.has('needsReview') ? {} : { n1: 1 })
     if (path.endsWith('/package')) return json(route, { studyId: JOB, documentTypes: [{ id: 'pfd', name: 'PFD', why: 'Process flow' }], documents: [{ id: 'doc1', studyId: JOB, docType: 'pfd', fileName: 'pfd.pdf', contentType: 'application/pdf', size: 10, note: '', uploadedAt: '2026-01-01T00:00:00Z' }], checklist: { items: [{ id: 'pfd', name: 'PFD', why: 'Process flow', status: 'provided', fromDrawing: null, documentIds: ['doc1'] }], provided: 1, partial: 0, missing: [], total: 1, ready: true } })
     if (path === '/agent/bots') return json(route, { bots: [{ id: 'b1', name: 'Fire Safety', title: 'Fire', kind: 'built-in', enabled: true, hasAuthorization: false }], drawingTools: [], contributions: [] })
     if (path === '/agent/mcp-servers') return json(route, [])
@@ -127,6 +169,15 @@ export async function mockAgent(page: Page, role: Role, threads: MockThread[] = 
     return json(route, { detail: 'not mocked' }, 404)
   })
   return { user, calls, current, threads, chatMessages, chatDisplays }
+}
+
+/** Starts a page already signed in as `role`, as the login page leaves it (src/lib/agentClient.ts keys). */
+export async function seedSession(page: Page, role: Role) {
+  const user = { id: `u-${role}`, email: `${role}@example.com`, name: `Test ${role}`, role }
+  await page.addInitScript(([token, stored]) => {
+    localStorage.setItem('inklayer.session', token)
+    localStorage.setItem('inklayer.user', stored)
+  }, [`token-${role}`, JSON.stringify(user)])
 }
 
 /** Signs in through the login page, then opens the viewer's saved drawing. */

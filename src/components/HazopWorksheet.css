@@ -314,27 +314,6 @@
   color: inherit;
 }
 
-.hazop-generate-note {
-  margin: 10px 16px 0;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: var(--ws-subtle);
-  border: 1px solid var(--ws-border);
-  font-size: 13px;
-}
-
-.hazop-generate-note > div:first-child {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  justify-content: space-between;
-}
-
-.hazop-generate-warning {
-  margin-top: 4px;
-  color: var(--risk-medium-text);
-}
-
 /* ── hierarchical worksheet ─────────────────────────────────────── */
 .ws-grid {
   min-width: 1240px;
@@ -505,3 +484,65 @@
 /* "Show in worksheet": the target's outline glows, then fades back (the class is removed after 3 s). */
 .hazop-table [data-anchor] { transition: box-shadow 0.8s; }
 .hazop-table [data-anchor].ws-focus { box-shadow: 0 0 0 2px var(--ws-accent), 0 0 10px 3px color-mix(in srgb, var(--ws-accent) 45%, transparent); z-index: 1; }
+
+/* ── Q4: needs-review flag, proposals, legacy rows ──────────────── */
+.ws-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--risk-medium);
+  color: var(--risk-medium-text);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.ws-flag svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Panels sit outside the scroller (.hazop-table-wrap) so comment anchors and scroll offsets stay untouched. */
+.ws-panels {
+  flex-shrink: 0;
+  max-height: 40%;
+  overflow: auto;
+  border-bottom: 1px solid var(--ws-border);
+}
+
+.ws-decided > summary {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  cursor: pointer;
+}
+
+.hazop-ws button:focus-visible,
+.ws-decided > summary:focus-visible {
+  outline: 2px solid var(--ws-accent);
+  outline-offset: 2px;
+}
+
+/* Review-card buttons come from the design system; the compact worksheet button rule would otherwise flatten them. */
+.hazop-ws .ds-btn {
+  min-height: 40px;
+  padding: 0 12px;
+}
+
+.hazop-ws .ds-btn--icon {
+  min-width: 40px;
+  padding: 0;
+}
+
+.hazop-ws .ds-btn--primary {
+  background: var(--ws-accent);
+  border-color: var(--ws-accent);
+  color: var(--ws-accent-text);
+}
+
+.hazop-ws .ds-btn--text {
+  border-color: transparent;
+  color: var(--ws-accent);
+}
