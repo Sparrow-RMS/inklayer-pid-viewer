@@ -39,6 +39,7 @@ const TOOLBAR_LEADING_PX = 120
 // own layout math needs a concrete size up front, so this can't be handed to
 // it as a flex/percentage size — see the layoutStyle comment below.
 const CHAT_WIDTH_PX = 360
+const NO_CREDITS = 'OpenAI has no credits left on this key. Add credits (platform.openai.com/settings/organization/billing), then run again; the harness run so far was paid for.'
 
 // "N3 Feed line"; pipeline labels already start with their number.
 const nodeName = (n?: ReviewedNode) => (!n ? 'Node' : /^N\d+/.test(n.label) ? n.label : `N${n.nodeNumber} ${n.label}`)
@@ -585,6 +586,14 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     setMessages((prev) => [...prev, { id: makeMessageId(), role: 'assistant', kind: 'text', text, ...(action && { action }) }])
   }, [])
 
+  // A failure reads as an alert; an out-of-credits one gets a friendly line first, with the raw message folded under it.
+  const addAssistantError = useCallback((text: string, action?: { label: string; onClick: () => void }) => {
+    const noCredits = /insufficient_quota|credit_balance_exhausted|429[\s\S]*no credits/i.test(text)
+    setMessages((prev) => [...prev, {
+      id: makeMessageId(), role: 'assistant', kind: 'text', tone: 'error', text: noCredits ? NO_CREDITS : text, ...(noCredits && { detail: text }), ...(action && { action }),
+    }])
+  }, [])
+
   // Paints a step3.json / step3-consolidated.json document: one card and one
   // set of shapes per node. Every node's bbox/routes are already normalized
   // page fractions computed from step 1's real entity geometry, so nothing
@@ -835,16 +844,23 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     const gone = () => pdfSessionRef.current !== session // another file was opened: the run goes on, just don't paint it
     const pdfId = await studyIdFor(fileName, pdfData)
     remember(`workflowChosen:${pdfId}`, null)
-    addAssistantText('Starting the harness run…')
-    let lastPost = Date.now()
+    const thinkingId = makeMessageId() // one block for the whole run, updated in place
+    const setThinking = (update: (m: Extract<ChatMessage, { kind: 'thinking' }>) => Partial<Extract<ChatMessage, { kind: 'thinking' }>>) =>
+      setMessages((prev) => prev.map((m) => (m.id === thinkingId && m.kind === 'thinking' ? { ...m, ...update(m) } : m)))
+    setMessages((prev) => [...prev, { id: thinkingId, role: 'assistant', kind: 'thinking', lines: [], done: false }])
+    let steps = 0
+    let last = { elapsedS: 0, costUsd: 0 }
     let ended = false
+    let failed = false
     try {
       await runHarness(pdfData.slice(0), fileName, (event) => {
         if (event.type === 'started') remember(`harnessRun:${pdfId}`, event.runId)
         else if (event.type === 'progress') {
-          if (gone() || Date.now() - lastPost < 5000) return
-          lastPost = Date.now()
-          addAssistantText(`Harness: ${event.message.trim()} (${formatElapsed(event.elapsedS)}, $${event.costUsd.toFixed(2)})`)
+          if (gone()) return
+          steps++
+          last = { elapsedS: event.elapsedS, costUsd: event.costUsd }
+          const line = `${event.message.trim()} (${formatElapsed(event.elapsedS)}, $${event.costUsd.toFixed(2)})`
+          setThinking((m) => ({ lines: [...m.lines, line].slice(-200) }))
         } else if (event.type === 'result') {
           ended = true
           void harnessEnded(pdfId, event.jobId, event.message, gone)
@@ -852,14 +868,15 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
           ended = true
           remember(`harnessRun:${pdfId}`, null)
           if (gone()) return
-          addAssistantText(event.message)
+          failed = true
+          addAssistantError(event.message)
           if (event.offerWorkflow)
             addAssistantText('The normal pipeline can run on this drawing instead.', { label: 'Run Workflow instead', onClick: () => void runWorkflowRef.current() })
         }
       })
       if (!ended && !gone()) {
         if (!recall(`harnessRun:${pdfId}`)) // the stream dropped before `started`: there is no run id to poll
-          addAssistantText('Lost the connection before the harness run reported in, so it can not be followed from here. It may still be running on the server: check the agent server, and wait before starting another run (a second run is paid again).')
+          addAssistantError('Lost the connection before the harness run reported in, so it can not be followed from here. It may still be running on the server: check the agent server, and wait before starting another run (a second run is paid again).')
         else {
           addAssistantText('Lost the harness progress stream. Checking on the run…')
           await openedRef.current.reattachHarness(pdfId, gone, { on: false }) // via the ref: reattachHarness is defined below
@@ -868,12 +885,14 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     } catch (err) {
       if (!gone()) {
         const status = (err as { status?: number }).status
-        addAssistantText(status ? `The harness didn't start: ${(err as Error).message}` : `The harness isn't reachable: ${(err as Error).message}`)
+        failed = true
+        addAssistantError(status ? `The harness didn't start: ${(err as Error).message}` : `The harness isn't reachable: ${(err as Error).message}`)
       }
     } finally {
+      setThinking(() => ({ done: true, summary: `${failed ? 'Stopped after' : 'Worked for'} ${formatElapsed(last.elapsedS)}, $${last.costUsd.toFixed(2)} · ${steps} step${steps === 1 ? '' : 's'}` }))
       if (!gone()) setIsBusy(false) // a newer drawing owns the busy flag now
     }
-  }, [pdfData, fileName, isBusy, addAssistantText, harnessEnded])
+  }, [pdfData, fileName, isBusy, addAssistantText, addAssistantError, harnessEnded])
 
   const onRun = mode === 'harness' ? handleRunHarness : runWorkflow
 

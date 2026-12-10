@@ -392,3 +392,95 @@
   color: var(--ds-disabled);
   cursor: not-allowed;
 }
+
+/* A harness run's progress: one folding block, muted, latest line in the summary. */
+.chat-thinking {
+  align-self: stretch;
+  color: var(--ds-muted);
+  font-size: var(--ds-fs-meta);
+}
+
+.chat-thinking summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.chat-thinking summary::-webkit-details-marker {
+  display: none;
+}
+
+.chat-thinking summary > span:not(.chat-thinking-dot) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-thinking summary:focus-visible {
+  outline: 2px solid var(--ds-accent);
+  outline-offset: 2px;
+}
+
+.chat-thinking-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ds-accent);
+  animation: chat-thinking-pulse 1.2s infinite ease-in-out;
+}
+
+@keyframes chat-thinking-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-thinking-dot {
+    animation: none;
+  }
+}
+
+.chat-thinking pre,
+.chat-error-detail pre {
+  margin: 4px 0 0;
+  font-family: var(--ds-mono);
+  font-size: var(--ds-fs-meta);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.chat-thinking pre {
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+/* A failure: an alert, not a conversation bubble. */
+.chat-bubble-error {
+  background: var(--ds-rejected-f);
+  border-color: transparent;
+  color: var(--ds-rejected-t);
+  user-select: text;
+}
+
+.chat-bubble-error > .ds-icon {
+  margin-right: 6px;
+}
+
+.chat-error-detail {
+  margin-top: 8px;
+  font-size: var(--ds-fs-meta);
+}
+
+.chat-error-detail summary {
+  cursor: pointer;
+}

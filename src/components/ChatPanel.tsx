@@ -147,7 +147,9 @@ export type NodeStatus = 'pending' | 'accepted' | 'rejected'
 export type ReviewedNode = ProposedNode & { status: NodeStatus; colorIndex: number; nodeNumber: number; mergedInto?: number }
 
 export type ChatMessage =
-  | { id: string; role: 'user' | 'assistant'; kind: 'text'; text: string; /** Set for a worksheet comment: shown as this line, the full text folded under it. */ display?: string; /** A button under the message (admins only). */ action?: { label: string; onClick: () => void } }
+  | { id: string; role: 'user' | 'assistant'; kind: 'text'; text: string; /** Set for a worksheet comment: shown as this line, the full text folded under it. */ display?: string; /** A button under the message (admins only). */ action?: { label: string; onClick: () => void }; /** error: an alert with an icon; detail is the raw message, folded under `text`. */ tone?: 'error'; detail?: string }
+  /** One per harness run: the progress lines fold into it; `summary` replaces the latest line once `done`. */
+  | { id: string; role: 'assistant'; kind: 'thinking'; lines: string[]; done: boolean; summary?: string }
   | { id: string; role: 'assistant'; kind: 'nodes'; nodes: ReviewedNode[] }
 
 export interface ChatPanelProps {
@@ -397,15 +399,38 @@ export default function ChatPanel({
               </div>
             )
           }
+          if (m.kind === 'thinking') {
+            const latest = m.lines[m.lines.length - 1]
+            return (
+              <details key={m.id} className="chat-thinking">
+                <summary>
+                  {!m.done && <span className="chat-thinking-dot" aria-hidden="true" />}
+                  <span>{m.done ? m.summary : latest ? `Thinking · ${latest}` : 'Starting the harness run…'}</span>
+                </summary>
+                <pre>{m.lines.join('\n')}</pre>
+              </details>
+            )
+          }
           return (
-            <div key={m.id} className={`chat-bubble chat-bubble-${m.role}${m.display ? ' chat-bubble-folded' : ''}`}>
+            <div key={m.id} role={m.tone === 'error' ? 'alert' : undefined} className={`chat-bubble chat-bubble-${m.role}${m.tone === 'error' ? ' chat-bubble-error' : ''}${m.display ? ' chat-bubble-folded' : ''}`}>
               {m.display ? (
                 <details>
                   <summary>{m.display}</summary>
                   <pre>{m.text}</pre>
                 </details>
+              ) : m.tone === 'error' ? (
+                <>
+                  <Icon name="warn" />
+                  <span>{m.text}</span>
+                </>
               ) : (
                 m.text
+              )}
+              {m.detail && (
+                <details className="chat-error-detail">
+                  <summary>Details</summary>
+                  <pre>{m.detail}</pre>
+                </details>
               )}
               {m.action && (
                 <button type="button" className="ds-btn" onClick={m.action.onClick} disabled={!isAdmin || isSending} title={isAdmin ? undefined : DENIED}>

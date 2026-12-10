@@ -51,7 +51,7 @@ const json = (route: Route, body: unknown, status = 200) => route.fulfill({ stat
  * Answers every /agent call from memory. `calls` records "METHOD /path" so a spec can check
  * that a role never sent a request its role can't make.
  */
-export async function mockAgent(page: Page, role: Role, threads: MockThread[] = [], { harness = false, cardStatus = 'pending', itemStatus = 'draft' } = {}) {
+export async function mockAgent(page: Page, role: Role, threads: MockThread[] = [], { harness = false, cardStatus = 'pending', itemStatus = 'draft', harnessEvents }: { harness?: boolean; cardStatus?: string; itemStatus?: string; /** What POST /harness/run streams, instead of started + result; with no result or error the run stays 'running' for the poll. */ harnessEvents?: object[] } = {}) {
   // What /agent/auth/me answers with: a spec changes `current.role` to play an admin changing someone's role.
   const current = { role }
   const userOf = (r: Role) => ({ id: `u-${r}`, email: `${r}@example.com`, name: `Test ${r}`, role: r })
@@ -102,10 +102,10 @@ export async function mockAgent(page: Page, role: Role, threads: MockThread[] = 
     }
     if (path === '/agent/jobs/match' && request.method() === 'POST') return json(route, { exact: null, content: null, sameName: [] })
     if (path === '/agent/harness/run' && request.method() === 'POST') {
-      const body = [{ type: 'started', runId: 'run-1' }, { type: 'result', jobId: HJOB, message: 'Harness complete' }]
+      const body = harnessEvents ?? [{ type: 'started', runId: 'run-1' }, { type: 'result', jobId: HJOB, message: 'Harness complete' }]
       return route.fulfill({ status: 200, contentType: 'application/x-ndjson', body: body.map((e) => JSON.stringify(e)).join('\n') + '\n' })
     }
-    if (path.startsWith('/agent/harness/runs/')) return json(route, { runId: 'run-1', status: 'done', startedAt: '2026-01-01T00:00:00Z', elapsedS: 1, costUsd: 0, message: 'Harness complete', jobId: HJOB })
+    if (path.startsWith('/agent/harness/runs/')) return json(route, { runId: 'run-1', status: harnessEvents && !harnessEvents.some((e) => ['result', 'error'].includes((e as { type: string }).type)) ? 'running' : 'done', startedAt: '2026-01-01T00:00:00Z', elapsedS: 1, costUsd: 0, message: 'Harness complete', jobId: HJOB })
     if (harness && path.startsWith(`/agent/jobs/${HJOB}/`)) {
       const rest = path.slice(`/agent/jobs/${HJOB}`.length)
       const card = rest.match(/^\/review\/cards\/c1\/(accept|reject|undo|preview)$/)
