@@ -53,7 +53,8 @@ LANE_TOL = 1.0       # pt sideways two collinear pieces may sit and still be one
 TOUCH = 2.5          # pt: end-to-run or end-to-symbol contact
 NOZZLE_REACH = 8.0   # pt: a pipe end or valve this close to equipment is on its nozzle (stub + flange)
 MIN_RUN = 12.0       # pt: shorter runs are symbol detail, not pipe
-PIECE_MIN = 3.0      # pt: a shorter stroke is lettering or symbol detail; it never joins a run
+PIECE_MIN = 3.0      # pt: a shorter stroke is lettering or symbol detail; it never joins a run...
+CROWD_REACH = 10.0   # pt: ...unless it is on a vessel with no other short stroke or diagonal this close
 DASH_GAPS = 4        # a run broken this many times...
 DASH_DENSITY = 2.5   # ...at more than this many gaps per 100 pt is a dash-dot line
 HATCH_REACH = 20.0   # pt: diagonal hatching this close to a run makes it a wall
@@ -645,8 +646,18 @@ def build_network(page_index, W, H, straight, diagonals, triangles, entities, te
         mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
         return any(_in_poly(mid, poly) and _in_poly(a, poly) and _in_poly(b, poly) for poly in shell_polys.values())
     pipe_widths = PIPE_WIDTHS if any(s['w'] > WIDTH_TOL for s in straight) else HAIRLINE_WIDTHS
+    # A stroke under PIECE_MIN is lettering or symbol detail, except a lone one on a
+    # vessel's box (a nozzle stub): lettering always has other short strokes close by.
+    vessels = [padded(e, NOZZLE_REACH) for e in entities if e['category'] == 'equipment']
+    mid = lambda s: ((s['lo'] + s['hi']) / 2, s['c']) if s['o'] == 'H' else (s['c'], (s['lo'] + s['hi']) / 2)
+    crowd = [mid(s) for s in straight if s['hi'] - s['lo'] < PIECE_MIN] + [(x, y) for x, y, _ in diagonals]
+    def long_enough(s):
+        if s['hi'] - s['lo'] >= PIECE_MIN:
+            return True
+        return (any(_in_box(p, bx) for p in _run_points(s) for bx in vessels)
+                and sum(math.dist(mid(s), q) <= CROWD_REACH for q in crowd) <= 1)  # <= 1: the stroke counts itself
     keep = [s for s in straight
-            if any(abs(s['w'] - w) <= WIDTH_TOL for w in pipe_widths) and not s.get('symbol') and s['hi'] - s['lo'] >= PIECE_MIN
+            if any(abs(s['w'] - w) <= WIDTH_TOL for w in pipe_widths) and not s.get('symbol') and long_enough(s)
             and _seg_inside(s, frame) and not any(_seg_inside(s, bx) for _, bx in bodies) and not in_shell(s)
             and not any(_seg_inside(s, bx) for bx in tables)]
     keep += [s for s in _arrow_axes(triangles) if _seg_inside(s, frame)]

@@ -324,3 +324,29 @@ def test_a_stub_shorter_than_the_snap_distance_is_a_dead_end_not_a_crash():
 
     net = build_network(0, W, H, straight, [], triangles, [tank], [], [])
     assert net['spans']  # traced, with the stub as a span of its own
+
+
+def test_a_short_stroke_on_a_vessel_with_other_short_marks_close_by_is_lettering_not_a_stub():
+    # The sheet of the test above, plus two more short strokes within 10 pt of the stub: now it is
+    # lettering or a dash line, which PIECE_MIN drops even though it reaches the tank's box.
+    W, H = 1684.0, 1191.0
+
+    def stroke(o, c, lo, hi):
+        return {'o': o, 'c': c, 'lo': lo, 'hi': hi, 'w': 0.72, 'red': False, 'symbol': False, 'path': None}
+
+    straight = [
+        stroke('V', 945.76, 390.52, 391.72),
+        stroke('V', 945.76, 392.92, 394.12),
+        stroke('V', 947.56, 1064.56, 1069.36),
+        stroke('V', 948.16, 265.48, 268.48),
+        stroke('V', 946.72, 276.16, 280.72),
+        stroke('H', 279.16, 948.52, 950.80),
+        stroke('H', 281.0, 951.5, 953.8),
+        stroke('V', 955.0, 277.0, 279.3),
+    ]
+    triangles = [{'pts': [(946.60, 597.64), (943.84, 597.64), (945.16, 605.80)], 'filled': True}]
+    box = {'x': 0.5682, 'y': 0.19712, 'width': 0.0615867, 'height': 0.0336}
+    tank = {'id': 'eq-1', 'category': 'equipment', 'tag': 'T-1113', 'type': 'dosing tank', 'bbox': box, 'symbolBbox': box, 'attributes': []}
+
+    net = build_network(0, W, H, straight, [], triangles, [tank], [], [])
+    assert not net['spans']
