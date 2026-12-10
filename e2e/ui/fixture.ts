@@ -31,7 +31,7 @@ function reviewState(n: number, nodeDocument: unknown) {
 }
 
 /** The in-memory server. `server.generate` picks what Generate answers (it proposes one row by default). */
-export function stubServer(initial: Dev[], questions = 4, extra: { node?: typeof NODE; moveCard?: boolean; otherNode?: boolean; unassigned?: Dev[]; missing?: string[]; role?: Role } = {}) {
+export function stubServer(initial: Dev[], questions = 4, extra: { node?: typeof NODE; moveCard?: boolean; otherNode?: boolean; unassigned?: Dev[]; missing?: string[]; role?: Role; recent?: boolean } = {}) {
   const server = {
     devs: initial,
     unassigned: extra.unassigned ?? [],
@@ -90,7 +90,10 @@ export function stubServer(initial: Dev[], questions = 4, extra: { node?: typeof
     }
     if (p.endsWith('/review/preview')) return route.fulfill({ json: { findings: [{ severity: 'warning', text: 'Both change the tag of the same vessel.' }] } })
     if (p === '/agent/auth/me') return route.fulfill({ json: { user: userOf(extra.role ?? 'admin') } })
-    if (p === '/agent/jobs') return route.fulfill({ json: [] })
+    // `recent`: the job is in the Recent list and opens from it, for roles that cannot upload or run the harness.
+    if (p === '/agent/jobs') return route.fulfill({ json: extra.recent ? [{ jobId: JOB, fileName: 'feed.pdf', updatedAt: null, pages: 1, nodes: 1, consolidated: false, deviations: 2, nodesWithWorksheet: 1, has3dView: false, source: 'harness' }] : [] })
+    if (extra.recent && p === `/agent/jobs/${JOB}/source.pdf`) return route.fulfill({ contentType: 'application/pdf', body: fs.readFileSync(PDF) })
+    if (extra.recent && p === `/agent/jobs/${JOB}/nodes`) return route.fulfill({ json: { jobId: JOB, fileName: 'feed.pdf', consolidated: false, document: nodeDocument, validation: [] } })
     if (p.endsWith('/comments') && method === 'GET') return route.fulfill({ json: { threads: [] } })
     if (p === '/agent/harness/run') return route.fulfill({ contentType: 'application/x-ndjson', body: JSON.stringify({ type: 'result', jobId: JOB, message: 'Harness complete' }) + '\n' })
     if (p.endsWith('/review')) return route.fulfill({ json: review })
@@ -188,14 +191,17 @@ export async function runHarness(page: Page) {
 }
 
 /** Opens the viewer on a harness job whose only node is "Feed line": drawing open, harness run done, review loaded, nodes painted. */
-export async function openJob(page: Page, opts: { devs?: Dev[]; questions?: number; fileName?: string; node?: typeof NODE; moveCard?: boolean; otherNode?: boolean; unassigned?: Dev[]; missing?: string[] } = {}): Promise<Stub> {
-  const stub = stubServer(opts.devs ?? [dev('d1'), dev('d2')], opts.questions ?? 4, opts)
-  await seedSession(page, 'admin')
+export async function openJob(page: Page, opts: { devs?: Dev[]; questions?: number; fileName?: string; node?: typeof NODE; moveCard?: boolean; otherNode?: boolean; unassigned?: Dev[]; missing?: string[]; role?: Role } = {}): Promise<Stub> {
+  const role = opts.role ?? 'admin'
+  const stub = stubServer(opts.devs ?? [dev('d1'), dev('d2')], opts.questions ?? 4, { ...opts, recent: role !== 'admin' })
+  await seedSession(page, role)
   await page.route('**/agent/**', stub.handler)
   await page.goto('/viewer', { waitUntil: 'domcontentloaded', timeout: 120000 })
-  await openFile(page, opts.fileName)
+  if (role === 'admin') await openFile(page, opts.fileName)
   const reviewLoaded = page.waitForResponse((r) => r.url().endsWith(`/agent/jobs/${JOB}/review`))
-  await runHarness(page)
+  // Only an admin can upload or start a run: the others open the job from Recent.
+  if (role === 'admin') await runHarness(page)
+  else await page.getByRole('button', { name: /feed\.pdf/ }).click()
   await reviewLoaded
   // The sidebar opens on Questions when the review has items, else on Chat; the node cards sit in the Chat tab.
   await expect(page.getByRole('tab', { name: (opts.questions ?? 4) > 0 ? /^Questions/ : /^Chat$/ })).toHaveAttribute('aria-selected', 'true')

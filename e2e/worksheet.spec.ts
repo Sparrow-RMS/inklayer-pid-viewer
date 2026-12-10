@@ -163,3 +163,65 @@ test('clicking a cause\'s text still opens a comment draft, while clicking Dismi
   await sheet(page).getByText('Cause of d1').click()
   await expect(bubble).toBeVisible() // the text of the cause starts a draft on it
 })
+
+// The Q4 controls by role. A viewer opens the job from Recent (the stub lists it) and sees the worksheet read-only.
+const proposalCard = (id: string, status: string) => ({
+  id, nodeId: 'N1', nodeUuid: 'u1', status, staleReason: null, unchecked: false, decidedBy: null, deletedNearby: [],
+  change: { type: 'add_deviation', target: null, value: { parameter: 'Pressure', guideword: 'HIGH', deviation: `Card ${id}`, causes: [] } },
+})
+const q4Setup = async (page: Page, role: 'viewer' | 'member') => {
+  const server = await openJob(page, { devs: [{ ...flagged('d1'), notes: [note('n1')] }], questions: 0, unassigned: [dev('d5')], role })
+  server.proposals = [proposalCard('p1', 'pending'), proposalCard('p2', 'pending'), proposalCard('p3', 'accepted')]
+  await worksheetButton(page).click()
+  await expect(sheet(page).getByRole('heading', { name: 'Proposed by Generate (2)' })).toBeVisible()
+  await sheet(page).getByText('Decided (1)').click()
+  await sheet(page).getByText(/1 legacy row needs an owner/).click()
+  return server
+}
+
+test('a viewer sees none of the Q4 controls', async ({ page }) => {
+  await q4Setup(page, 'viewer')
+  await expect(sheet(page).getByRole('article', { name: /Card p1/ })).toBeVisible()
+  await expect(sheet(page).getByText('Vent set pressure')).toBeVisible() // the note itself is readable
+  for (const name of [/^Mark node reviewed/, /^Dismiss /, /^Accept proposal/, /^Reject proposal/, /^Undo proposal/, /^Attach \d+ row/])
+    await expect(sheet(page).getByRole('button', { name })).toHaveCount(0)
+})
+
+test('a member can mark reviewed, dismiss a note, decide and undo proposals, and attach legacy rows', async ({ page }) => {
+  const server = await q4Setup(page, 'member')
+  page.once('dialog', (d) => void d.accept())
+  await markReviewed(page, 1).click()
+  await expect(needsReview(page)).toHaveCount(0)
+  await sheet(page).getByRole('button', { name: 'Dismiss Information needed: Vent set pressure' }).click()
+  await expect(sheet(page).getByText('Vent set pressure')).toHaveCount(0)
+  await sheet(page).getByRole('button', { name: /^Accept proposal: Pressure HIGH: Card p1/ }).click()
+  await sheet(page).getByRole('button', { name: /^Reject proposal: Pressure HIGH: Card p2/ }).click()
+  await sheet(page).getByRole('button', { name: /^Undo proposal: Pressure HIGH: Card p3/ }).click()
+  await sheet(page).getByRole('button', { name: 'Attach 1 row to this node' }).click()
+  for (const call of ['POST /agent/hazop/studies/ws-job/nodes/N1/needs-review/clear', 'DELETE /agent/hazop/notes/n1', 'POST /agent/hazop/proposals/p1/accept', 'POST /agent/hazop/proposals/p2/reject', 'POST /agent/hazop/proposals/p3/undo'])
+    expect(server.calls).toContain(call)
+  expect(server.calls.some((c) => c.includes('/attach-legacy'))).toBe(true)
+})
+
+// Generate or a proposal decision reloads the open table; an edit made while that reload is in flight must not drop it.
+test('a row that arrives with a reload still shows when an edit lands during that reload', async ({ page }) => {
+  const server = await open(page, [dev('d1')])
+  server.proposals = [proposalCard('p1', 'pending')]
+  await worksheetButton(page).click()
+  let release!: () => void
+  const held = new Promise<void>((r) => (release = r))
+  await page.route('**/hazop/studies/ws-job/worksheet*', async (route) => {
+    await held // the reload that follows the decision
+    return route.fallback()
+  })
+  await sheet(page).getByRole('button', { name: /^Accept proposal/ }).click() // the stub adds the row d9, then the table reloads (held)
+  await expect.poll(() => server.devs.length).toBe(2)
+  await sheet(page).getByText('Deviation d1').click()
+  await sheet(page).getByLabel('Describe the deviation').fill('Edited meanwhile')
+  await page.keyboard.press('Control+Enter')
+  await expect.poll(() => server.calls.filter((c) => c.startsWith('PATCH')).length).toBe(1)
+  await expect(sheet(page).getByText('Edited meanwhile')).toBeVisible()
+  release()
+  await expect(sheet(page).getByRole('table').getByText('High pressure in the tank')).toBeVisible()
+  await expect(sheet(page).getByText('Edited meanwhile')).toBeVisible()
+})

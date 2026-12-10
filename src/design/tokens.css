@@ -1,8 +1,7 @@
 /* Design system tokens: "drawing-office" (warm paper, ink text, one accent).
    Rules and reasons: ~/.claude/skills/pid-dashboard-taste (SKILL.md, references/tokens.md) and src/design/README.md.
    Dark follows the OS; force with <html data-theme="dark|light">.
-   shortcut: fonts load from Google Fonts; swap for @fontsource packages if the tool must run offline. */
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap');
+   Fonts ship with the app: IBM Plex Sans / Mono come from @fontsource, imported in src/main.tsx. */
 
 :root {
   color-scheme: light;

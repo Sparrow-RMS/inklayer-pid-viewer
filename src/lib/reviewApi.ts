@@ -264,7 +264,7 @@ export async function sendBatch(jobId: string, batchId: string, onEvent: (event:
   })
   if (!response.ok || !response.body) {
     const body = await response.json().catch(() => null)
-    throw new Error(typeof body?.detail === 'string' ? body.detail : `Send request failed (${response.status})`)
+    throw Object.assign(new Error(typeof body?.detail === 'string' ? body.detail : `Send request failed (${response.status})`), { status: response.status })
   }
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
   let buffered = ''

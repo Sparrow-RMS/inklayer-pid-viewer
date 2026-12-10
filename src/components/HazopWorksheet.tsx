@@ -230,7 +230,8 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
     const startedEdits = edits.current
     getWorksheet(studyId, nodeId, nodeUuid)
       .then((loaded) => {
-        if (cancelled || edits.current !== startedEdits) return
+        if (cancelled) return
+        if (edits.current !== startedEdits) return setChecks((c) => c + 1) // an edit landed meanwhile: this copy may lack it, so load again after it
         loadedAt.current = startedAt
         commit(loaded)
         setError(null)

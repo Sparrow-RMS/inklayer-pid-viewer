@@ -401,7 +401,7 @@ export default function ChatPanel({
                 m.text
               )}
               {m.action && (
-                <button type="button" className="ds-btn" onClick={m.action.onClick} disabled={!isAdmin} title={isAdmin ? undefined : DENIED}>
+                <button type="button" className="ds-btn" onClick={m.action.onClick} disabled={!isAdmin || isSending} title={isAdmin ? undefined : DENIED}>
                   {m.action.label}
                 </button>
               )}

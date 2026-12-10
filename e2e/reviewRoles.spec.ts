@@ -103,3 +103,63 @@ test('admin: answers, sends, decides and starts the harness run', async ({ page 
   await harnessItem(page).click()
   await expect.poll(() => sent(calls, '/harness/run').length).toBe(1)
 })
+
+test('viewer: a decided card shows no Undo, while a member does', async ({ page }) => {
+  await mockAgent(page, 'viewer', [], { harness: true, cardStatus: 'accepted' })
+  await seedSession(page, 'viewer')
+  await page.goto('/viewer')
+  await page.getByRole('button', { name: /harness\.pdf/ }).click()
+  await page.getByRole('tab', { name: /^Changes/ }).click()
+  await expect(card(page).getByText('Accepted', { exact: true })).toBeVisible()
+  await expect(card(page).getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0)
+})
+
+test('member: the same accepted card has its Undo', async ({ page }) => {
+  await mockAgent(page, 'member', [], { harness: true, cardStatus: 'accepted' })
+  await seedSession(page, 'member')
+  await page.goto('/viewer')
+  await page.getByRole('button', { name: /harness\.pdf/ }).click()
+  await page.getByRole('tab', { name: /^Changes/ }).click()
+  await expect(card(page).getByText('Accepted', { exact: true })).toBeVisible()
+  await expect(card(page).getByRole('button', { name: 'Undo', exact: true })).toHaveCount(1)
+})
+
+// A batch id left in storage by an interrupted send is re-sent when its job opens: for an admin only.
+const stored = (page: Page) => page.addInitScript((job) => localStorage.setItem(`review-batch:${job}`, 'b-old'), HJOB)
+const batchKey = (page: Page) => page.evaluate((job) => localStorage.getItem(`review-batch:${job}`), HJOB)
+
+test('member: a stored review batch is not re-sent on open', async ({ page }) => {
+  await stored(page)
+  const { calls } = await openHarnessJob(page, 'member')
+  await expect(send(page)).toBeVisible()
+  await page.waitForTimeout(500)
+  expect(sent(calls, `/jobs/${HJOB}/review/send`)).toEqual([])
+})
+
+test('admin: a stored review batch the server no longer knows is forgotten after one try', async ({ page }) => {
+  await stored(page)
+  await mockAgent(page, 'admin', [], { harness: true })
+  let tries = 0
+  await page.route('**/review/send', (route) => { tries++; return route.fulfill({ status: 404, json: { detail: 'unknown batch' } }) })
+  await seedSession(page, 'admin')
+  await page.goto('/viewer')
+  await page.getByRole('button', { name: /harness\.pdf/ }).click()
+  await expect.poll(() => batchKey(page)).toBeNull()
+  expect(tries).toBe(1)
+})
+
+// Item ids repeat from job to job, so an open manual-change form must not come back with the next drawing.
+test('the manual-change form does not follow the user to the next drawing', async ({ page }) => {
+  await mockAgent(page, 'admin', [], { harness: true, itemStatus: 'locked' })
+  await seedSession(page, 'admin')
+  await page.goto('/viewer')
+  await page.getByRole('button', { name: /harness\.pdf/ }).click()
+  await question(page).locator('summary').click()
+  await question(page).getByRole('button', { name: 'Edit by hand' }).click()
+  await expect(page.getByText('Manual change · i1')).toBeVisible()
+  await page.getByRole('button', { name: 'P&ID Viewer', exact: true }).click()
+  await page.getByRole('button', { name: /harness\.pdf/ }).click()
+  await page.getByRole('tab', { name: /^Changes/ }).click()
+  await expect(card(page)).toBeVisible()
+  await expect(page.getByText('Manual change · i1')).toHaveCount(0)
+})

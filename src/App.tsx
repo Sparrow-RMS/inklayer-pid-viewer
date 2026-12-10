@@ -265,6 +265,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
   // Which run the next "Start a new run" repeats, and which sidebar tab is showing (null: not picked yet).
   const [mode, setMode] = useState<'workflow' | 'harness'>('workflow')
   const [sidebarTab, setSidebarTab] = useState<SidebarTab | null>(null)
+  const [manualItem, setManualItem] = useState<string | null>(null) // the open manual-change form's item
   // Harness helpers, defined further down; the open-PDF effect reads them through this ref.
   const openedRef = useRef<{
     restoreHarnessJob: (pdfId: string, isCancelled: () => boolean) => Promise<string>
@@ -291,6 +292,8 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
     setPackageOpen(false)
     setPlant3dOpen(false)
     setNodes3dOpen(false)
+    setManualItem(null) // comment and item ids repeat from job to job
+    setMessages((prev) => prev.filter((m) => !(m.kind === 'text' && m.action))) // "Run Workflow instead" belongs to the drawing it was offered for
   }, [])
 
   // The portal's breadcrumb asks for the upload page, same as the toolbar's "new file".
@@ -333,7 +336,7 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
       const id = fromLibrary ? savedStudyId.current! : await openedRef.current.restoreHarnessJob(pdfId, () => cancelled)
       if (cancelled) return
       setStudyId(id)
-      void openedRef.current.reattachHarness(pdfId, () => cancelled, reattach)
+      if (!fromLibrary) void openedRef.current.reattachHarness(pdfId, () => cancelled, reattach)
       try {
         const turns = await getChatHistory(id)
         if (cancelled) return
@@ -710,7 +713,8 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
   // own study id can't find them: the last one is remembered per PDF.
   const runWorkflowRef = useRef<() => Promise<void>>(async () => {})
   // Workflow files its job under the PDF's own id, so leave any harness job first.
-  const runWorkflow = useCallback(() => {
+  const runWorkflow = useCallback(async () => {
+    if (!pdfData || isBusy || !isAdmin) return // it will not run, so nothing below may change
     workflowRunsRef.current++ // a restore still loading must not paint over this session
     setMode('workflow')
     const pdfId = pdfIdRef.current
@@ -719,8 +723,8 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
       remember(`workflowChosen:${pdfId}`, '1') // reopening must not swap in the saved harness job again (see matchSavedJob)
       setStudyId(pdfId)
     }
-    return handleRunPipeline()
-  }, [handleRunPipeline])
+    await handleRunPipeline()
+  }, [pdfData, isBusy, isAdmin, handleRunPipeline])
   useEffect(() => {
     runWorkflowRef.current = runWorkflow
   }, [runWorkflow])
@@ -886,7 +890,6 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
   // review still showing from the last job is never taken for this one's.
   const [loadedReview, setLoadedReview] = useState<{ jobId: string; state: ReviewState; entities: Entity[] } | null>(null)
   const review = loadedReview && loadedReview.jobId === studyId ? loadedReview : null
-  const [manualItem, setManualItem] = useState<string | null>(null)
   const reviewSending = useRef(false)
   const answerQueue = useRef<Promise<void>>(Promise.resolve())
   const answerErrors = useRef(new Set<string>())
@@ -1013,24 +1016,28 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
 
   const reviewJobId = review?.jobId
   useEffect(() => {
-    if (!studyId || reviewJobId !== studyId || reviewSending.current) return
+    if (!isAdmin || !studyId || reviewJobId !== studyId || reviewSending.current) return // only an admin may send, so only an admin recovers
     let batchId: string | null = null
     try { batchId = localStorage.getItem(`review-batch:${studyId}`) } catch { return }
     if (!batchId) return
     const job = studyId
+    const forget = () => { try { localStorage.removeItem(`review-batch:${job}`) } catch { /* storage is optional */ } }
     reviewSending.current = true
     let finished = false
     void sendBatch(job, batchId, event => {
-      if (event.type === 'error') { try { localStorage.removeItem(`review-batch:${job}`) } catch { /* storage is optional */ }; throw new Error(event.message) }
+      if (event.type === 'error') { forget(); throw new Error(event.message) }
       if (event.type === 'done') {
-        if (event.batch.status === 'failed') { try { localStorage.removeItem(`review-batch:${job}`) } catch { /* storage is optional */ }; throw new Error(event.batch.error || 'The review pass failed') }
+        if (event.batch.status === 'failed') { forget(); throw new Error(event.batch.error || 'The review pass failed') }
         finished = true
-        try { localStorage.removeItem(`review-batch:${job}`) } catch { /* storage is optional */ }
+        forget()
         addAssistantText(`Recovered the review: ${reviewOutcomeCounts(event.cards)}${droppedNote(event.batch.dropped ?? [])}.`)
       }
-    }).catch(err => addAssistantText(`Couldn't reconnect to the review: ${(err as Error).message}`))
+    }).catch(err => {
+      if ([401, 403, 404].includes((err as { status?: number }).status ?? 0)) forget() // the server will never take this batch
+      addAssistantText(`Couldn't reconnect to the review: ${(err as Error).message}`)
+    })
       .finally(() => { reviewSending.current = false; void reloadReview(job); if (!finished) addAssistantText('The saved review can be recovered when you reopen this drawing.') })
-  }, [studyId, reviewJobId, addAssistantText, reloadReview])
+  }, [isAdmin, studyId, reviewJobId, addAssistantText, reloadReview])
 
   const handleCardDecision = useCallback(async (id: string, action: 'accept' | 'reject' | 'undo') => {
     if (!studyId) return

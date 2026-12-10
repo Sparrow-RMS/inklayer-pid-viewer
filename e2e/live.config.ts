@@ -4,6 +4,7 @@ import { agentEnv, assertSafe, PYTHON, REPO, STORAGE_STATE } from './env'
 // Before any server starts: Playwright launches webServers before globalSetup runs.
 assertSafe()
 
+// Pending a port to the bots shell: review.spec and scenarios.spec still target the old UI and are not run.
 // Needs the real agent and a copy of the saved DG-004 run: run `npm run e2e` (or `npm run e2e:fast`).
 export default defineConfig({
   testDir: '.',

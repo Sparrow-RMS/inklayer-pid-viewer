@@ -67,6 +67,13 @@ export default function ReviewSidebar(props: ReviewSidebarProps) {
   const [jumpTo, setJumpTo] = useState<{ cardId: string; n: number } | null>(null)
   const [sendError, setSendError] = useState('')
   const questionsRef = useRef<HTMLDivElement>(null)
+  const [shownJob, setShownJob] = useState(jobId)
+  if (shownJob !== jobId) { // item ids repeat from job to job: an open row, a jump target or a send error must not follow to the next one
+    setShownJob(jobId)
+    setOpenId(null)
+    setJumpTo(null)
+    setSendError('')
+  }
 
   // Nothing to review (or no review for this drawing): start on Chat, where the node cards are. The reviewer's own pick wins from then on.
   const tab = props.tab ?? (review && (review.items.length > 0 || review.cards.length > 0) ? 'questions' : 'chat')

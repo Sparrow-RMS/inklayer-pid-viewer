@@ -34,7 +34,7 @@ const OTHER_DEVIATION = {
 }
 
 /** A one-page PDF, enough for pdf.js to open. */
-const PDF = '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R/Size 4>>\n%%EOF'
+export const PDF = '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R/Size 4>>\n%%EOF'
 
 /** The harness job of `mockAgent(..., { harness: true })`: the review loop and the Recent chip. */
 const HJOB = 'plant-0123456789ab-h1'
@@ -51,7 +51,7 @@ const json = (route: Route, body: unknown, status = 200) => route.fulfill({ stat
  * Answers every /agent call from memory. `calls` records "METHOD /path" so a spec can check
  * that a role never sent a request its role can't make.
  */
-export async function mockAgent(page: Page, role: Role, threads: MockThread[] = [], { harness = false } = {}) {
+export async function mockAgent(page: Page, role: Role, threads: MockThread[] = [], { harness = false, cardStatus = 'pending', itemStatus = 'draft' } = {}) {
   // What /agent/auth/me answers with: a spec changes `current.role` to play an admin changing someone's role.
   const current = { role }
   const userOf = (r: Role) => ({ id: `u-${r}`, email: `${r}@example.com`, name: `Test ${r}`, role: r })
@@ -60,7 +60,7 @@ export async function mockAgent(page: Page, role: Role, threads: MockThread[] = 
   const chatMessages: string[] = []
   const chatDisplays: (string | undefined)[] = []
   let seq = 0
-  const review = { questions: [hQuestion], items: [{ ...hItem }], batches: [] as unknown[], cards: [{ ...hCard }], log: [], effectiveNodes: HNODES, nodeIds: {}, openCount: 1, answeredCount: 0, recordedCount: 0 }
+  const review = { questions: [hQuestion], items: [{ ...hItem, status: itemStatus }], batches: [] as unknown[], cards: [{ ...hCard, status: cardStatus }], log: [], effectiveNodes: HNODES, nodeIds: {}, openCount: 1, answeredCount: 0, recordedCount: 0 }
   const invitations: { id: string; email: string; role: string; expiresAt: string; createdAt: string }[] = []
   await page.route('**/agent/**', (route) => {
     const request = route.request()
