@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
-from hazop_agent import auth, tenancy, worksheets
+from hazop_agent import auth, operators, tenancy, worksheets
 from hazop_agent.server import app
 
 from .conftest import user_as
@@ -286,7 +286,7 @@ def test_a_fresh_install_creates_no_organisation():
 
 # --- every request resolves its organisation ------------------------------------------------
 
-OPEN_ROUTES = {'/agent/auth/login', '/agent/auth/signup', '/agent/invitations/check', '/agent/health',
+OPEN_ROUTES = {'/agent/auth/login', '/agent/auth/signup', '/agent/invitations/check', '/agent/health', '/agent/operator/login',
                '/agent/docs', '/agent/docs/oauth2-redirect', '/agent/openapi.json'}
 
 
@@ -299,7 +299,9 @@ def _calls(dependant):
 def test_every_route_goes_through_signed_in():
     routes = [r for r in app.routes if isinstance(r, APIRoute) and r.path.startswith('/agent') and r.path not in OPEN_ROUTES]
     assert routes
-    missing = [f'{sorted(r.methods)} {r.path}' for r in routes if auth.signed_in not in set(_calls(r.dependant))]
+    # The operator console's routes have their own sign-in instead (operators.current_operator).
+    gate = lambda r: operators.current_operator if r.path.startswith('/agent/operator/') else auth.signed_in  # noqa: E731
+    missing = [f'{sorted(r.methods)} {r.path}' for r in routes if gate(r) not in set(_calls(r.dependant))]
     assert missing == []
 
 

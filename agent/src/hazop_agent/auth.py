@@ -2,13 +2,15 @@
 
 Every user belongs to exactly one organisation (tenant), and an email belongs to
 one user only. Organisations are created by the platform operators (Sparrow's
-sales and ops people) from the CLI; nothing in the client application can create,
-rename or remove one. Operators are separate accounts (platform_operators), not
-members of any organisation, and cannot sign in to the client application.
+sales and ops people) in the operator console (operators.py) or from the CLI;
+nothing in the client application can create, rename or remove one. Operators are
+separate accounts (platform_operators), not members of any organisation, and cannot
+sign in to the client application.
 
-Roles inside an organisation: admin, member, viewer. Admins are only made by the
-CLI (`create-tenant` makes the first, `add-admin` more); invitations can only make
-members and viewers, and no route here can promote anyone to admin.
+Roles inside an organisation: admin, member, viewer. Admins are only made by
+operators: an admin invitation from the console, or the CLI (`create-tenant`,
+`add-admin`). An admin's own invitations can only make members and viewers, and no
+route here can promote anyone to admin.
 
     POST   /agent/auth/login            {email, password} -> {token, user}   (open)
     POST   /agent/invitations/check     {token} -> {email, role, organisation}: is this invite link still valid?   (open)
@@ -84,14 +86,24 @@ CREATE TABLE IF NOT EXISTS users (
     role TEXT NOT NULL CHECK (role IN ('admin', 'member', 'viewer')),
     password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS users_tenant ON users (tenant_id);
-CREATE TABLE IF NOT EXISTS invitations (
-    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id),
-    email TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('member', 'viewer')),
-    token_hash TEXT NOT NULL UNIQUE, invited_by TEXT REFERENCES users(id) ON DELETE SET NULL,
-    expires_at TEXT NOT NULL, used_at TEXT, revoked_at TEXT, created_at TEXT NOT NULL);
+{invitations}
 CREATE INDEX IF NOT EXISTS invitations_tenant ON invitations (tenant_id);
+CREATE TABLE IF NOT EXISTS operator_events (
+    id TEXT PRIMARY KEY, operator_id TEXT REFERENCES platform_operators(id) ON DELETE SET NULL,
+    tenant_id TEXT REFERENCES tenants(id), action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '{{}}', at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
+
+# Admin invitations come only from operators (operators.py): an admin's own invitations
+# make members and viewers (InviteIn), so no route in the client application makes an admin.
+_INVITATIONS = """CREATE TABLE IF NOT EXISTS {name} (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id),
+    email TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('admin', 'member', 'viewer')),
+    token_hash TEXT NOT NULL UNIQUE, invited_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    operator_id TEXT REFERENCES platform_operators(id) ON DELETE SET NULL,
+    expires_at TEXT NOT NULL, used_at TEXT, revoked_at TEXT, created_at TEXT NOT NULL);"""
+_INVITATION_COLUMNS = 'id, tenant_id, email, role, token_hash, invited_by, expires_at, used_at, revoked_at, created_at'
+_SCHEMA = _SCHEMA.format(invitations=_INVITATIONS.format(name='invitations'))
 
 EMAIL = r'^[^@\s]+@[^@\s]+\.[^@\s]+$'
 
@@ -108,8 +120,31 @@ def _connect():
     conn.row_factory = sqlite3.Row
     conn.executescript(_SCHEMA)
     conn.execute('PRAGMA foreign_keys = ON')
+    _upgrade_invitations(conn)
     _import_legacy_accounts(conn)
     return conn
+
+
+def _upgrade_invitations(conn):
+    """Rebuilds an invitations table from phase 1, which could not hold admin invitations
+    (its CHECK allowed member and viewer only) and had no operator_id. Nothing references
+    invitations, so the rebuild is a copy, a drop and a rename in one transaction."""
+    def current():
+        return conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'invitations'").fetchone()[0]
+    if 'operator_id' in current():
+        return
+    conn.execute('BEGIN IMMEDIATE')
+    try:
+        if 'operator_id' not in current():  # another process may have done it meanwhile
+            conn.execute(_INVITATIONS.format(name='invitations_rebuilt'))
+            conn.execute(f'INSERT INTO invitations_rebuilt ({_INVITATION_COLUMNS}) SELECT {_INVITATION_COLUMNS} FROM invitations ORDER BY rowid')
+            conn.execute('DROP TABLE invitations')
+            conn.execute('ALTER TABLE invitations_rebuilt RENAME TO invitations')
+            conn.execute('CREATE INDEX IF NOT EXISTS invitations_tenant ON invitations (tenant_id)')
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
 
 
 def _now():
@@ -251,6 +286,7 @@ def current_user(request: Request):
     if header[:7].lower() != 'bearer ':
         raise _unauthorized()
     try:
+        # An operator's token (operators.py) carries aud='operator', which this refuses (no audience is expected here).
         claims = jwt.decode(header[7:].strip(), _secret(), algorithms=['HS256'], options={'require': ['exp', 'sub', 'tid']})
     except jwt.PyJWTError:
         raise _unauthorized('invalid or expired session') from None
@@ -342,12 +378,10 @@ def me(user=Depends(signed_in)):
     return {'user': _with_organisation(user)}
 
 
-@router.post('/auth/login')
-def login(body: LoginIn, request: Request):
-    email = _email(body.email)
-    key = (email, request.client.host if request.client else '')
+def count_attempt(key):
+    """Records a sign-in attempt (key: who and from where), or 429 if there were too many failed ones lately.
+    Counted and recorded in one step, before the slow password check, so parallel guesses can't all slip under the limit."""
     now = time.monotonic()
-    # Count and record the attempt in one step, before the slow password check, so parallel guesses can't all slip under the limit.
     with _failures_lock:
         for k in [k for k, times in _failures.items() if now - times[-1] >= LOGIN_WINDOW_SECONDS]:
             del _failures[k]
@@ -356,13 +390,28 @@ def login(body: LoginIn, request: Request):
             _failures[key] = recent
             raise HTTPException(429, 'too many failed sign-in attempts; try again later')
         _failures[key] = recent + [now]
-    with closing(_connect()) as conn:
-        user = conn.execute(_USER_WITH_TENANT + 'WHERE u.email = ?', (email,)).fetchone()
-    # Always hash once, so an unknown email takes as long as a wrong password.
-    if not verify_password(body.password, user['password_hash'] if user else _DUMMY_HASH) or user is None:
-        raise HTTPException(401, 'wrong email or password')
+
+
+def attempt_succeeded(key):
     with _failures_lock:
         _failures.pop(key, None)
+
+
+def password_matches(password, row):
+    """Always hashes once, so an unknown email (row None) takes as long as a wrong password."""
+    return verify_password(password, row['password_hash'] if row else _DUMMY_HASH) and row is not None
+
+
+@router.post('/auth/login')
+def login(body: LoginIn, request: Request):
+    email = _email(body.email)
+    key = (email, request.client.host if request.client else '')
+    count_attempt(key)
+    with closing(_connect()) as conn:
+        user = conn.execute(_USER_WITH_TENANT + 'WHERE u.email = ?', (email,)).fetchone()
+    if not password_matches(body.password, user):
+        raise HTTPException(401, 'wrong email or password')
+    attempt_succeeded(key)
     # Checked after the password, so a suspension is only revealed to the account's owner.
     if not _tenant_open(user['tenant_status'], user['tenant_contract_end']):
         raise HTTPException(403, CLOSED)
@@ -384,7 +433,23 @@ INVALID_INVITE = 'this invite is not valid any more; ask your admin for a new on
 CANNOT_INVITE = "this email can't be invited: it may already have an account. Ask the person to sign in, or contact Sparrow support"
 
 
-def _seats_used(conn, tenant_id, pending_invites=True):
+def issue_invitation(conn, tenant_id, email, role, invited_by=None, operator_id=None):
+    """Inserts an invitation, inside the caller's transaction, and returns it with its token:
+    the only time the token is seen, since only its hash is stored."""
+    token = secrets.token_urlsafe(32)
+    expires = datetime.now(timezone.utc) + timedelta(days=INVITE_DAYS)
+    invite_id = uuid.uuid4().hex
+    conn.execute('INSERT INTO invitations (id, tenant_id, email, role, token_hash, invited_by, operator_id, expires_at, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+                 (invite_id, tenant_id, email, role, _hash_token(token), invited_by, operator_id, expires.isoformat(), _now()))
+    return {'id': invite_id, 'email': email, 'role': role, 'token': token, 'expiresAt': expires.isoformat()}
+
+
+def pending_invite(conn, tenant_id, email):
+    return conn.execute('SELECT 1 FROM invitations WHERE tenant_id = ? AND email = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?',
+                        (tenant_id, email, _now())).fetchone()
+
+
+def seats_used(conn, tenant_id, pending_invites=True):
     used = conn.execute('SELECT COUNT(*) FROM users WHERE tenant_id = ?', (tenant_id,)).fetchone()[0]
     if pending_invites:
         used += conn.execute('SELECT COUNT(DISTINCT email) FROM invitations WHERE tenant_id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?',
@@ -411,7 +476,7 @@ def signup(body: SignupIn):
                 invite = _valid_invite(conn, body.token)
                 if invite is None or not _tenant_open(invite['tenant_status'], invite['tenant_contract_end']):
                     raise HTTPException(404, INVALID_INVITE)
-                if invite['seat_limit'] and _seats_used(conn, invite['tenant_id'], pending_invites=False) >= invite['seat_limit']:
+                if invite['seat_limit'] and seats_used(conn, invite['tenant_id'], pending_invites=False) >= invite['seat_limit']:
                     raise HTTPException(409, 'your organisation has no free seats; ask your admin')
                 conn.execute('UPDATE invitations SET used_at = ? WHERE id = ?', (_now(), invite['id']))
                 user = {'id': uuid.uuid4().hex, 'tenant_id': invite['tenant_id'], 'email': invite['email'], 'name': body.name.strip(), 'role': invite['role']}
@@ -425,23 +490,15 @@ def signup(body: SignupIn):
 @router.post('/invitations', status_code=201)
 def create_invitation(body: InviteIn, admin=Depends(require('admin'))):
     email = _email(body.email)
-    token = secrets.token_urlsafe(32)
-    expires = datetime.now(timezone.utc) + timedelta(days=INVITE_DAYS)
     with closing(_connect()) as conn, conn:
         conn.execute('BEGIN IMMEDIATE')
         # The same answer whichever organisation the email is in, so it names none.
         if conn.execute('SELECT 1 FROM users WHERE email = ?', (email,)).fetchone():
             raise HTTPException(409, CANNOT_INVITE)
         limit = conn.execute('SELECT seat_limit FROM tenants WHERE id = ?', (admin['tenant_id'],)).fetchone()['seat_limit']
-        already_invited = conn.execute('SELECT 1 FROM invitations WHERE tenant_id = ? AND email = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?',
-                                       (admin['tenant_id'], email, _now())).fetchone()
-        if limit and not already_invited and _seats_used(conn, admin['tenant_id']) >= limit:
+        if limit and not pending_invite(conn, admin['tenant_id'], email) and seats_used(conn, admin['tenant_id']) >= limit:
             raise HTTPException(409, f'all {limit} seats are taken by users or pending invitations; revoke an invitation or remove a user first')
-        invite_id = uuid.uuid4().hex
-        conn.execute('INSERT INTO invitations (id, tenant_id, email, role, token_hash, invited_by, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                     (invite_id, admin['tenant_id'], email, body.role, _hash_token(token), admin['id'], expires.isoformat(), _now()))
-    # The only time the token is shown: only its hash is stored.
-    return {'id': invite_id, 'email': email, 'role': body.role, 'token': token, 'expiresAt': expires.isoformat()}
+        return issue_invitation(conn, admin['tenant_id'], email, body.role, invited_by=admin['id'])
 
 
 @router.get('/invitations')
@@ -535,29 +592,39 @@ def create_operator(email, password):
         return 'created'
 
 
-def create_tenant(name, operator_email, admin_email, admin_password, seats=None, region=None, tier='pooled', contract_end=None):
-    """Creates an organisation and its first admin, recorded as created by this operator. Returns the organisation's id."""
-    name = name.strip()
+def insert_tenant(conn, name, admin_email, operator_id, seats=None, region=None, tier='pooled', contract_end=None):
+    """Checks and inserts an organisation, inside the caller's transaction (the CLI's create_tenant and
+    the operator console share it). admin_email is its first admin's, which must not have an account yet.
+    Returns the new organisation's id; raises ValueError with a message for the operator."""
+    name = (name or '').strip()
     if not name:
         raise ValueError('the organisation needs a name')
-    admin_email = _check_new_account(admin_email, admin_password)
+    if len(name) > 200:
+        raise ValueError('the name is longer than 200 characters')
     if seats is not None and seats < 1:
         raise ValueError('seats must be at least 1')
     if contract_end:
-        contract_end = date.fromisoformat(contract_end).isoformat()
+        contract_end = date.fromisoformat(str(contract_end)).isoformat()
     if tier not in ('pooled', 'silo'):
         raise ValueError("tier is 'pooled' or 'silo'")
+    if conn.execute('SELECT 1 FROM tenants WHERE name = ?', (name,)).fetchone():
+        raise ValueError(f'an organisation named {name!r} already exists')
+    if conn.execute('SELECT 1 FROM users WHERE email = ?', (admin_email,)).fetchone():
+        raise ValueError(f'{admin_email} already has an account; an email belongs to one organisation only')
+    tenant_id = uuid.uuid4().hex
+    conn.execute('INSERT INTO tenants (id, name, tier, region, seat_limit, contract_end, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)',
+                 (tenant_id, name, tier, region or None, seats, contract_end, operator_id, _now()))
+    return tenant_id
+
+
+def create_tenant(name, operator_email, admin_email, admin_password, seats=None, region=None, tier='pooled', contract_end=None):
+    """Creates an organisation and its first admin, recorded as created by this operator. Returns the organisation's id."""
+    admin_email = _check_new_account(admin_email, admin_password)
     with closing(_connect()) as conn, conn:
         operator = conn.execute('SELECT id FROM platform_operators WHERE email = ?', (_email(operator_email),)).fetchone()
         if operator is None:
             raise ValueError(f'{operator_email} is not a platform operator; `hazop-agent create-operator` makes one')
-        if conn.execute('SELECT 1 FROM tenants WHERE name = ?', (name,)).fetchone():
-            raise ValueError(f'an organisation named {name!r} already exists')
-        if conn.execute('SELECT 1 FROM users WHERE email = ?', (admin_email,)).fetchone():
-            raise ValueError(f'{admin_email} already has an account; an email belongs to one organisation only')
-        tenant_id = uuid.uuid4().hex
-        conn.execute('INSERT INTO tenants (id, name, tier, region, seat_limit, contract_end, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)',
-                     (tenant_id, name, tier, region, seats, contract_end, operator['id'], _now()))
+        tenant_id = insert_tenant(conn, name, admin_email, operator['id'], seats=seats, region=region, tier=tier, contract_end=contract_end)
         conn.execute('INSERT INTO users (id, tenant_id, email, name, role, password_hash, created_at) VALUES (?,?,?,?,?,?,?)',
                      (uuid.uuid4().hex, tenant_id, admin_email, admin_email.split('@')[0], 'admin', hash_password(admin_password), _now()))
         return tenant_id

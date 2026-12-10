@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Navigate, Outlet, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import PidViewer from './App'
+import OperatorConsole from './Operator'
 import InviteForm from './components/InviteForm'
 import Symbol from './components/Symbol'
 import { checkInvitation, listUsers, login, logout, refreshUser, removeUser, setUserRole, signup, storedSession, type AuthUser, type Role } from './lib/authApi'
@@ -368,6 +369,8 @@ export default function Portal() {
     <Routes>
       <Route path="/login" element={user ? <Navigate to="/team" replace /> : <LoginScreen onSignIn={signIn} />} />
       <Route path="/signup" element={<SignupScreen />} />
+      {/* Sparrow's operators: its own sign-in and session, apart from the users' (Operator.tsx). */}
+      <Route path="/operator/*" element={<OperatorConsole />} />
       <Route element={user ? <Dashboard user={user} onSignOut={signOut} /> : <Navigate to="/login" replace />}>
         <Route index element={<Navigate to="/team" replace />} />
         <Route path="team" element={null} />

@@ -82,9 +82,10 @@ other systems. Settings in `.env` (see `.env.example`):
   There is no service account, so a key alone no longer works for server-to-server calls.
 - `AGENT_SESSION_SECRET`: signs the session tokens. Set it to a long random string,
   or everyone is signed out whenever the agent restarts.
-- Organisations and their first admins are made by platform operators from the CLI
-  (`create-operator`, `create-tenant`, `add-admin`, `set-tenant-status`, `list-tenants`;
-  see `cli.py`). Everyone else joins an organisation by invitation. The session token
+- Organisations and their first admins are made by platform operators, in the operator
+  console (`operators.py`, routes under `/agent/operator`, its own token with `aud=operator`)
+  or from the CLI (`create-operator`, `create-tenant`, `add-admin`, `set-tenant-status`,
+  `list-tenants`; see `cli.py`). Operator accounts are made from the CLI only. Everyone else joins an organisation by invitation. The session token
   carries the user's organisation (`tid`), and `auth.signed_in` sets it for the request
   (`tenancy.py`); code that needs it calls `tenancy.current_tenant_id()`, which raises
   when none is set.

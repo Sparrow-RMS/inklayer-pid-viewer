@@ -1,0 +1,44 @@
+/* The operator console (Operator.tsx). Builds on Portal.css: only what the console adds. */
+
+.operator-login { grid-template-columns: 1fr; background: var(--canvas); }
+.operator-login .login-form-side { background: transparent; }
+.operator-login .login-form-wrap { padding: 32px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); box-shadow: var(--shadow-md); }
+.operator-login-heading { margin-top: 24px; }
+.operator-login-heading h1 { font-size: 26px; }
+.operator-login-heading a { color: var(--accent-strong); }
+
+.op-header-right { display: flex; align-items: center; gap: 14px; margin-left: auto; }
+.op-header-right .button-secondary { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; font-size: 13px; }
+.op-who { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.25; }
+.op-who strong { font-size: 13px; }
+.op-who small { color: var(--muted); font-size: 11px; }
+
+.op-org { display: flex; flex-direction: column; gap: 3px; }
+.op-org small, .op-num small, .op-muted { color: var(--muted); font-size: 12px; }
+.op-num { font-variant-numeric: tabular-nums; }
+.op-num .op-warn { color: #b26b00; }
+.roster-table td.op-num small { display: block; margin-top: 3px; }
+
+.op-status i { animation: none; }
+.op-active i { background: var(--teal); box-shadow: 0 0 0 3px rgba(18,181,163,.18); }
+.op-suspended { color: #b4232a; }
+.op-suspended i { background: var(--danger); box-shadow: 0 0 0 3px rgba(229,72,77,.18); }
+.op-ended i { background: var(--amber); box-shadow: 0 0 0 3px rgba(245,158,11,.18); }
+.op-menu { width: 220px; }
+
+.op-form { display: flex; flex-direction: column; }
+.op-form label { margin: 12px 0 7px; color: var(--ink); font-size: 13px; font-weight: 600; }
+.op-form label small { color: var(--muted); font-weight: 400; }
+.op-field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.op-field-row > span { display: flex; flex-direction: column; min-width: 0; }
+.op-field-row input { min-width: 0; }
+.op-form .field-hint { margin-top: 8px; color: var(--muted); font-size: 12px; }
+.op-form .auth-error { margin-top: 12px; }
+.op-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+
+@media (max-width: 760px) {
+  .op-who { display: none; }
+  .op-field-row { grid-template-columns: 1fr; gap: 0; }
+  .operator-login .login-form-side { padding: 16px; }
+  .operator-login .login-form-wrap { padding: 24px 20px; }
+}

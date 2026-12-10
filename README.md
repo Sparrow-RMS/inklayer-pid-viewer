@@ -43,9 +43,25 @@ changing any Python code: it keeps the code it started with.
 
 The app serves several client organisations from one deployment. Every user
 belongs to exactly one organisation, and an email belongs to one user only.
-Only platform operators (Sparrow's sales and ops team) create organisations, from
-the agent's command line; nobody can create one from the app. Admins see and
-manage only their own organisation's people.
+Only platform operators (Sparrow's sales and ops team) create organisations, in
+the **operator console** at `/operator` or from the agent's command line; nobody can
+create one from the client app. Admins see and manage only their own organisation's people.
+
+### Operator console (`/operator`)
+
+A separate sign-in for operators (not a user account: a user's password and session
+don't open it, and an operator's session doesn't open the app). Operators can:
+
+- create an organisation (name, first admin's email, optional seats, contract end, region).
+  The first admin gets a **single-use invite link** (7 days) and picks their own password,
+  so operators never handle client passwords. The link is shown once: copy it then.
+- make another admin invite link for an organisation, or a fresh one if the first expired
+  (the older link for that email stops working).
+- change seats and the contract end date (empty means no limit / no end).
+- suspend an organisation (its users are signed out at once; nothing is deleted) and reactivate it.
+
+Every operator action is recorded, with who did it, in `operator_events` in `accounts.sqlite3`.
+Operator accounts themselves are still made from the command line (below).
 
 Every `/agent` route needs a signed-in user. Roles are enforced on the server:
 **Admin** has full control and manages people, **Member** can edit the worksheet
@@ -53,7 +69,8 @@ and comment but cannot chat, upload, run HAZOP or save drawing changes,
 **Viewer** is read-only (CSV export allowed, no comments).
 
 - From the agent folder (each prompts for a password):
-  - `uv run hazop-agent create-operator --email you@sparrow.example`: an operator account.
+  - `uv run hazop-agent create-operator --email you@sparrow.example`: an operator account,
+    which signs in to the operator console. Run it again to reset an operator's password.
   - `uv run hazop-agent create-tenant --name "Acme" --admin-email boss@acme.example --operator you@sparrow.example`:
     an organisation and its first admin. Optional `--seats`, `--region`, `--contract-end YYYY-MM-DD`.
   - `uv run hazop-agent add-admin --tenant "Acme" --email ...`: another admin, or reset an admin's password.

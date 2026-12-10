@@ -4,6 +4,7 @@ from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 
 from hazop_agent.auth import current_user
+from hazop_agent.operators import current_operator
 from hazop_agent.server import app
 
 from .conftest import user_as
@@ -93,11 +94,12 @@ OPEN_ROUTES = {
     ('POST', '/agent/auth/login'),
     ('POST', '/agent/auth/signup'),
     ('POST', '/agent/invitations/check'),
+    ('POST', '/agent/operator/login'),
 }
 
 
-def _depends_on_current_user(dependant):
-    return any(d.call is current_user or _depends_on_current_user(d) for d in dependant.dependencies)
+def _depends_on_current_user(dependant, gate=current_user):
+    return any(d.call is gate or _depends_on_current_user(d, gate) for d in dependant.dependencies)
 
 
 def test_every_agent_route_needs_a_signed_in_user_unless_allowlisted():
@@ -110,6 +112,8 @@ def test_every_agent_route_needs_a_signed_in_user_unless_allowlisted():
             assert ctx.path in {'/agent/docs', '/agent/docs/oauth2-redirect', '/agent/openapi.json'}, ctx.path
             continue
         for method in ctx.methods - {'HEAD', 'OPTIONS'}:
-            if (method, ctx.path) not in OPEN_ROUTES and not _depends_on_current_user(dependant):
+            # The operator console's routes need a signed-in operator instead (operators.py).
+            gate = current_operator if ctx.path.startswith('/agent/operator/') else current_user
+            if (method, ctx.path) not in OPEN_ROUTES and not _depends_on_current_user(dependant, gate):
                 unguarded.append((method, ctx.path))
     assert not unguarded, f'routes without an auth dependency: {unguarded}'

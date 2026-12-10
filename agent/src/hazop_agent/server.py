@@ -59,6 +59,7 @@ from .graph.builder import graph
 from .pipeline import edits, jobs, llm
 from .plant3d import router as plant3d_router
 from .library import router as library_router
+from .operators import router as operators_router
 from .plant_scene import router as plant_scene_router
 from .streaming import STREAM_HEADERS, with_heartbeat
 from .study_package import router as study_package_router
@@ -81,6 +82,8 @@ access.install(app)
 # reads for anyone, writes for the roles listed (worksheet edits: members too). Every check goes
 # through auth.signed_in, which sets the user's organisation for the request (tenancy.py).
 app.include_router(auth_router)
+# The operator console (operators.py): its own sign-in and token, for Sparrow's operators only, never a user's.
+app.include_router(operators_router)
 app.include_router(worksheets_router, dependencies=[Depends(writes_need('admin', 'member'))])
 app.include_router(comments_router, dependencies=[Depends(writes_need('admin', 'member'))])
 for _router in (study_package_router, plant3d_router, plant_scene_router, library_router):
