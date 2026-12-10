@@ -36,17 +36,20 @@ import os
 import re
 from pathlib import Path
 
+import langsmith
 from anthropic import AsyncAnthropic
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
+from . import tenancy, tracing
 from .pipeline import jobs
 from .streaming import STREAM_HEADERS, with_heartbeat
 
 router = APIRouter()
 
-# Generations in progress, by job id: one per drawing at a time, any number of
-# drawings at once (see _Generation).
+# Generations in progress, by (organisation, job id): one per drawing at a time, any number
+# of drawings at once (see _Generation). Two organisations can have the same job id (the
+# same drawing), so the organisation is part of the key: nobody joins another's generation.
 _generations = {}
 _client = None
 
@@ -181,7 +184,8 @@ class _Generation:
 async def _stream(job_id, name, data, force):
     """The request's stream: the cached page, or the drawing's generation, joined or started."""
     url = f'/agent/plant3d/{job_id}'
-    generation = _generations.get(job_id)
+    key = (tenancy.current_tenant_id(), job_id)
+    generation = _generations.get(key)
     joined = generation is not None
     if not joined:
         if page_path(job_id).exists() and not force:
@@ -189,23 +193,25 @@ async def _stream(job_id, name, data, force):
             yield _line({'type': 'result', 'jobId': job_id, 'url': url})
             return
         # No await between the check and this: no second generation can start in between.
-        generation = _generations[job_id] = _Generation()
-        generation.task = asyncio.create_task(_run(job_id, name, data, generation))
+        generation = _generations[key] = _Generation()
+        generation.task = asyncio.create_task(_run(key, name, data, generation))
     yield _line({'type': 'start', 'jobId': job_id, 'cached': False, 'joined': joined})
     async for line in generation.follow():
         yield line
 
 
-async def _run(job_id, name, data, generation):
-    """Writes the page in the background, publishing its events; outlives the request that started it."""
+async def _run(key, name, data, generation):
+    """Writes the page in the background, publishing its events; outlives the request that started it.
+    The task was created inside the request, so it carries the request's organisation (tenancy.py)."""
+    job_id = key[1]
     try:
         async for line in _write_page(job_id, name, data):
             await generation.publish(line)
     except Exception as err:  # noqa: BLE001 — reported to every follower
         await generation.publish(_line({'type': 'error', 'message': f'{type(err).__name__}: {err}'}))
     finally:
-        if _generations.get(job_id) is generation:
-            del _generations[job_id]
+        if _generations.get(key) is generation:
+            del _generations[key]
         await generation.finish()
 
 
@@ -214,36 +220,41 @@ async def _write_page(job_id, name, data):
     jobs.ensure_job(job_id, fileName=name)
     jobs.stash_source(job_id, data)
     try:
-        async with _get_client().beta.messages.stream(
-            model=model_name(),
-            max_tokens=MAX_TOKENS,
-            system=SYSTEM,
-            messages=[{
-                'role': 'user',
-                'content': [
-                    {'type': 'document', 'source': {'type': 'base64', 'media_type': 'application/pdf',
-                                                    'data': base64.standard_b64encode(data).decode()}},
-                    {'type': 'text', 'text': PROMPT},
-                ],
-            }],
-            thinking={'type': 'adaptive', 'display': 'summarized'},
-            output_config={'effort': 'high'},
-            # A declined request is re-run on Anthropic's recommended fallback model.
-            betas=['server-side-fallback-2026-07-01'],
-            fallbacks='default',
-        ) as stream:
-            written = reported = 0
-            async for event in stream:
-                if event.type != 'content_block_delta':
-                    continue
-                if event.delta.type == 'thinking_delta' and event.delta.thinking:
-                    yield _line({'type': 'thinking', 'text': event.delta.thinking})
-                elif event.delta.type == 'text_delta':
-                    written += len(event.delta.text)
-                    if written - reported >= 2000:
-                        reported = written
-                        yield _line({'type': 'progress', 'chars': written})
-            message = await stream.get_final_message()
+        # Traced as one Claude call with its token use, labelled with the organisation (tracing.py).
+        with tracing.for_tenant(), langsmith.trace('ChatAnthropic', run_type='llm', inputs={
+                'model': model_name(), 'prompt': PROMPT, 'document': f'<{len(data)} byte PDF>'},
+                metadata={'ls_provider': 'anthropic', 'ls_model_name': model_name()}) as run:
+            async with _get_client().beta.messages.stream(
+                model=model_name(),
+                max_tokens=MAX_TOKENS,
+                system=SYSTEM,
+                messages=[{
+                    'role': 'user',
+                    'content': [
+                        {'type': 'document', 'source': {'type': 'base64', 'media_type': 'application/pdf',
+                                                        'data': base64.standard_b64encode(data).decode()}},
+                        {'type': 'text', 'text': PROMPT},
+                    ],
+                }],
+                thinking={'type': 'adaptive', 'display': 'summarized'},
+                output_config={'effort': 'high'},
+                # A declined request is re-run on Anthropic's recommended fallback model.
+                betas=['server-side-fallback-2026-07-01'],
+                fallbacks='default',
+            ) as stream:
+                written = reported = 0
+                async for event in stream:
+                    if event.type != 'content_block_delta':
+                        continue
+                    if event.delta.type == 'thinking_delta' and event.delta.thinking:
+                        yield _line({'type': 'thinking', 'text': event.delta.thinking})
+                    elif event.delta.type == 'text_delta':
+                        written += len(event.delta.text)
+                        if written - reported >= 2000:
+                            reported = written
+                            yield _line({'type': 'progress', 'chars': written})
+                message = await stream.get_final_message()
+            run.end(outputs=tracing.claude_output(message))
     except Exception as err:  # noqa: BLE001 — reported to the viewer instead of a dropped stream
         yield _line({'type': 'error', 'message': f'{type(err).__name__}: {err}'})
         return

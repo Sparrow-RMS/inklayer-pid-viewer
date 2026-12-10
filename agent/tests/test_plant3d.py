@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from hazop_agent import plant3d
 from hazop_agent.server import app
 
-from .conftest import FIXTURE_PDF
+from .conftest import FIXTURE_PDF, TEST_TENANT
 
 client = TestClient(app)
 JOB_ID = 'pid-sample-8c299cdeb0b7'
@@ -171,7 +171,7 @@ async def test_a_request_that_goes_away_does_not_stop_the_generation(jobs_dir, g
     gate, calls = gated_claude
     stream = plant3d._stream(JOB_ID, 'pid-sample.pdf', FIXTURE_PDF.read_bytes(), False)
     assert json.loads(await stream.__anext__())['type'] == 'start'
-    generation = plant3d._generations[JOB_ID]
+    generation = plant3d._generations[(TEST_TENANT, JOB_ID)]
     await stream.aclose()  # the browser went away
 
     gate.set()

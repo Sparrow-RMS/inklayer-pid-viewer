@@ -2,8 +2,10 @@
 
 The conversation thread is the drawing's job id, the same thread id the
 pipeline runs under, so a drawing's pipeline runs and its chat sit in one
-thread (in LangSmith too). The conversation is kept by a SQLite checkpointer
-in the jobs directory, so it survives reloads and server restarts.
+thread (in LangSmith too, labelled with the organisation: tracing.py). The
+conversation is kept by a SQLite checkpointer in the organisation's folder
+(jobs.jobs_root()), so it survives reloads and server restarts, and one
+organisation's chat database never holds another's threads.
 
 The assistant reads the current node breakdown (with the reviewer's edits)
 and changes it only through the tools here: merge, rename, undo. Edits are
@@ -18,6 +20,7 @@ from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from langgraph.prebuilt import create_react_agent
 
+from . import tracing
 from .pipeline import edits, jobs
 from .pipeline.llm import openai_model_name
 
@@ -28,9 +31,9 @@ KEEP_ROW_DATA = 3
 EDIT_TOOLS = {'merge_nodes', 'rename_node', 'undo_last_edit'}
 
 
-def thread_config(job_id):
+def thread_config(job_id, run_name=None):
     """The run config for a drawing's thread, shared by the pipeline and the chat."""
-    return {'configurable': {'thread_id': job_id}, 'metadata': {'thread_id': job_id}}
+    return tracing.run_config(job_id, run_name)
 
 
 def _job(config: RunnableConfig):
@@ -196,7 +199,7 @@ _lock = asyncio.Lock()
 
 
 async def get_agent():
-    """One agent per jobs directory, with its SQLite-checkpointed threads."""
+    """One agent per organisation's folder, with its SQLite-checkpointed threads."""
     import aiosqlite
     from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
@@ -236,7 +239,7 @@ async def chat(job_id, message, display=None):
     """One turn. Yields events: {type: tool, name, args}, {type: nodes, document}
     after an edit, and {type: message, text} for the reply."""
     agent = await get_agent()
-    config = {**thread_config(job_id), 'run_name': 'hazop-chat'}
+    config = thread_config(job_id, 'hazop-chat')
     async for update in agent.astream({'messages': [HumanMessage(message, additional_kwargs={'display': display} if display else {})]}, config=config, stream_mode='updates'):
         for step, value in update.items():
             for m in (value or {}).get('messages', []):

@@ -26,6 +26,11 @@ def current_tenant_id() -> str:
     return tenant_id
 
 
+def tenant_id_or_none() -> str | None:
+    """For code that only labels work with the organisation (tracing), where none is fine."""
+    return _tenant_id.get()
+
+
 def bind(tenant_id: str):
     """Sets the organisation for the rest of the current context (a request). Returns a token for reset()."""
     if not tenant_id:

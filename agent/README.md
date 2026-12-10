@@ -38,13 +38,14 @@ spends money.
 ```bash
 uv sync
 cp .env.example .env            # then set OPENAI_API_KEY
-uv run hazop-agent run drawing.pdf
-uv run hazop-agent run <jobId> --max-nodes 9       # add or retarget consolidation
-uv run hazop-agent run <jobId> --replay            # re-apply deterministic rules, no model calls
-uv run hazop-agent run <jobId> --force-from step2  # redo step 2 and everything after it
+# Commands on drawings name the organisation (its name or id; `list-tenants` shows them).
+uv run hazop-agent run drawing.pdf --tenant "Sparrow (internal)"
+uv run hazop-agent run <jobId> --tenant Acme --max-nodes 9       # add or retarget consolidation
+uv run hazop-agent run <jobId> --tenant Acme --replay            # re-apply deterministic rules, no model calls
+uv run hazop-agent run <jobId> --tenant Acme --force-from step2  # redo step 2 and everything after it
+uv run hazop-agent list --tenant Acme
 uv run hazop-agent graph                           # Mermaid diagram
 uv run hazop-agent serve                           # HTTP endpoint for the viewer (AGENT_PORT, default 4002)
-uv run hazop-agent list
 uv run pytest
 ```
 
@@ -112,9 +113,9 @@ switching never replays the other's cached answers. To check one against the
 other on a drawing, run it on both and compare:
 
 ```bash
-uv run hazop-agent run drawing.pdf                          # OpenAI
-uv run hazop-agent run <jobId> --provider anthropic         # Claude, same drawing
-uv run hazop-agent compare <jobId>                          # side by side
+uv run hazop-agent run drawing.pdf --tenant Acme                       # OpenAI
+uv run hazop-agent run <jobId> --tenant Acme --provider anthropic      # Claude, same drawing
+uv run hazop-agent compare <jobId> --tenant Acme                       # side by side
 ```
 
 `compare` lines the two node breakdowns up by tag and reports, per page, the
@@ -196,11 +197,17 @@ GET                /agent/mcp-servers/{id}/tools   connection test: what the ser
 
 ## Tracing
 
-Set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` in `.env` (optionally
-`LANGSMITH_PROJECT`) to send traces to LangSmith. Each graph run becomes one
-trace, with a run per step node and the OpenAI calls nested under it (the
-client in `pipeline/llm.py` is wrapped with `wrap_openai`). Traces include the
-rendered drawing images, so they can be large.
+Tracing is on whenever `LANGSMITH_API_KEY` is set in `.env` (optionally
+`LANGSMITH_PROJECT`); `LANGSMITH_TRACING=false` switches it off. Each graph run becomes one
+trace, with a run per step node and the model calls nested under it: OpenAI's through
+`wrap_openai`, Claude's (pipeline, 3D view) through `tracing.traced_claude` with their token use.
+Traces include the rendered drawing images, so they can be large.
+
+Every run is labelled with the organisation (`tracing.py`): metadata `tenant_id` and the tag
+`tenant:<id>`. In LangSmith, filter on either to see one organisation's runs and their token
+use and cost. Chat threads appear as `<organisation id>:<jobId>`. LangSmith is for watching,
+not billing (runs go missing when it is off or unreachable), and everyone in the LangSmith
+workspace sees every organisation's traces: keep that access to Sparrow's team.
 
 ## How each step node decides what to do
 
@@ -222,22 +229,13 @@ provided the scores were computed for the nodes step 3 has now.
 State carries references and summaries, never the artifacts themselves.
 `step1.json` is megabytes, and a checkpointer would copy it after every node.
 
-## Relation to the JS pipeline
+## Relation to the JS pipeline (retired)
 
-Both pipelines use the same job directory (`data/jobs/<jobId>/` at the repo root), the same
-content-hash job id, and the same step 1 and step 2 artifacts. The agent
-reuses a drawing's step 1 and 2 from either side.
-
-From step 3 on, the agent has moved on. It writes rules-based `step3.json`
-(`"step": "step3-nodes"`) with its raw cache in `step3-nodes-raw.json`, and
-adds `step1b-sheet.json`. A pairwise `step3.json` or consolidation left by
-the JS pipeline is never reused; it is rebuilt. The JS CLI can't read the
-new step 3.
-
-`tests/test_parity_js.py` still replays cached raw responses through both
-implementations for steps 1–2, the legacy pairwise clustering
-(`step3/cluster.py`, no longer in the graph), and the consolidation merge
-arithmetic. All must match exactly.
+The agent started as a port of the JS pipeline (`server/src/pipeline`), which was
+removed in phase 2 of the multi-tenant rollout: it wrote straight to the shared data
+directory and knew nothing of organisations. It is in the git history. Jobs it wrote
+keep the same content-hash job id and step 1 and step 2 artifacts, so the agent still
+reuses them; a pairwise `step3.json` or consolidation it left is rebuilt.
 
 The PDF layer uses PyMuPDF instead of pdfjs. On the real tank-farm sheet,
 text runs match pdfjs to about 1e-8 of the page, and all 6,737 stroked

@@ -1,6 +1,7 @@
 """Organisations (tenants), phase 1 of the multi-tenant rollout: accounts belong to one
 organisation, admins only see their own, suspension and seats, the move of the accounts
 from before organisations existed, and every route resolving the caller's organisation."""
+import contextvars
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
 
@@ -10,7 +11,8 @@ from fastapi import Depends, FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
-from hazop_agent import auth, operators, tenancy, worksheets
+from hazop_agent import auth, operators, storage, tenancy, worksheets
+from hazop_agent.pipeline import jobs
 from hazop_agent.server import app
 
 from .conftest import user_as
@@ -228,7 +230,8 @@ CREATE TABLE comment_anchors (
 
 @pytest.fixture
 def legacy_db():
-    path = worksheets.db_path()
+    # Where hazop.sqlite3 was before organisations: at the top of the data directory.
+    path = jobs.data_root() / 'hazop.sqlite3'
     path.parent.mkdir(parents=True, exist_ok=True)
     future = (datetime.now(timezone.utc) + timedelta(days=3)).isoformat()
     with sqlite3.connect(path) as conn:
@@ -260,6 +263,8 @@ def test_existing_accounts_move_into_sparrow_internal_once(legacy_db):
 
 
 def test_existing_comments_keep_their_authors_after_the_move(legacy_db):
+    storage.move_shared_data()  # what the server does when it starts
+    legacy_db = worksheets.db_path_for(auth.list_tenants()[0]['id'])
     boss = sign_in('boss@example.com')
     (thread,) = client.get('/agent/hazop/studies/study/comments', headers=boss).json()['threads']
     assert thread['createdBy'] == {'id': 'u-member', 'name': 'Ann'}
@@ -329,6 +334,10 @@ def test_the_organisation_reaches_async_and_sync_routes():
 
 
 def test_no_organisation_means_an_error_not_a_default():
+    contextvars.Context().run(_no_organisation_set)
+
+
+def _no_organisation_set():  # in a fresh context: this file's fixtures set the test organisation
     with pytest.raises(tenancy.NoTenant):
         tenancy.current_tenant_id()
     with tenancy.acting_for('org-1'):

@@ -133,7 +133,7 @@ function Toolbar(props: {
           needing a working OPENAI_API_KEY. Remove once that path is trusted. */}
       <button className="subtle" onClick={props.onInsertTestNode} disabled={!isAdmin} title={isAdmin ? undefined : DENIED}>Insert test node</button>
       {/* Paints a step3.json / step3-consolidated.json already on disk, e.g.
-          from a CLI run (`uv run hazop-agent run` or `npm run pipeline step3`). */}
+          from a CLI run (`uv run hazop-agent run ... --tenant <organisation>`). */}
       <button onClick={props.onLoadPipelineNodes} disabled={!isAdmin} title={isAdmin ? 'Load a step3.json / step3-consolidated.json exported by the pipeline CLI' : DENIED}>
         Load pipeline nodes
       </button>

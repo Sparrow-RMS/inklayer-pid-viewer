@@ -27,18 +27,17 @@ old table is kept as hazop_rows_legacy.
 """
 import asyncio
 import io
-import os
 import re
 import sqlite3
 import uuid
 from contextlib import closing
-from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
+from . import tenancy
 from .auth import require
 from .pipeline import jobs
 from .streaming import STREAM_HEADERS, json_when_done
@@ -119,8 +118,13 @@ def parameter_of(text):
 
 
 def db_path():
-    # Read at call time, like jobs_root(), so tests can redirect it.
-    return Path(os.environ.get('HAZOP_DB') or jobs.jobs_root() / 'hazop.sqlite3')
+    """The current organisation's worksheet database (jobs.jobs_root())."""
+    return jobs.jobs_root() / 'hazop.sqlite3'
+
+
+def db_path_for(tenant_id):
+    """One organisation's worksheet database, for work that names it (tests, maintenance)."""
+    return jobs.tenant_root(tenant_id) / 'hazop.sqlite3'
 
 
 def _connect():
@@ -411,8 +415,9 @@ class GenerateIn(BaseModel):
     replace: bool = False  # delete the node's existing deviations first
 
 
-# Drafts in progress, by (study, node): a second click or a retry waits for the
-# draft already running instead of paying for another.
+# Drafts in progress, by (organisation, study, node): a second click or a retry waits for
+# the draft already running instead of paying for another. The organisation is part of the
+# key because two organisations can have the same study id (the same drawing).
 _drafts = {}
 
 
@@ -436,7 +441,7 @@ async def generate_node_worksheet(study_id: str, node_id: str, body: GenerateIn 
     except FileNotFoundError as err:
         raise HTTPException(404, f'no pipeline results for {study_id}; run the pipeline first') from err
 
-    key = (study_id, node_id)
+    key = (tenancy.current_tenant_id(), study_id, node_id)
     task = _drafts.get(key)
     if task is None:
         task = _drafts[key] = asyncio.create_task(_draft_and_save(study_id, node_id, replace))

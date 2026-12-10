@@ -1,11 +1,12 @@
 """hazop-survey: understand a P&ID like an engineer, then map its HAZOP nodes.
 
-    uv run hazop-survey drawing.pdf                    # all three stages
-    uv run hazop-survey <jobId>                        # a drawing already uploaded to the viewer
-    uv run hazop-survey <jobId> --force-from nodes     # redo the node map only
-    uv run hazop-survey <jobId> --force-from describe  # start over
+    uv run hazop-survey drawing.pdf --tenant Acme                    # all three stages
+    uv run hazop-survey <jobId> --tenant Acme                        # a drawing already uploaded to the viewer
+    uv run hazop-survey <jobId> --tenant Acme --force-from nodes     # redo the node map only
+    uv run hazop-survey <jobId> --tenant Acme --force-from describe  # start over
 
-Writes under data/jobs/<jobId>/<provider>/survey/ and leaves the pipeline's results alone.
+--tenant names the organisation whose drawing it is (its name or id). Writes under
+that organisation's job, <jobId>/<provider>/survey/, and leaves the pipeline's results alone.
 Runs on Claude (ANTHROPIC_API_KEY in agent/.env).
 """
 import argparse
@@ -51,13 +52,25 @@ def main(argv=None):
     parser.add_argument('target', help='a PDF path or a job id')
     parser.add_argument('--force-from', choices=STAGES, help='redo this stage and the ones after it')
     parser.add_argument('--max-turns', type=int, default=60, help='model turns allowed per stage (default 60)')
+    parser.add_argument('--tenant', required=True, help="the organisation: its name or id (see hazop-agent list-tenants)")
     args = parser.parse_args(argv)
 
     load_dotenv(_AGENT_ROOT / '.env')
     import os
     os.environ['PIPELINE_PROVIDER'] = 'anthropic'
 
-    result = asyncio.run(survey(args.target, force_from=args.force_from, on_event=_print, max_turns=args.max_turns))
+    from .. import tenancy, tracing
+    from ..cli import _resolve_tenant
+    from ..storage import move_shared_data
+    tracing.enable_by_default()
+    move_shared_data()
+    try:
+        tenant = _resolve_tenant(args.tenant)
+    except ValueError as err:
+        print(err)
+        return 1
+    with tenancy.acting_for(tenant['id']), tracing.for_tenant():
+        result = asyncio.run(survey(args.target, force_from=args.force_from, on_event=_print, max_turns=args.max_turns))
     print('\ndone')
     for key in ('description', 'operations', 'nodes'):
         print(f'  {key}: {result[key]}')

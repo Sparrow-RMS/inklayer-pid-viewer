@@ -12,8 +12,10 @@ limits, 408/409/5xx, connection resets) are handled by the SDK's own
 `max_retries`, which backs off exponentially and honours Retry-After — the
 same policy the JS pipeline implements by hand.
 
-The client is wrapped for LangSmith, so each call shows up as a child run of
-the graph node that made it. Tracing is off unless LANGSMITH_TRACING=true.
+Every call is traced for LangSmith as a child run of the graph node that made it,
+labelled with the organisation it was made for (tracing.py): OpenAI's through the
+wrapped client, Claude's through tracing.traced_claude. Tracing is on when a
+LangSmith key is set, unless LANGSMITH_TRACING=false.
 """
 import asyncio
 import json
@@ -24,6 +26,8 @@ import jsonschema
 from anthropic import AsyncAnthropic, BadRequestError
 from langsmith.wrappers import wrap_openai
 from openai import AsyncOpenAI
+
+from .. import tracing
 
 _client = None
 _anthropic_client = None
@@ -125,7 +129,9 @@ def anthropic_max_tokens():
     return max(1024, value)
 
 
+@tracing.traced_claude
 async def _anthropic_message(*, system, messages, model, schema=None):
+    tracing.mark_claude(model)
     # Streamed: a whole-sheet extraction can run long, and a non-streaming call
     # with this max_tokens would trip the SDK's timeout guard.
     output_config = {'effort': os.environ.get('ANTHROPIC_PIPELINE_EFFORT') or 'high'}
@@ -183,7 +189,12 @@ def _parse_unconstrained(text, schema):
 
 async def anthropic_structured_call(*, system, content, schema, schema_name, model=None):
     """structured_call on Claude, whatever PIPELINE_PROVIDER says."""
-    model = model or anthropic_model_name()
+    with tracing.for_tenant():
+        return await _anthropic_structured_call(system=system, content=content, schema=schema, schema_name=schema_name,
+                                                model=model or anthropic_model_name())
+
+
+async def _anthropic_structured_call(*, system, content, schema, schema_name, model):
     messages = [{'role': 'user', 'content': [_anthropic_part(p) for p in content]}]
     if schema_name not in _uncompilable_schemas:
         try:
@@ -225,14 +236,15 @@ async def structured_call(*, system, content, schema, schema_name, model=None):
     if provider() == 'anthropic':
         return await anthropic_structured_call(system=system, content=content, schema=schema, schema_name=schema_name,
                                                 model=model or model_name())
-    response = await get_client().responses.create(
-        model=model or model_name(),
-        input=[
-            {'role': 'system', 'content': system},
-            {'role': 'user', 'content': content},
-        ],
-        text={'format': {'type': 'json_schema', 'name': schema_name, 'strict': True, 'schema': schema}},
-    )
+    with tracing.for_tenant():
+        response = await get_client().responses.create(
+            model=model or model_name(),
+            input=[
+                {'role': 'system', 'content': system},
+                {'role': 'user', 'content': content},
+            ],
+            text={'format': {'type': 'json_schema', 'name': schema_name, 'strict': True, 'schema': schema}},
+        )
     return json.loads(response.output_text)
 
 

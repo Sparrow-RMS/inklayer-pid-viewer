@@ -16,8 +16,8 @@ storage, debugging) is the project's documentation manual.
 inklayer-pid-viewer/
 ├── src/       React + Vite viewer: PDF, painted nodes, node cards, worksheet, study package, chat
 ├── agent/     Python agent server (FastAPI + LangGraph): the pipeline, worksheets, study package, chat
-├── data/      Created on first run: every drawing's results, worksheets and chats (not in git)
-└── server/    The original JS pipeline (server/src/pipeline), kept for reference; nothing runs it
+└── data/      Created on first run (not in git): accounts.sqlite3, and one folder per organisation
+               (data/jobs/tenants/<id>/) with its drawings' results, worksheets, chats and study packages
 ```
 
 ## Running it
@@ -89,11 +89,23 @@ and comment but cannot chat, upload, run HAZOP or save drawing changes,
 
 ## Data
 
-Everything is stored under `data/jobs/` (set `PIPELINE_JOBS_DIR` in
-`agent/.env` to move it): one folder per drawing with its pipeline results,
-plus `accounts.sqlite3` (organisations, users, invitations, operators),
-`hazop.sqlite3` (worksheets, comments, study package) and `chat.sqlite3` (chat
-threads). Drawings and worksheets are not yet separated per organisation (phase 2
-of the rollout), so don't onboard a second real client before that. Back up `data/` — the worksheets in it are the team's work.
+Everything is stored under `data/jobs/` (set `PIPELINE_JOBS_DIR` in `agent/.env` to move it):
+
+```
+data/jobs/
+├── accounts.sqlite3            organisations, users, invitations, operators (shared)
+└── tenants/<organisation id>/  one folder per organisation, nothing shared between them:
+    ├── <jobId>/                a drawing's pipeline results, source PDF and 3D view
+    ├── hazop.sqlite3           worksheets, comments, study package
+    ├── chat.sqlite3            chat threads
+    └── studies/                study package files
+```
+
+Each organisation only ever reads and writes its own folder: the folder comes from the
+signed-in user's organisation, and there is no default. The same drawing uploaded by two
+organisations is two separate jobs. On the first start of this version, the data from
+before (everything at the top of `data/jobs/` except `accounts.sqlite3`) moves into
+**Sparrow (internal)**'s folder; the agent logs what it moved.
+Back up `data/` — the worksheets in it are the team's work.
 
 See [`agent/README.md`](agent/README.md) for the pipeline's command line.

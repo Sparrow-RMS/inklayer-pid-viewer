@@ -1,14 +1,17 @@
 """Command line entry point for the HAZOP node agent.
 
-    uv run hazop-agent run drawing.pdf                 # full pipeline, reusing cached steps
-    uv run hazop-agent run <jobId> --max-nodes 9       # add consolidation to an existing job
-    uv run hazop-agent run <jobId> --replay            # re-apply deterministic rules, no model calls
-    uv run hazop-agent run <jobId> --force-from step2  # redo step 2 onward
-    uv run hazop-agent worksheet <jobId> p0-node-1     # step 4: draft a node's HAZOP worksheet (--save adds it)
+Commands that work on drawings name the organisation they work for with --tenant (its
+name, or its id from `list-tenants`); there is no default organisation:
+
+    uv run hazop-agent run drawing.pdf --tenant "Sparrow (internal)"   # full pipeline, reusing cached steps
+    uv run hazop-agent run <jobId> --tenant Acme --max-nodes 9         # add consolidation to an existing job
+    uv run hazop-agent run <jobId> --tenant Acme --replay              # re-apply deterministic rules, no model calls
+    uv run hazop-agent run <jobId> --tenant Acme --force-from step2    # redo step 2 onward
+    uv run hazop-agent worksheet <jobId> p0-node-1 --tenant Acme       # step 4: draft a node's HAZOP worksheet (--save adds it)
+    uv run hazop-agent list --tenant Acme                              # the organisation's jobs on disk
     uv run hazop-agent samples                         # build the reference library from docs/hazop_samples/
     uv run hazop-agent graph                           # print the graph as Mermaid
     uv run hazop-agent serve                           # HTTP endpoint for the viewer (AGENT_PORT, default 4002)
-    uv run hazop-agent list                            # jobs on disk
 
 Platform operators (Sparrow's sales and ops) manage organisations; passwords are prompted for:
 
@@ -18,7 +21,8 @@ Platform operators (Sparrow's sales and ops) manage organisations; passwords are
     uv run hazop-agent set-tenant-status --tenant "Acme" --status suspended|active
     uv run hazop-agent list-tenants
 
-Artifacts live in data/jobs/<jobId>/ at the repo root (PIPELINE_JOBS_DIR moves it).
+Artifacts live in data/jobs/tenants/<organisation id>/<jobId>/ at the repo root
+(PIPELINE_JOBS_DIR moves data/jobs).
 """
 import argparse
 import asyncio
@@ -27,10 +31,13 @@ import json
 import os
 from pathlib import Path
 
+from contextlib import closing
+
 from dotenv import load_dotenv
 
 from .graph.builder import graph
 from .graph.state import STEPS
+from . import tenancy, tracing
 from .pipeline import jobs
 from .pipeline.llm import PROVIDERS, model_name, provider as current_provider
 
@@ -86,6 +93,20 @@ _ACCOUNT_COMMANDS = {'create-operator': _create_operator, 'create-tenant': _crea
 
 def _load_env():
     load_dotenv(_AGENT_ROOT / '.env')
+
+
+# Commands that read or write an organisation's drawings: they need --tenant.
+_TENANT_COMMANDS = {'run', 'worksheet', 'list', 'compare'}
+
+
+def _resolve_tenant(value):
+    """An organisation by its id or (any capitalisation of) its name."""
+    from .auth import _connect
+    with closing(_connect()) as conn:
+        row = conn.execute('SELECT id, name, status FROM tenants WHERE id = ? OR name = ?', (value, value.strip())).fetchone()
+    if row is None:
+        raise ValueError(f'no organisation {value!r}; `hazop-agent list-tenants` shows them')
+    return row
 
 
 def _step_options(args):
@@ -149,7 +170,7 @@ async def _run(args):
 
     # The drawing's thread (its job id), shared with the viewer's chat.
     thread_id = jobs.job_id_for(target.name, target.read_bytes()) if 'pdf_path' in payload else args.target
-    config = {'configurable': {'thread_id': thread_id}, 'metadata': {'thread_id': thread_id}, 'run_name': 'hazop-pipeline'}
+    config = tracing.run_config(thread_id, 'hazop-pipeline')
 
     final = {}
     async for mode, chunk in graph.astream(payload, config=config, stream_mode=['custom', 'updates', 'values']):
@@ -208,9 +229,12 @@ def main(argv=None):
     # Which model API the pipeline calls; overrides PIPELINE_PROVIDER in .env.
     provider = argparse.ArgumentParser(add_help=False)
     provider.add_argument('--provider', choices=PROVIDERS, help='model API for the pipeline (default: PIPELINE_PROVIDER, else openai)')
+    # Which organisation's drawings a command works on.
+    tenant_arg = argparse.ArgumentParser(add_help=False)
+    tenant_arg.add_argument('--tenant', required=True, help="the organisation: its name or id (see list-tenants)")
 
-    run = sub.add_parser('run', parents=[provider], help='run the pipeline graph on a PDF or an existing job id')
-    run.add_argument('target', help='path to a PDF, or a job id under data/jobs')
+    run = sub.add_parser('run', parents=[provider, tenant_arg], help='run the pipeline graph on a PDF or an existing job id')
+    run.add_argument('target', help="path to a PDF, or one of the organisation's job ids")
     run.add_argument('--max-nodes', type=int, help='consolidate each page to at most this many nodes')
     run.add_argument('--min-relatedness', type=float, help='below this, a consolidation merge is flagged forced (default 0.3)')
     run.add_argument('--force-from', choices=STEPS, help='recompute this step and every step after it')
@@ -227,8 +251,8 @@ def main(argv=None):
     run.add_argument('--max-pairs-per-call', type=int, default=40)
     run.add_argument('--no-repair', action='store_true', help='step 3: skip the repair pass when validation finds errors')
 
-    ws = sub.add_parser('worksheet', parents=[provider], help="step 4: draft one node's HAZOP worksheet")
-    ws.add_argument('job', help='job id under data/jobs')
+    ws = sub.add_parser('worksheet', parents=[provider, tenant_arg], help="step 4: draft one node's HAZOP worksheet")
+    ws.add_argument('job', help="one of the organisation's job ids")
     ws.add_argument('node', help='node id, e.g. p0-node-1')
     ws.add_argument('--save', action='store_true', help="add the draft to the node's worksheet (skips deviations already there)")
     ws.add_argument('--replace', action='store_true', help="with --save: delete the node's existing deviations first")
@@ -237,9 +261,9 @@ def main(argv=None):
     samples.add_argument('--force', action='store_true', help='read every report again, not only new or changed ones')
 
     sub.add_parser('graph', help='print the graph as Mermaid')
-    sub.add_parser('list', parents=[provider], help='list jobs on disk')
-    cmp = sub.add_parser('compare', help="compare OpenAI's and Claude's node breakdowns of one drawing")
-    cmp.add_argument('job', help='job id under data/jobs, run on both providers')
+    sub.add_parser('list', parents=[provider, tenant_arg], help="list the organisation's jobs on disk")
+    cmp = sub.add_parser('compare', parents=[tenant_arg], help="compare OpenAI's and Claude's node breakdowns of one drawing")
+    cmp.add_argument('job', help="one of the organisation's job ids, run on both providers")
     cmp.add_argument('--consolidated', action='store_true', help='compare the consolidated (max nodes) breakdowns')
     cmp.add_argument('--json', action='store_true', help='print the comparison as JSON')
     op = sub.add_parser('create-operator', help='create a platform operator (Sparrow sales/ops), or reset its password')
@@ -266,14 +290,20 @@ def main(argv=None):
 
     args = parser.parse_args(argv)
     _load_env()
+    tracing.enable_by_default()
     if getattr(args, 'provider', None):
         os.environ['PIPELINE_PROVIDER'] = args.provider
 
-    if args.command == 'compare':
-        from .pipeline.compare import compare, format_report
-        report = compare(args.job, 'step3-consolidated' if args.consolidated else 'step3')
-        print(json.dumps(report, indent=2) if args.json else format_report(report))
-        return 1 if report.get('missing') else 0
+    if args.command in _TENANT_COMMANDS:
+        from .storage import move_shared_data
+        move_shared_data()  # data from before each organisation had its own folder (storage.py)
+        try:
+            tenant = _resolve_tenant(args.tenant)
+        except ValueError as err:
+            print(err)
+            return 1
+        with tenancy.acting_for(tenant['id']):
+            return _drawing_command(args)
 
     if args.command in _ACCOUNT_COMMANDS:
         try:
@@ -301,6 +331,16 @@ def main(argv=None):
         if not library['files']:
             print(f'Put past HAZOP reports (PDF, Excel, Word) in {SAMPLES_DIR} and run this again.')
         return 0
+    raise AssertionError(f'unhandled command {args.command}')
+
+
+def _drawing_command(args):
+    """A command on one organisation's drawings, run inside tenancy.acting_for(...)."""
+    if args.command == 'compare':
+        from .pipeline.compare import compare, format_report
+        report = compare(args.job, 'step3-consolidated' if args.consolidated else 'step3')
+        print(json.dumps(report, indent=2) if args.json else format_report(report))
+        return 1 if report.get('missing') else 0
     if args.command == 'worksheet':
         return asyncio.run(_worksheet(args))
     if args.command == 'list':

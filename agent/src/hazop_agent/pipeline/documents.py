@@ -114,7 +114,7 @@ def study_documents(study_id):
     for r in rows:
         if r['doc_type'] not in USED_TYPES:
             continue
-        file = jobs.jobs_root() / 'studies' / study_id / 'documents' / r['id'] / r['file_name']
+        file = jobs.study_dir(study_id) / 'documents' / r['id'] / r['file_name']
         text = extract_text(file) if file.exists() else None
         docs.append({
             'id': r['id'], 'type': r['doc_type'], 'typeName': TYPE_NAMES[r['doc_type']], 'fileName': r['file_name'],

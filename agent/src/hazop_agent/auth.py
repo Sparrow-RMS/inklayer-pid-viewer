@@ -164,8 +164,9 @@ def _import_legacy_accounts(conn):
     because their token has no organisation. The old tables stay as a backup."""
     if conn.execute("SELECT 1 FROM meta WHERE key = 'legacy_import'").fetchone():
         return
-    from .worksheets import db_path  # worksheets imports this module
-    legacy = db_path()
+    # Where hazop.sqlite3 was before each organisation had its own folder; storage.py moves it
+    # into Sparrow (internal)'s folder, after this import has run.
+    legacy = jobs.data_root() / 'hazop.sqlite3'
     users, invites = [], []
     if legacy.exists() and legacy.resolve() != accounts_db_path().resolve():
         with closing(sqlite3.connect(legacy.resolve().as_uri() + '?mode=ro', uri=True)) as old:

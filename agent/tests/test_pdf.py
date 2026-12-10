@@ -11,7 +11,7 @@ import pytest
 
 from hazop_agent.pipeline.pdf import extract_text_items, extract_vector_segments, load_pdf, page_geometry, render_region
 
-from .conftest import FIXTURE_PDF, SERVER_JOBS
+from .conftest import FIXTURE_PDF, _real_job
 
 
 @pytest.fixture
@@ -42,8 +42,9 @@ def test_text_boxes_are_normalized_and_inside_the_page(page):
 
 
 def test_text_boxes_match_the_js_pipeline_for_the_same_pdf(page):
-    reference = SERVER_JOBS / 'pid-sample-8c299cdeb0b7' / 'step1-raw.json'
-    if not reference.exists():
+    job = _real_job('pid-sample-8c299cdeb0b7')
+    reference = job / 'step1-raw.json' if job else None
+    if reference is None or not reference.exists():
         pytest.skip('JS reference job not present')
     js_items = json.loads(reference.read_text())['pages'][0]['textItems']
     by_str = {}

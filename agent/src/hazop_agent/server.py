@@ -45,12 +45,13 @@ The run result's document has the reviewer's saved edits applied (pipeline/edits
 import asyncio
 import json
 import tempfile
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
-from . import access
+from . import access, storage, tracing
 from . import chat as chat_agent
 from .auth import require, signed_in, writes_need
 from .auth import router as auth_router
@@ -68,7 +69,18 @@ from .worksheets import router as worksheets_router
 # One run at a time: two runs of the same drawing would write the same job directory.
 _run_lock = asyncio.Lock()
 
+
+
+@asynccontextmanager
+async def lifespan(app):
+    tracing.enable_by_default()
+    # Data from before each organisation had its own folder moves into Sparrow (internal)'s (storage.py).
+    storage.move_shared_data()
+    yield
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title='hazop-agent',
     description='P&ID to HAZOP nodes, worksheets, study package, chat and 3D plant views. '
                 'Send the app API key as `X-API-Key` when the server has AGENT_API_KEYS set, and sign in (POST /agent/auth/login) for the `Authorization: Bearer` session token.',
@@ -78,6 +90,14 @@ app = FastAPI(
     redoc_url=None,
 )
 access.install(app)
+
+
+@app.exception_handler(jobs.BadId)
+async def _bad_id(request, err):
+    # An id that can't be one (e.g. one with a slash, which could reach another organisation's folder).
+    return JSONResponse({'detail': str(err)}, status_code=404)
+
+
 # Sign-in, invitations and users (auth.py) check their own roles; the rest need a signed-in user:
 # reads for anyone, writes for the roles listed (worksheet edits: members too). Every check goes
 # through auth.signed_in, which sets the user's organisation for the request (tenancy.py).
@@ -129,7 +149,7 @@ async def _stream(data, name, max_nodes):
                 payload['max_nodes'] = max_nodes
             # The drawing's thread: the same id the viewer and the chat use.
             thread_id = jobs.job_id_for(name, data)
-            config = {**chat_agent.thread_config(thread_id), 'run_name': 'hazop-pipeline'}
+            config = chat_agent.thread_config(thread_id, 'hazop-pipeline')
             # Lets the viewer tell a fresh run (minutes of model calls) from a replay of
             # this drawing's saved nodes before any step reports.
             artifact = 'step3-consolidated' if max_nodes else 'step3'
