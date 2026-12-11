@@ -158,7 +158,8 @@ export function flashNode(node: ReviewedNode) {
 }
 
 /** Focus an already loaded page without remounting the annotator. */
-export function zoomViewerTo(box: Box, pageIndex: number) {
+/** `fitBox`: scale so the box fills the view (the agent's crop), instead of keeping the current scale when the box is already big enough to inspect. */
+export function zoomViewerTo(box: Box, pageIndex: number, fitBox = false) {
   const sequence = focusSequence.current
   const page = document.querySelector<HTMLElement>(`.pdfViewer .page[data-page-number="${pageIndex + 1}"]`)
   const container = page?.parentElement?.parentElement
@@ -167,11 +168,11 @@ export function zoomViewerTo(box: Box, pageIndex: number) {
     const fill = (share: number) => Math.min(
       (c.width * share) / (Math.max(box.width, 0.004) * page.clientWidth),
       (c.height * share) / (Math.max(box.height, 0.004) * page.clientHeight))
-    let factor = fill(ZOOM_FILL)
+    let factor = fitBox ? fill(FIT_FILL) : fill(ZOOM_FILL)
     // Keep the current scale when the next item is already large enough to inspect.
-    if (factor > 1 && Math.max(box.width * page.clientWidth, box.height * page.clientHeight) >= 64) factor = 1
+    if (!fitBox && factor > 1 && Math.max(box.width * page.clientWidth, box.height * page.clientHeight) >= 64) factor = 1
     // Zoom out only as far as needed to show the whole box (H6's 20-item card went to 22% with ZOOM_FILL).
-    if (factor < 1) factor = Math.min(1, fill(FIT_FILL))
+    if (!fitBox && factor < 1) factor = Math.min(1, fill(FIT_FILL))
     factor = Math.max(1 / MAX_ZOOM_STEP, Math.min(MAX_ZOOM_STEP, factor))
     markZoom(`current zoom, adjustment ×${factor.toFixed(2)}`)
     if (factor >= 0.9 && factor <= 1.1) {
@@ -197,7 +198,7 @@ export function showZoomBox([x0, y0, x1, y1]: [number, number, number, number], 
   const box = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
   clearFocus()
   const sequence = focusSequence.current
-  zoomViewerTo(box, 0)
+  zoomViewerTo(box, 0, true)
   whenPageSettled(0, (page, container) => outlineBox(box, page, container, { kind: 'zoom', border: '2px dashed var(--ds-accent)', label }),
     { stableMs: 0, requireLoaded: false, isCurrent: () => sequence === focusSequence.current })
 }
