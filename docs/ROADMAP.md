@@ -160,6 +160,7 @@ Plan: `docs/superpowers/plans/2026-11-30-open-questions-review.md` (its checkbox
 - [ ] 4.2 Settle nodes A (harness) or B (pipeline). Then run gates A1–A3 on DG-004, DG-010 and HSD. Paid.
 - [ ] 4.3 Run 5977 last, once the pipeline is final
 - [ ] 4.4 Commit when asked
+- [ ] 4.5 **Before deployment: provider errors must never reach the user raw (user decision 2026-12-11).** Today a run that hits OpenAI's 429 / `credit_balance_exhausted` shows a friendly line in the chat but also the raw provider message under 'Details' (the viewer matches the raw text to pick the friendly line). Fix: the agent returns **HTTP 500** with a plain error message and a stable error code (e.g. 'provider_out_of_credits': 'The model service has no credits left. Ask an admin to add credits, then run again.'), **logs the full raw error on the server** (agent log, with run id), and the viewer shows only that message: no raw system or provider text, no 'Details' with the raw error, no string-matching on provider messages. Applies to every model path (harness run, workflow run, review Send, generate worksheet, chat, 3D). Test: a mocked 429 gives a 500 with the friendly message, the raw text appears only in the server log and never in the response body.
 
 ---
 
