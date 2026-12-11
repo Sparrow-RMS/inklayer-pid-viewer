@@ -22,7 +22,7 @@ from langgraph.prebuilt import create_react_agent
 
 from . import tracing, usage
 from .pipeline import edits, jobs
-from .pipeline.llm import openai_model_name
+from .pipeline.llm import chat_model_name
 
 # Worksheet comments keep their row data in the prompt only for the newest few.
 KEEP_ROW_DATA = 3
@@ -209,7 +209,7 @@ async def get_agent():
             path.parent.mkdir(parents=True, exist_ok=True)
             saver = AsyncSqliteSaver(await aiosqlite.connect(str(path)))
             await saver.setup()
-            model = ChatOpenAI(model=openai_model_name(), use_responses_api=True)
+            model = ChatOpenAI(model=chat_model_name(), use_responses_api=True)
             # a RunnableLambda, so the prompt gets the config (the thread = the drawing)
             _agents[path] = create_react_agent(model, TOOLS, prompt=RunnableLambda(_prompt), checkpointer=saver, name='hazop-chat')
     return _agents[path]
@@ -245,7 +245,7 @@ async def chat(job_id, message, display=None):
         for step, value in update.items():
             for m in (value or {}).get('messages', []):
                 if isinstance(m, AIMessage):
-                    usage.record_langchain(m, openai_model_name())
+                    usage.record_langchain(m, chat_model_name())
                     for call in m.tool_calls:
                         yield {'type': 'tool', 'name': call['name'], 'args': call['args']}
                     if not m.tool_calls and _text(m).strip():

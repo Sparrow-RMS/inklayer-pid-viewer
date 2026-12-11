@@ -180,3 +180,15 @@ def test_the_display_line_is_not_sent_to_the_model_api():
     from langchain_openai.chat_models.base import _convert_message_to_dict
     m = HumanMessage('row data', additional_kwargs={'display': 'Comment on 1.1 cause'})
     assert 'display' not in _convert_message_to_dict(m)
+
+
+def test_chat_uses_its_own_model_setting(monkeypatch):
+    from hazop_agent.pipeline import llm
+
+    for name in ('CHAT_MODEL', 'PIPELINE_MODEL', 'OPENAI_MODEL'):
+        monkeypatch.delenv(name, raising=False)
+    assert llm.chat_model_name() == 'gpt-6.1-terra'
+    monkeypatch.setenv('PIPELINE_MODEL', 'gpt-pipeline')  # the pipeline's setting doesn't move the chat
+    assert llm.chat_model_name() == 'gpt-6.1-terra'
+    monkeypatch.setenv('CHAT_MODEL', 'gpt-other')
+    assert llm.chat_model_name() == 'gpt-other'

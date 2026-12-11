@@ -70,6 +70,11 @@ def openai_model_name():
     return os.environ.get('PIPELINE_MODEL') or os.environ.get('OPENAI_MODEL') or 'gpt-5.6'
 
 
+def chat_model_name():
+    """The OpenAI model behind the chat about a drawing (chat.py), apart from the pipeline's."""
+    return os.environ.get('CHAT_MODEL') or 'gpt-6.1-terra'
+
+
 def anthropic_model_name():
     return os.environ.get('ANTHROPIC_PIPELINE_MODEL') or 'claude-opus-5-5'
 

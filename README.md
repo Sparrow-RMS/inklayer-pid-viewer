@@ -89,7 +89,7 @@ are built in; for OpenAI's models (or to change a price) put them in a JSON file
 `MODEL_PRICES_FILE` in `agent/.env`, in US dollars per million tokens:
 
 ```json
-{"gpt-5.6": {"input": 1.0, "output": 8.0, "cacheRead": 0.1}}
+{"gpt-6.1-terra": {"input": 1.0, "output": 8.0, "cacheRead": 0.1}}
 ```
 
 (Example numbers only: use OpenAI's current price list. A price of 0 really means free.)
