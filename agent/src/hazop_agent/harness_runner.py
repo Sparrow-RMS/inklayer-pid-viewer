@@ -3,11 +3,13 @@
     POST /agent/harness/run?fileName=   (body: the PDF)  -> NDJSON
         {"type": "started", "runId": ...}
         {"type": "progress", "message": ..., "elapsedS": ..., "costUsd": ...}
-        {"type": "result", "jobId": ...}  or  {"type": "error", "message": ..., "offerWorkflow": true}
+        {"type": "result", "jobId": ..., "answer": the agent's last message}  or  {"type": "error", "message": ..., "offerWorkflow": true}
+        {"type": "cancelled", "runId": ...}   after POST .../cancel (admin): the trace and zooms are kept, nothing is imported
+    POST /agent/harness/runs/{runId}/cancel   kills the harness; {"status": ...}; a finished or cancelled run is left as it is
     GET  /agent/harness/runs/{runId}      the saved status (also after a server restart)
     GET  /agent/harness/runs/{runId}/files/{name}.png   a crop the agent rendered (any signed-in user)
-    GET  /agent/harness/runs/{runId}/trace              {"events": [...]}: the step/zoom events, re-parsed from the trace
-The stream also carries {"type": "step", ...} and {"type": "zoom", ...} events, built by TraceEvents.
+    GET  /agent/harness/runs/{runId}/trace              {"events": [...], "status", "answer", "elapsedS", "costUsd"}: re-parsed from the trace
+The stream also carries {"type": "step", ...} and {"type": "zoom", ...} events, built by TraceEvents (each with an `order`).
 
 A watcher task, not tied to the request, owns RUN_LOCK from start to exit, so a closed
 browser tab never leaves a half-watched run or a stuck lock.
@@ -87,6 +89,7 @@ class TraceEvents:
 
     def __init__(self):
         self.t0, self.n = None, 0
+        self.answer = ''  # the last main-agent text block, capped like a step
         self.regions = []  # (name, box) from the task descriptions
         self.pending = {}  # tool_call_id -> [(out, dpi arg, box)] for renders waiting for their result
 
@@ -112,6 +115,8 @@ class TraceEvents:
                     out.append(self._step('reasoning', m.group(1).strip() if m else _heading(text[:1000]), (m.group(2) if m else text).strip(), base))
             elif block.get('type') == 'text' and (block.get('text') or '').strip():
                 out.append(self._step('text', _heading(block['text'][:1000]), block['text'].strip(), base))
+                if not rec.get('namespace'):
+                    self.answer = block['text'].strip()[:4000]
         for call in data.get('tool_calls') or []:
             args = call.get('args') or {}
             if call.get('name') == 'task':
@@ -135,7 +140,7 @@ class TraceEvents:
 
     def _step(self, source, heading, text, base, box=None):
         self.n += 1
-        step = {'type': 'step', 'id': f's{self.n}', 'heading': heading, 'text': text[:4000], 'source': source,
+        step = {'type': 'step', 'id': f's{self.n}', 'order': self.n, 'heading': heading, 'text': text[:4000], 'source': source,
                 'notable': source == 'text', **base}
         return {**step, 'box': box} if box else step
 
@@ -155,7 +160,8 @@ class TraceEvents:
             hits = [r for r in self.regions if r[1][0] <= cx <= r[1][2] and r[1][1] <= cy <= r[1][3]]
             region = min(hits, key=lambda r: (r[1][2] - r[1][0]) * (r[1][3] - r[1][1]))[0] if hits else None  # the tightest region
             self.n += 1
-            out.append({'type': 'zoom', 'id': f'z{self.n}', 'box': box, 'dpi': int(dpi.group(1)) if dpi else dpi_arg,
+            out.append({'type': 'zoom', 'id': f'z{self.n}', 'order': self.n, 'page': 0, 'box': box,
+                        'bbox': [round(box[0], 4), round(box[1], 4), round(box[2] - box[0], 4), round(box[3] - box[1], 4)], 'dpi': int(dpi.group(1)) if dpi else dpi_arg,
                         'image': name if re.fullmatch(r'scratch/[\w.-]+\.png', norm) else None, 'label': name.removesuffix('.png'),
                         'region': region, **base})
         return out
@@ -233,6 +239,7 @@ async def _watch(st, proc):
             st['costUsd'] = round(_usage_cost(ln, model, usage), 4)
             st['message'] = describe_event(ln) or st['message']
             st['events'].extend(parser.feed(ln))
+        st['answer'] = parser.answer
         _save(st)
 
     try:
@@ -243,7 +250,10 @@ async def _watch(st, proc):
             tail()
         await reader
         tail()
-        st.update(await asyncio.to_thread(_finish, run_dir[0], proc.returncode))  # the import keys the PDF's content (about 0.5 s)
+        if st.get('cancelRequested'):  # the half-written run is never imported
+            st.update(status='cancelled', message='cancelled')
+        else:
+            st.update(await asyncio.to_thread(_finish, run_dir[0], proc.returncode))  # the import keys the PDF's content (about 0.5 s)
     except Exception as err:  # noqa: BLE001  # reason: any failure must still end the run as failed, with the lock released
         st.update(status='failed', message=f'{type(err).__name__}: {err}')
     finally:
@@ -288,10 +298,11 @@ async def run(request: Request, fileName: str = Query('document.pdf')):
         pdf = folder / name  # the import names the job after this file
         pdf.write_bytes(data)
         st = {'runId': uuid.uuid4().hex[:12], 'key': key, 'status': 'running', 'startedAt': jobs.now_iso(), 't0': time.time(),
-              'elapsedS': 0, 'costUsd': 0, 'message': 'starting the harness', 'jobId': None, 'runDir': None, 'events': []}
+              'elapsedS': 0, 'costUsd': 0, 'message': 'starting the harness', 'jobId': None, 'runDir': None, 'events': [], 'answer': '', 'proc': None}
         proc = await asyncio.create_subprocess_exec(*_command(pdf), stdout=asyncio.subprocess.PIPE,
                                                     stderr=asyncio.subprocess.STDOUT, cwd=AGENT_ROOT,
                                                     env={**os.environ, 'OPENAI_LOG': 'info'})
+        st['proc'] = proc
         _save(st)
         task = asyncio.create_task(_watch(st, proc))  # from here the watcher releases the lock
     except BaseException as err:
@@ -323,7 +334,9 @@ async def _stream(st):
     for e in st['events'][sent:]:  # every step and zoom goes out before the result
         yield _line(e)
     if st['status'] == 'done':
-        yield _line({'type': 'result', 'jobId': st['jobId'], 'message': st['message']})
+        yield _line({'type': 'result', 'jobId': st['jobId'], 'message': st['message'], 'answer': st.get('answer', '')})
+    elif st['status'] == 'cancelled':
+        yield _line({'type': 'cancelled', 'runId': st['runId']})
     else:
         yield _line({'type': 'error', 'message': st['message'], 'offerWorkflow': True})
 
@@ -372,5 +385,21 @@ def trace(run_id: str):
     f = _run_dir(_load(run_id)) / 'trace' / 'events.jsonl'
     if not f.is_file():
         raise HTTPException(404, 'no trace')
-    parser = TraceEvents()
-    return {'events': [e for ln in f.read_text(encoding='utf-8', errors='replace').splitlines() for e in parser.feed(ln)]}
+    st, parser = _load(run_id), TraceEvents()
+    events = [e for ln in f.read_text(encoding='utf-8', errors='replace').splitlines() for e in parser.feed(ln)]
+    return {'events': events, 'status': st['status'], 'answer': parser.answer, 'elapsedS': st['elapsedS'], 'costUsd': st['costUsd']}
+
+
+@router.post('/agent/harness/runs/{run_id}/cancel')  # admin only: the router's writes_need('admin')
+async def cancel(run_id: str):
+    st = _load(run_id)
+    proc = st.get('proc')
+    if st['status'] != 'running' or not proc or proc.returncode is not None:  # finished, cancelled, or already exiting
+        return {'status': st['status']}
+    st['cancelRequested'] = True
+    proc.kill()
+    for _ in range(100):  # the watcher flushes the last events and sets the status
+        if st['status'] != 'running':
+            break
+        await asyncio.sleep(0.05)
+    return {'status': st['status']}

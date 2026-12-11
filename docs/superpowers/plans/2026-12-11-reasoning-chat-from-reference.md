@@ -36,7 +36,7 @@ S2 **Viewport zoom (viewer, the risky one)**: `viewportZoom(bbox, page, opts)` o
 S3 **Chat card**: `ReasoningCard` replaces the thinking accordion and the zoom bubbles: header button with aria-expanded, status icon (dots, check, stop), meta with plural rules ("1 step · 1 zoom point"), the ordered timeline, footer (latest step + Stop while running, the answer when done, "Run stopped" when stopped), chips with aria-pressed and a visible focus ring, aria-live on the list. Auto-collapse on done; reopening shows every chip. One card per turn.
 S4 **Follow + states**: follow on at run start, off on any chip click, wheel, pan, Fit sheet, Esc; live zoom events drive `viewportZoom` only while following. Stop button calls the cancel route; stopped card keeps steps and zooms.
 S5 **Restore from history**: on reload or Recent, rebuild the card from `/trace` (the finished or stopped run) so every chip works. This also closes the earlier "reattach" gap for live runs.
-S6 **Cancel route (if decision 2 = yes)**: `POST /agent/harness/runs/{id}/cancel`, admin only; test with the fake harness.
+S6 **Cancel route (if decision 2 = yes)**: `POST /agent/harness/runs/{id}/cancel`, admin only; test with the fake harness. The NDJSON stream ends with `{type:'cancelled', runId}` (not `error`); nothing is imported; a second cancel returns `{status}`.
 S7 **Tests and dry run**: Playwright with the mock agent: arrival order, plurals, collapse and reopen, pressed state, Esc, Fit sheet, follow stops after a manual zoom, resize re-applies, stop keeps zooms, reload restores. A dry-run script plays all 35 real boxes on the real HSD page and asserts each fills the view. Then reviewer-opus on the diff.
 
 ## Locked and untouched

@@ -3,6 +3,7 @@ import json
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -411,3 +412,101 @@ def test_trace_route_404s_without_a_run_dir_or_file(jobs_dir, client):
     (jobs_dir / 'harness-runs' / 'k' / 'abc123abc123.status.json').write_text(json.dumps(st), encoding='utf-8')
     assert client.get('/agent/harness/runs/abc123abc123/trace').status_code == 404
     assert client.get('/agent/harness/runs/abc123abc123/files/a.png').status_code == 404
+
+
+# --- order / page / bbox / answer on the events, the trace route, and cancel ---
+
+def test_order_runs_across_steps_and_zooms_and_zooms_carry_page_and_bbox():
+    ev = feed_all([ai(1, calls=[task('t', 'Region aa box [0,0,1,1] x')]),
+                   ai(2, blocks=[{'type': 'text', 'text': 'Looking.'}], calls=[execute('e', 'python kit/render.py 0.1 0.2 0.35 0.6 --out scratch/a.png; python kit/render.py 0 0 0.3333 0.5 --out scratch/b.png')]),
+                   tool_result(3, 'e', 'scratch/a.png: 1x1px at 5 dpi\nscratch/b.png: 1x1px at 6 dpi'),
+                   ai(4, blocks=[{'type': 'text', 'text': 'Done.'}])])
+    assert [(e['type'], e['order']) for e in ev] == [('step', 1), ('step', 2), ('zoom', 3), ('zoom', 4), ('step', 5)]
+    a, b = (e for e in ev if e['type'] == 'zoom')
+    assert (a['page'], a['bbox'], a['box']) == (0, [0.1, 0.2, 0.25, 0.4], [0.1, 0.2, 0.35, 0.6])
+    assert b['bbox'] == [0.0, 0.0, 0.3333, 0.5]
+
+
+def test_answer_is_the_last_main_agent_text_block():
+    p = harness_runner.TraceEvents()
+    assert p.answer == ''
+    for ln in [ai(1, blocks=[{'type': 'text', 'text': 'first'}]),
+               ai(2, blocks=[{'type': 'text', 'text': '  The final answer.  '}]),
+               ai(3, blocks=[{'type': 'text', 'text': 'a sub-agent speaking'}], ns=['tools:u1']),
+               ai(4, blocks=[{'type': 'reasoning', 'summary': [{'text': 'thinking'}]}])]:
+        p.feed(ln)
+    assert p.answer == 'The final answer.'
+    p.feed(ai(5, blocks=[{'type': 'text', 'text': 'z' * 5000}]))
+    assert len(p.answer) == 4000
+    assert harness_runner.TraceEvents().answer == '' and feed_all([ai(1, calls=[task('t', 'x')])]) != []
+
+
+def trace_run(jobs_dir):
+    return make_run(jobs_dir, trace_lines=[ai(1, calls=[task('t', 'Region aa box [0,0,1,1] x')]),
+                                           ai(2, calls=[execute('e', 'python kit/render.py 0 0 .5 .5 --out scratch/a.png')]),
+                                           tool_result(3, 'e', 'scratch/a.png: 9x9px at 12 dpi'),
+                                           ai(4, blocks=[{'type': 'text', 'text': 'All regions read.'}])])
+
+
+def test_trace_route_has_order_status_answer_and_cost(jobs_dir, client):
+    trace_run(jobs_dir)
+    body = client.get('/agent/harness/runs/abc123abc123/trace').json()
+    assert [(e['type'], e['order']) for e in body['events']] == [('step', 1), ('zoom', 2), ('step', 3)]
+    assert body['events'][1]['bbox'] == [0.0, 0.0, 0.5, 0.5] and body['events'][1]['page'] == 0
+    assert (body['status'], body['answer'], body['elapsedS'], body['costUsd']) == ('done', 'All regions read.', 3, 0)
+
+
+def test_result_event_carries_the_answer():
+    async def go(answer):
+        st = {'runId': 'r', 'status': 'done', 'message': 'finished', 'jobId': 'j', 'elapsedS': 0, 'costUsd': 0, 'events': [], **answer}
+        return [json.loads(x) async for x in harness_runner._stream(st)][-1]
+    assert asyncio.run(go({'answer': 'Fin.'}))['answer'] == 'Fin.'
+    assert asyncio.run(go({}))['answer'] == ''
+
+
+def start_hanging(client, monkeypatch):
+    """Start the slow fake harness in a thread (the test client blocks until the stream ends); returns once its zoom has arrived."""
+    monkeypatch.setenv('HARNESS_COMMAND', f'{sys.executable} {SYNTH}')
+    monkeypatch.setenv('FAKE_HARNESS_HANG', '1')
+    harness_runner.RUNS.clear()
+    out = []
+    t = threading.Thread(target=lambda: out.append(post(client)))
+    t.start()
+    end = time.time() + 20
+    while time.time() < end:
+        st = next(iter(harness_runner.RUNS.values()), None)
+        if st and any(e['type'] == 'zoom' for e in st['events']):
+            return st['runId'], t, out
+        time.sleep(0.1)
+    raise AssertionError('the slow harness never produced its zoom')
+
+
+def test_cancel_keeps_the_trace_ends_the_stream_and_imports_nothing(jobs_dir, client, monkeypatch):
+    run_id, t, out = start_hanging(client, monkeypatch)
+    r = client.post(f'/agent/harness/runs/{run_id}/cancel')
+    t.join(20)
+    assert not t.is_alive() and r.status_code == 200 and r.json() == {'status': 'cancelled'}
+    ev = events(out[0])
+    kinds = [e['type'] for e in ev]
+    assert kinds[-1] == 'cancelled' and ev[-1]['runId'] == run_id and 'result' not in kinds and 'error' not in kinds
+    assert [k for k in kinds if k in ('step', 'zoom')] == ['step', 'step', 'zoom']  # every event was flushed before the end
+    s = client.get(f'/agent/harness/runs/{run_id}').json()
+    assert s['status'] == 'cancelled' and s['jobId'] is None
+    assert [j['jobId'] for j in jobs.list_jobs() if j['jobId'] != 'harness-runs'] == []  # the folder itself always lists; no job came from the run
+    assert not RUN_LOCK.locked()
+    body = client.get(f'/agent/harness/runs/{run_id}/trace').json()  # the trace stays readable
+    assert body['status'] == 'cancelled' and [e['type'] for e in body['events']] == ['step', 'step', 'zoom']
+    assert client.post(f'/agent/harness/runs/{run_id}/cancel').json() == {'status': 'cancelled'}  # a second cancel is a no-op
+    harness_runner.RUNS.clear()  # and a restart still reads it as cancelled
+    assert client.get(f'/agent/harness/runs/{run_id}').json()['status'] == 'cancelled'
+
+
+def test_cancel_roles_unknown_and_finished_runs(jobs_dir, client):
+    from hazop_agent.auth import current_user
+    from .conftest import user_as
+    make_run(jobs_dir)  # status: done
+    url = '/agent/harness/runs/abc123abc123/cancel'
+    assert client.post(url).json() == {'status': 'done'}  # nothing to cancel
+    assert client.post('/agent/harness/runs/nope/cancel').status_code == 404
+    app.dependency_overrides[current_user] = lambda: user_as('member')
+    assert client.post(url).status_code == 403

@@ -3,6 +3,7 @@
     fake_trace_harness.py <pdf> [real flags]
 """
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -29,4 +30,6 @@ with open(run / 'trace' / 'events.jsonl', 'w', encoding='utf-8') as out:
         out.write(ln)
         out.flush()
         time.sleep(0.3 if i < 2 else 0)  # let the watcher poll between lines
+if os.environ.get('FAKE_HARNESS_HANG'):  # slow variant: never finishes, so a test can cancel it mid-run
+    time.sleep(120)
 sys.exit(1)
