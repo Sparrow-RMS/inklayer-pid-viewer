@@ -1,0 +1,5 @@
+/* Bottom-left of the drawing, above the dock (ds-dock is one target high plus its padding and border). */
+.ds-zoom-label { position: absolute; left: var(--ds-s3); bottom: calc(var(--ds-s3) + var(--ds-target) + var(--ds-s1) * 2 + 2px + var(--ds-s2)); z-index: 20; display: flex; align-items: center; gap: var(--ds-s2);
+  max-width: calc(100% - 2 * var(--ds-s3)); padding: var(--ds-s1) var(--ds-s1) var(--ds-s1) var(--ds-s3); background: var(--ds-surface); border: 1px solid var(--ds-hairline); border-radius: var(--ds-r-card);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--ds-ink) 12%, transparent); color: var(--ds-ink); font: 500 var(--ds-fs-body)/1.3 var(--ds-font); }
+.ds-zoom-label-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

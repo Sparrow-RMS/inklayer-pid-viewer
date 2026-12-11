@@ -17,6 +17,7 @@ import PipelineRunDialog, { type PipelineRun } from './components/PipelineRunDia
 // Three.js is only downloaded when the window is first opened.
 const PlantNodes3D = lazy(() => import('./components/PlantNodes3D'))
 import './components/ViewerToolbar.css'
+import { ViewportZoomLabel } from './components/ViewportZoomLabel'
 import { getPackage, type StudyPackage as Package } from './lib/studyApi'
 import { getSummary, studyIdFor, worksheetNodeId } from './lib/hazopApi'
 import { useWorksheetGeneration } from './lib/useWorksheetGeneration'
@@ -1560,6 +1561,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
           onAnnotationDeleted={(id) => console.log('[pid-viewer] annotation deleted', id)}
           onAnnotationSelected={handleAnnotationClicked}
         />
+        <ViewportZoomLabel />
         <div className="ds-dock" role="toolbar" aria-label="Drawing tools">
           <button type="button" className="ds-btn" aria-pressed={nodesVisible} disabled={!annotatorReady} onClick={toggleDrawingNodes}>
             Nodes
