@@ -30,6 +30,7 @@ import {
 } from '../lib/hazopApi'
 import type { GenerateState } from '../lib/useWorksheetGeneration'
 import { DENIED, useRole } from '../lib/role'
+import Spinner from '../design/Spinner'
 import type { ReviewedNode } from './ChatPanel'
 import Icon from './Icon'
 import Popover from './Popover'
@@ -206,6 +207,7 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, es
   const [error, setError] = useState<string | null>(null)
   const [writes, setWrites] = useState(0)
   const busy = writes > 0
+  const [exporting, setExporting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [reviewOnly, setReviewOnly] = useState(false)
   const [proposalsOpen, setProposalsOpen] = useState<boolean | null>(null)
@@ -563,9 +565,10 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, es
         >
           {generating ? 'Generating…' : 'Generate worksheet'}
         </button>
-        <button className="ds-btn" type="button" onClick={() => studyId && downloadWorksheetXlsx(studyId).catch((e) => setError(e.message))} disabled={!studyId || hidden.length > 0} title="Every node of this drawing, one sheet each">
-          Export Excel
+        <button className="ds-btn" type="button" onClick={() => { if (!studyId) return; setExporting(true); downloadWorksheetXlsx(studyId).catch((e) => setError(e.message)).finally(() => setExporting(false)) }} disabled={!studyId || hidden.length > 0} title="Every node of this drawing, one sheet each">
+          {exporting ? 'Exporting…' : 'Export Excel'}
         </button>
+        {busy && <Spinner label="Saving…" />}
         <span className="ds-meta ws-summary">
           {shown.length} deviations · {consequences.length} consequences · {openRecs} open recommendations · {highRisk} high risk{flagged.length > 0 && <> · {flagged.length} need review</>}
         </span>

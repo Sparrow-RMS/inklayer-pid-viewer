@@ -21,6 +21,7 @@ import {
   type Turn,
 } from '../lib/botsApi'
 import { DENIED, useRole } from '../lib/role'
+import Spinner from '../design/Spinner'
 import './BotsPanel.css'
 
 export interface BotsPanelProps {
@@ -372,6 +373,7 @@ function BotEditor(props: {
         <button className="bots-primary" onClick={() => void save()} disabled={busy || !fields.name.trim()}>
           {bot ? 'Save changes' : 'Create Bot'}
         </button>
+        {busy && <Spinner label="Saving…" />}
         {bot && (
           <button className="bots-danger" onClick={() => void remove()} disabled={busy}>
             Delete
@@ -462,6 +464,7 @@ function ServerEditor(props: {
         <button className="bots-primary" onClick={() => void save()} disabled={busy || !fields.name.trim() || !fields.url.trim()}>
           {server ? 'Save and test' : 'Add and test'}
         </button>
+        {busy && <Spinner label="Saving and testing…" />}
         {server && (
           <button onClick={() => props.onTest(server.id)} disabled={busy}>
             Test connection
@@ -608,6 +611,7 @@ export default function BotsPanel({ studyId, rightOffset, onClose, onNodesChange
             </ul>
           </nav>
           <div className="bots-body" ref={body}>
+            {!loaded && !error && <Spinner label="Loading…" />}
             {/* Every write, Try and tool load is inside: one disabled fieldset covers them all for non-admins. */}
             <fieldset className="bots-lock" disabled={!isAdmin} title={lockTitle}>
             {selected?.kind === 'bot' && loaded && (

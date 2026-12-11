@@ -200,3 +200,46 @@ test('Harness run clicked while the check is out and nothing is saved goes ahead
   held.release(NOTHING)
   await expect.poll(() => harnessRuns(server.calls)).toBe(1)
 })
+
+// The wait for the check is visible: a status line in the Chat and a busy Run button, both gone once the check is back.
+test('Harness run waiting for the check shows "Checking whether this file already has a run…" and a busy Run button', async ({ page }) => {
+  const held = gate()
+  await setup(page, [held.answer])
+  await openFile(page)
+  await expect(page.getByRole('status', { name: 'Checking whether this file already has a run…' })).toHaveCount(0) // the open itself never waits
+  await runHarness(page)
+  const checking = page.getByRole('status', { name: 'Checking whether this file already has a run…' })
+  await expect(checking).toBeVisible()
+  await expect(checking).toHaveText('Checking whether this file already has a run…')
+  await expect(page.locator('.viewer-toolbar [aria-busy=true]')).toContainText('Running…')
+  held.release({ exact: 'ws-job', content: null, sameName: [] })
+  await expect(checking).toHaveCount(0)
+})
+
+test('the Checking status also goes when the check finds nothing and the run starts', async ({ page }) => {
+  const held = gate()
+  const { server } = await setup(page, [held.answer])
+  await openFile(page)
+  await runHarness(page)
+  const checking = page.getByRole('status', { name: 'Checking whether this file already has a run…' })
+  await expect(checking).toBeVisible()
+  held.release(NOTHING)
+  await expect(checking).toHaveCount(0)
+  await expect.poll(() => harnessRuns(server.calls)).toBe(1)
+})
+
+test('Harness run clicked while the file is still opening, before the check is even sent, waits for it too', async ({ page }) => {
+  const { server } = await setup(page, [{ exact: 'ws-job', content: null, sameName: [] }])
+  let release!: () => void
+  const held = new Promise<void>((r) => (release = r))
+  await page.route('**/agent/hazop/studies/*/package*', async (route) => { await held; return route.fallback() }) // the open is slow, so the check has not started
+  await openFile(page)
+  await runHarness(page)
+  await page.waitForTimeout(1500)
+  expect(harnessRuns(server.calls)).toBe(0)
+  release()
+  await page.getByRole('tab', { name: 'Chat' }).click()
+  await expect(page.getByText(/Matched saved job ws-job/)).toBeAttached()
+  await page.waitForTimeout(1000)
+  expect(harnessRuns(server.calls)).toBe(0)
+})

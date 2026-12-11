@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { Box } from '../lib/reviewApi'
 import Icon from './Icon'
+import Spinner from '../design/Spinner'
 
 /** "Ask about selection": what the last drawn rectangle hit, and a box for the question. */
 export default function SelectionPrompt({ selection, onAddComment, onCancel }: {
@@ -36,6 +37,7 @@ export default function SelectionPrompt({ selection, onAddComment, onCancel }: {
         >
           Ask
         </button>
+        {busy && <Spinner label="Adding the question…" />}
         <button type="button" className="ds-btn ds-btn--text" onClick={onCancel}>Cancel</button>
       </div>
     </div>

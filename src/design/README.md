@@ -45,6 +45,7 @@ Wrap a sidebar in `.ds-sidebar`. The Chat tab (`ChatPanel.css`) uses the shared 
 | `ds-gtitle` `ds-group-head` `ds-check` | Group title in a tab, the heading row of a change group, a 40px checkbox row ("Check with others"). |
 | `ds-toast` | Bottom-left message with an Undo button. |
 | `ds-action-toast` `ds-action-toast-bar` | Top-right card with one button (`ActionToast.tsx`): 10 s bar (hover or focus pauses), green and inactive once clicked, grey and inactive on timeout, then swipes away. `role="status"`, `data-state` open / accepted / expired. |
+| `ds-spinner` (`--md`) | `Spinner.tsx`: ring plus label, `role="status"`, static dot under reduced motion. Use it, or the words "Loading…" / "Checking…", for every loading state. |
 | `ds-ws` `ds-ws-*` | The worksheet (`components/HazopWorksheet.tsx`, pieces in `components/worksheet/`) fills the drawing area and keeps the drawing mounted. Its header, action bar, proposals panel and grid use the shared worksheet styles (`ds-ws-top`, `ds-ws-meta`, `ds-ws-no`, `ds-ws-select`, `ds-ws-text`, `ds-ws-item`, `ds-ws-kebab`). |
 
 ## Rules that bite
@@ -55,6 +56,7 @@ Wrap a sidebar in `.ds-sidebar`. The Chat tab (`ChatPanel.css`) uses the shared 
 - Targets 40px. Undo beats a confirm dialog. Every control: default, hover, focus-visible, disabled.
 - No cost estimate in the sidebar (it goes to the log on send). Never repeat a warning on every card.
 - "I don't know" and unsaved drafts are never sent.
+- Every loading state and every transition step shows a `Spinner` or the words "Loading…" (or a more specific "Checking…"). Never a silent wait or a bare disabled button.
 
 ## Not covered yet
 Drawing overlay colours (before/after on the PDF), run/inspector view (R2.1 to R2.5), dark mode check on a real screen.

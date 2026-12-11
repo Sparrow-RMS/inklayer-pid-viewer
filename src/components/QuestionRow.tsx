@@ -6,6 +6,7 @@ import Icon from './Icon'
 import Pill from './Pill'
 import { CardPill } from './CardPill'
 import { ITEM_STATE, itemState } from './itemState'
+import Spinner from '../design/Spinner'
 
 /** Resolves once the answer is saved; rejects with the reason when it is not. */
 export type AnswerHandler = (itemId: string, answer: string, dontKnow: boolean, scope?: AnswerScope) => Promise<void>
@@ -170,6 +171,7 @@ export default function QuestionRow({ item, question, cards, passRunning, droppe
                   <textarea aria-label="Suggested saved answer" value={suggestion.answer} rows={3} readOnly />
                 </div>
                 <button type="button" className="ds-btn" disabled={confirming} onClick={() => void confirmReuse()}>Use saved answer</button>
+                {confirming && <Spinner label="Saving…" />}
               </div>
             </div>
           )}

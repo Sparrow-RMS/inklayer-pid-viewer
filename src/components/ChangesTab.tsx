@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { plainCheck } from '../lib/cardText'
 import { previewSelection, type Card, type Entity, type FocusDrawing, type ReviewItem, type ReviewState } from '../lib/reviewApi'
+import Spinner from '../design/Spinner'
 import ChangeCard from './ChangeCard'
 import Icon from './Icon'
 import ManualChangeForm from './ManualChangeForm'
@@ -30,6 +31,8 @@ const categoryOf = (card: Card): Exclude<Filter, 'all'> | 'other' =>
   card.change.type === 'no_change' ? 'nc' : card.status === 'pending' ? 'pend' : card.status === 'accepted' ? 'acc' : card.status === 'rejected' ? 'rej' : 'other'
 
 export interface ChangesTabProps {
+  /** The review is still loading. */
+  loading: boolean
   jobId: string | null
   review: ReviewState | null
   entities: Entity[]
@@ -45,7 +48,7 @@ export interface ChangesTabProps {
   jumpTo: { cardId: string; n: number } | null
 }
 
-export default function ChangesTab({ jobId, review, entities, cards, manualItem, onCloseManual, onDecide, onFocus, onOpenQuestion, jumpTo }: ChangesTabProps) {
+export default function ChangesTab({ loading, jobId, review, entities, cards, manualItem, onCloseManual, onDecide, onFocus, onOpenQuestion, jumpTo }: ChangesTabProps) {
   const [filter, setFilter] = useState<Filter>('all')
   const [selected, setSelected] = useState<string[]>([])
   const [check, setCheck] = useState<{ key: string; lines: string[] } | null>(null) // lines of the last "check together" result, for the selection key it was asked for
@@ -80,6 +83,7 @@ export default function ChangesTab({ jobId, review, entities, cards, manualItem,
     return () => window.clearTimeout(timer)
   }, [jumpTo])
 
+  if (!review && loading) return <p className="ds-empty"><Spinner label="Loading changes…" /></p>
   if (!review || !jobId) return <p className="ds-empty">Run the analysis to get proposed changes.</p>
   const groups = groupReviewCards(allCards)
   const n = (f: Filter) => cards.filter(c => f === 'all' || categoryOf(c) === f).length

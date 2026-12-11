@@ -3,6 +3,7 @@ import { Navigate, Outlet, Route, Routes, useLocation, useNavigate, useSearchPar
 import PidViewer from './App'
 import InviteForm from './components/InviteForm'
 import Symbol from './components/Symbol'
+import Spinner from './design/Spinner'
 import { checkInvitation, listUsers, login, logout, refreshUser, removeUser, setUserRole, signup, storedSession, type AuthUser, type Role } from './lib/authApi'
 import { FORBIDDEN_EVENT } from './lib/agentClient'
 import { RoleContext, useRole } from './lib/role'
@@ -119,7 +120,7 @@ function LoginScreen({ onSignIn }: { onSignIn: (user: AuthUser) => void }) {
       <label htmlFor="password">Password</label>
       <PasswordField id="password" onChange={setPassword} value={password} />
       {error && <p className="auth-error" role="alert">{error}</p>}
-      <button className="sign-in-button" disabled={busy} type="submit">Sign in <Symbol>arrow_forward</Symbol></button>
+      <button className="sign-in-button" disabled={busy} type="submit">{busy ? 'Signing in…' : <>Sign in <Symbol>arrow_forward</Symbol></>}</button>
     </form>
   </AuthShell>
 }
@@ -159,6 +160,7 @@ function SignupScreen() {
       <h1>Create your account</h1>
       <p>{invite === 'invalid' ? 'This invite link is not valid.' : 'You were invited to this workspace.'}</p>
     </header>
+    {invite === null && <Spinner label="Checking your invite…" size="md" />}
     {invite === 'invalid' && <p className="auth-error" role="alert">This invite link is invalid, expired or already used. Ask your admin for a new invite.</p>}
     {invite && invite !== 'invalid' && <form className="sign-in-form" onSubmit={submit}>
       <label htmlFor="signup-email">Email</label>
@@ -170,7 +172,7 @@ function SignupScreen() {
       <PasswordField id="signup-password" minLength={10} name="new-password" onChange={setPassword} placeholder="At least 10 characters" value={password} />
       <small className="field-hint">Use at least 10 characters. No other rules.</small>
       {error && <p className="auth-error" role="alert">{error}</p>}
-      <button className="sign-in-button" disabled={busy} type="submit">Create account <Symbol>arrow_forward</Symbol></button>
+      <button className="sign-in-button" disabled={busy} type="submit">{busy ? 'Creating your account…' : <>Create account <Symbol>arrow_forward</Symbol></>}</button>
     </form>}
   </AuthShell>
 }
@@ -213,6 +215,7 @@ function Dashboard({ user, onSignOut }: { user: AuthUser; onSignOut: () => void 
   const section: Section = location.pathname === '/viewer' ? 'Application' : 'Team'
   const [applicationOpened, setApplicationOpened] = useState(() => location.pathname === '/viewer')
   const [members, setMembers] = useState<TeamUser[]>([])
+  const [membersLoaded, setMembersLoaded] = useState(false)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [openMenu, setOpenMenu] = useState<string | null>(null)
   const [query, setQuery] = useState('')
@@ -225,7 +228,7 @@ function Dashboard({ user, onSignOut }: { user: AuthUser; onSignOut: () => void 
 
   // Only admins may list users; everyone else sees the role guide instead of a roster.
   useEffect(() => {
-    if (isAdmin) listUsers().then(setMembers, (err) => setError(message(err)))
+    if (isAdmin) listUsers().then(setMembers, (err) => setError(message(err))).finally(() => setMembersLoaded(true))
   }, [isAdmin])
 
   const changeRole = (member: TeamUser, role: 'member' | 'viewer') => {
@@ -280,7 +283,7 @@ function Dashboard({ user, onSignOut }: { user: AuthUser; onSignOut: () => void 
             </button>)}
           </div>
         </div>
-        {filteredMembers.length ? <div className="roster-table-wrap"><table className="roster-table"><thead><tr><th scope="col">Member</th><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Status</th><th aria-label="Actions" scope="col" /></tr></thead><tbody>
+        {!membersLoaded ? <p className="roster-no-match"><Spinner label="Loading the team…" size="md" /></p> : filteredMembers.length ? <div className="roster-table-wrap"><table className="roster-table"><thead><tr><th scope="col">Member</th><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Status</th><th aria-label="Actions" scope="col" /></tr></thead><tbody>
           {filteredMembers.map((member) => <tr key={member.id}>
             <td><div className="member-identity"><Avatar name={member.name} /><span><strong>{member.name}</strong><small>Joined {new Date(member.createdAt).toLocaleDateString()}</small></span></div></td>
             <td className="member-email">{member.email}</td>

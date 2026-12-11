@@ -12,6 +12,7 @@ import {
 } from '../lib/studyApi'
 import { openAgentFile } from '../lib/agentClient'
 import { DENIED, useRole } from '../lib/role'
+import Spinner from '../design/Spinner'
 import './StudyPackage.css'
 
 export interface StudyPackageProps {
@@ -205,6 +206,7 @@ export default function StudyPackage({ studyId, fileName, rightOffset, onClose, 
 
         <div className="pkg-body">
           {!pkg && !error && <p className="pkg-muted">Loading…</p>}
+          {busy && <Spinner label="Saving…" />}
           {pkg && checklist && (
             <ul className="pkg-list">
               {checklist.items.map((item) => (

@@ -1,8 +1,11 @@
 import type { Card, Question, ReviewItem, ReviewState } from '../lib/reviewApi'
+import Spinner from '../design/Spinner'
 import { itemState } from './itemState'
 import QuestionRow, { type AnswerHandler, type ReuseHandler } from './QuestionRow'
 
 export interface QuestionsTabProps {
+  /** The review is still loading. */
+  loading: boolean
   review: ReviewState | null
   /** The items to list: all, or those of the node the sidebar is narrowed to. */
   items: ReviewItem[]
@@ -29,7 +32,8 @@ function summary(review: ReviewState, items: ReviewItem[], filtered: boolean) {
 }
 
 /** The open questions (and the reviewer's comments), grouped by what the study needs. */
-export default function QuestionsTab({ review, items, filtered, openId, onToggle, ...handlers }: QuestionsTabProps) {
+export default function QuestionsTab({ loading, review, items, filtered, openId, onToggle, ...handlers }: QuestionsTabProps) {
+  if (!review && loading) return <p className="ds-empty"><Spinner label="Loading questions…" /></p>
   if (!review) return <p className="ds-empty">Run the analysis to get questions to answer.</p>
   const questions = new Map<string, Question>(review.questions.map((q) => [q.id, q]))
   // A missing purpose (older server) counts as needed; an item whose question is `record` or unknown is never hidden.

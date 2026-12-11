@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { pickNodeColor } from '../lib/annotationFromNode'
 import { worksheetNodeId } from '../lib/hazopApi'
 import { DENIED, useRole } from '../lib/role'
+import Spinner from '../design/Spinner'
 import Icon from './Icon'
 import './ChatPanel.css'
 
@@ -155,6 +156,8 @@ export type ChatMessage =
 export interface ChatPanelProps {
   messages: ChatMessage[]
   isSending: boolean
+  /** One status line under the messages (a spinner and these words). */
+  status?: string | null
   onSend: (message: string) => void
   onNodeStatusChange: (messageId: string, nodeIndex: number, node: ReviewedNode, status: NodeStatus) => void
   collapsed: boolean
@@ -330,6 +333,7 @@ function NodeCard({
 export default function ChatPanel({
   messages,
   isSending,
+  status = null,
   onSend,
   onNodeStatusChange,
   collapsed,
@@ -440,7 +444,8 @@ export default function ChatPanel({
             </div>
           )
         })}
-        {isSending && (
+        {status && <Spinner label={status} />}
+        {isSending && !status && (
           <div className="chat-bubble chat-bubble-assistant chat-bubble-typing">
             <span />
             <span />

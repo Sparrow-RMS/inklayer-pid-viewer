@@ -1,5 +1,6 @@
 ﻿import { useState } from 'react'
 import { manualChange, type ChangeType, type Entity, type ReviewItem, type ReviewState } from '../lib/reviewApi'
+import Spinner from '../design/Spinner'
 
 const types: Exclude<ChangeType, 'unresolved'>[] = ['set_connection', 'set_tag', 'set_field', 'add_flag', 'move_to_node', 'set_node_value', 'set_interlock', 'add_interlock', 'set_node_interlocks']
 const split = (s: string) => s.split(',').map(x => x.trim()).filter(Boolean)
@@ -48,6 +49,6 @@ export default function ManualChangeForm({ jobId, item, entities, nodeIds, onDon
     {['set_connection', 'set_node_interlocks', 'set_field', 'set_node_value', 'add_interlock'].includes(type) && <label>{type === 'add_interlock' ? 'Cause tags (comma separated)' : type === 'set_field' || type === 'set_node_value' ? 'Key, if needed' : 'Remove IDs (comma separated)'} <input value={extra} onChange={e => setExtra(e.target.value)} /></label>}
     {(type === 'set_node_value' || type === 'add_interlock') && <label>{type === 'add_interlock' ? 'Final element tags (comma separated)' : 'Source'} <input value={source} onChange={e => setSource(e.target.value)} /></label>}
     {error && <p className="ds-callout" role="alert">{error}</p>}
-    <div className="ds-savebar"><button type="button" className="ds-btn ds-btn--primary" disabled={busy || (!interlockType && !chosen)} onClick={() => void submit()}>Create change card</button> <button type="button" className="ds-btn" onClick={onDone}>Close</button></div>
+    <div className="ds-savebar"><button type="button" className="ds-btn ds-btn--primary" disabled={busy || (!interlockType && !chosen)} onClick={() => void submit()}>Create change card</button> {busy && <Spinner label="Creating…" />}<button type="button" className="ds-btn" onClick={onDone}>Close</button></div>
   </div>
 }

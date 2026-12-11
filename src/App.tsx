@@ -12,6 +12,7 @@ import BotsPanel from './components/BotsPanel'
 import Plant3DView from './components/Plant3DView'
 import UploadScreen from './components/UploadScreen'
 import ActionToast from './design/ActionToast'
+import Spinner from './design/Spinner'
 import PipelineRunDialog, { type PipelineRun } from './components/PipelineRunDialog'
 // Three.js is only downloaded when the window is first opened.
 const PlantNodes3D = lazy(() => import('./components/PlantNodes3D'))
@@ -108,7 +109,7 @@ function Toolbar(props: {
         </button>
       ) : (
         <div className="viewer-toolbar-menu viewer-toolbar-split">
-          <button className="primary" aria-label="Run HAZOP pipeline" onClick={props.onRunPipeline} disabled={props.isAnalyzing || !isAdmin} title={isAdmin ? undefined : DENIED}>
+          <button className="primary" aria-label="Run HAZOP pipeline" aria-busy={props.isAnalyzing} onClick={props.onRunPipeline} disabled={props.isAnalyzing || !isAdmin} title={isAdmin ? undefined : DENIED}>
             <svg {...ICON}><path d="M4.5 3v10l8-5z" /></svg>
             {props.isAnalyzing ? 'Running…' : <>Run<span className="viewer-toolbar-label"> HAZOP pipeline</span></>}
           </button>
@@ -285,6 +286,9 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
   }>({ restoreHarnessJob: async (id) => id, reattachHarness: async () => {}, matchSavedJob: async () => false })
   /** The saved-job check of the open file, while it is out: true when it opened a saved run. A paid run waits for it. */
   const pendingMatchRef = useRef<Promise<boolean> | null>(null)
+  const [checkingRun, setCheckingRun] = useState(false) // a run is waiting for the saved-job check
+  const [opening, setOpening] = useState(false) // the open file's chat, counts and study package are still loading
+  const [reviewTried, setReviewTried] = useState<string | null>(null) // the job whose review load has finished, either way
   const [changedFileToast, setChangedFileToast] = useState<string | null>(null) // the open file's name, while its "same name, file has changed" toast shows
   const workflowRunsRef = useRef(0)
   const pdfSessionRef = useRef(0) // bumped on every file change
@@ -341,7 +345,13 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     if (!pdfData) return
     let cancelled = false
     const reattach = { on: false } // set only by this effect's own reattach loop
+    // A paid run waits on this from the moment the file opens, not only once the check is out: settled when the check ends (true: it opened a saved run).
+    let settle!: (opened: boolean) => void
+    const gate = new Promise<boolean>((resolve) => (settle = resolve))
+    pendingMatchRef.current = gate
+    void gate.finally(() => { if (pendingMatchRef.current === gate) pendingMatchRef.current = null }) // a later run is deliberate
     void (async () => {
+      setOpening(true)
       const pdfId = await studyIdFor(fileName, pdfData)
       if (cancelled) return
       pdfIdRef.current = pdfId
@@ -374,15 +384,17 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
       } catch (err) {
         console.warn('[pid-viewer] could not load the study package', err)
       }
+      if (!cancelled) setOpening(false) // same tick as setStudyPackage: one render, not two (a re-render closes the open dock menu)
       // Last and in the background: the drawing is already open. Never blocks, never fails the open.
-      if (!fromLibrary) {
-        const check = openedRef.current.matchSavedJob(pdfId, id, fileName, pdfData, () => cancelled)
-        pendingMatchRef.current = check
-        void check.finally(() => { if (pendingMatchRef.current === check) pendingMatchRef.current = null }) // only guards while the check is out: a later run is deliberate
-      }
-    })()
+      if (!fromLibrary) settle(await openedRef.current.matchSavedJob(pdfId, id, fileName, pdfData, () => cancelled))
+    })().finally(() => {
+      settle(false) // no check to wait for (from Recent, cancelled or failed)
+      if (!cancelled) setOpening(false) // also when the open fails
+    })
     return () => {
       cancelled = true
+      settle(false)
+      setOpening(false)
       setChangedFileToast(null)
       if (reattach.on) setIsBusy(false)
     }
@@ -848,7 +860,9 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     setPipelineRun(null)
     const pending = pendingMatchRef.current // the file may already have a run: never start a paid one before the check is back
     if (pending) {
-      const opened = await pending
+      setSidebarTab('chat') // the status line lives in the Chat tab
+      setCheckingRun(true)
+      const opened = await pending.finally(() => setCheckingRun(false))
       if (opened) return void setIsBusy(false) // the saved run is open instead (matchSavedJob said so in the chat)
     }
     const session = pdfSessionRef.current
@@ -991,6 +1005,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
   // review still showing from the last job is never taken for this one's.
   const [loadedReview, setLoadedReview] = useState<{ jobId: string; state: ReviewState; entities: Entity[] } | null>(null)
   const review = loadedReview && loadedReview.jobId === studyId ? loadedReview : null
+  const reviewLoading = !!studyId && studyId !== pdfIdRef.current && reviewTried !== studyId // harness jobs only, like the effect below
   const reviewSending = useRef(false)
   const answerQueue = useRef<Promise<void>>(Promise.resolve())
   const answerErrors = useRef(new Set<string>())
@@ -1012,8 +1027,15 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     if (!studyId || studyId === pdfIdRef.current) return
     let cancelled = false
     Promise.all([getReview(studyId), getEntities(studyId)]).then(
-      ([state, entities]) => !cancelled && setLoadedReview({ jobId: studyId, state, entities }),
-      (err) => console.warn('[pid-viewer] no review for job', studyId, err), // 404 etc.: no accordion
+      ([state, entities]) => {
+        if (cancelled) return
+        setLoadedReview({ jobId: studyId, state, entities })
+        setReviewTried(studyId)
+      },
+      (err) => {
+        console.warn('[pid-viewer] no review for job', studyId, err) // 404 etc.: no accordion
+        if (!cancelled) setReviewTried(studyId)
+      },
     )
     return () => {
       cancelled = true
@@ -1545,6 +1567,8 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
         onToggleCollapsed={() => setChatCollapsed((c) => !c)}
         messages={messages}
         isSending={isBusy}
+        status={checkingRun ? 'Checking whether this file already has a run…' : opening ? 'Opening this drawing…' : null}
+        reviewLoading={reviewLoading}
         onSendMessage={handleSend}
         onNodeStatusChange={handleNodeStatusChange}
         onOpenWorksheet={openWorksheet}
@@ -1630,7 +1654,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
         onBusyChange={setPlant3dBusy}
       />
       {nodes3dOpen && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<div className="ds-corner-loading"><Spinner label="Loading the 3D view…" size="md" /></div>}>
           <PlantNodes3D
             key={studyId ?? 'pending'}
             jobId={studyId}

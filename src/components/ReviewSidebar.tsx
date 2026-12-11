@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { DENIED, useRole } from '../lib/role'
+import Spinner from '../design/Spinner'
 import { isSendableReviewItem, type Box, type Entity, type FocusDrawing, type ReviewItem, type ReviewState } from '../lib/reviewApi'
 import ChatPanel, { type ChatMessage, type NodeStatus, type ReviewedNode } from './ChatPanel'
 import ChangesTab from './ChangesTab'
@@ -29,6 +30,10 @@ export interface ReviewSidebarProps {
   // Chat
   messages: ChatMessage[]
   isSending: boolean
+  /** One status line in the Chat (a spinner and these words), or null. */
+  status: string | null
+  /** The review of this job is still loading. */
+  reviewLoading: boolean
   onSendMessage: (message: string) => void
   onNodeStatusChange: (messageId: string, nodeIndex: number, node: ReviewedNode, status: NodeStatus) => void
   onOpenWorksheet: (node: ReviewedNode) => void
@@ -66,6 +71,7 @@ export default function ReviewSidebar(props: ReviewSidebarProps) {
   const [openId, setOpenId] = useState<string | null>(null)
   const [jumpTo, setJumpTo] = useState<{ cardId: string; n: number } | null>(null)
   const [sendError, setSendError] = useState('')
+  const [sending, setSending] = useState(false)
   const questionsRef = useRef<HTMLDivElement>(null)
   const [shownJob, setShownJob] = useState(jobId)
   if (shownJob !== jobId) { // item ids repeat from job to job: an open row, a jump target or a send error must not follow to the next one
@@ -123,6 +129,7 @@ export default function ReviewSidebar(props: ReviewSidebarProps) {
     <ChatPanel
       messages={props.messages}
       isSending={props.isSending}
+      status={props.status}
       onSend={props.onSendMessage}
       onNodeStatusChange={props.onNodeStatusChange}
       collapsed={props.collapsed}
@@ -155,11 +162,11 @@ export default function ReviewSidebar(props: ReviewSidebarProps) {
             </button>
           </div>
         )}
-        <QuestionsTab review={review} items={items} filtered={!!nodeFilter} openId={openId} onToggle={toggle}
+        <QuestionsTab loading={props.reviewLoading} review={review} items={items} filtered={!!nodeFilter} openId={openId} onToggle={toggle}
           onAnswer={props.onAnswer} onReuse={props.onReuse} onEditByHand={editByHand} onJumpToCard={jumpToCard} />
       </div>
       <div className="ds-panel ds-sidebar" role="tabpanel" id="rail-panel-changes" aria-labelledby="rail-tab-changes" hidden={tab !== 'changes'}>
-        <ChangesTab key={jobId ?? ''} jobId={jobId} review={review} entities={props.entities} cards={cards} manualItem={props.manualItem}
+        <ChangesTab key={jobId ?? ''} loading={props.reviewLoading} jobId={jobId} review={review} entities={props.entities} cards={cards} manualItem={props.manualItem}
           onCloseManual={props.onCloseManual} onDecide={props.onDecide} onFocus={props.onFocus} onOpenQuestion={openQuestion} jumpTo={jumpTo} />
       </div>
 
@@ -171,10 +178,11 @@ export default function ReviewSidebar(props: ReviewSidebarProps) {
             className="ds-btn ds-btn--primary"
             disabled={saved === 0 || !isAdmin}
             title={isAdmin ? undefined : DENIED}
-            onClick={() => { setSendError(''); props.onSendAnswers().catch(e => setSendError((e as Error).message)) }}
+            onClick={() => { setSendError(''); setSending(true); props.onSendAnswers().catch(e => setSendError((e as Error).message)).finally(() => setSending(false)) }}
           >
             Send answers
           </button>
+          {sending && <Spinner label="Sending…" />}
           {sendError && <p className="ds-callout" role="alert"><Icon name="warn" />Couldn't send the answers: {sendError}</p>}
         </div>
       )}
