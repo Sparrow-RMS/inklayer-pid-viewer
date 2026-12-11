@@ -1,13 +1,8 @@
 import { useState, useSyncExternalStore } from 'react'
-import type { HarnessStep, HarnessZoom } from '../lib/harnessApi'
+import { buildTimeline, plural, zoomKey, type ReasoningItem, type ZoomItem } from '../lib/reasoningTimeline'
 import { formatElapsed } from '../lib/drawingFocus'
 import { getActiveZoom, subscribeZoom, type ZoomRegion } from '../lib/viewportZoom'
 import Icon from './Icon'
-
-/** One line of the run's timeline, in the order the agent produced them (`order` is shared by steps and zooms). */
-export type ReasoningItem =
-  | { type: 'step'; id: string; order: number; heading: string; text: string }
-  | ({ type: 'zoom'; order: number; region: string | null } & ZoomRegion)
 
 export interface ReasoningRun {
   /** Empty until the stream's `started` event. */
@@ -20,40 +15,37 @@ export interface ReasoningRun {
   costUsd?: number
 }
 
-const MAX_STEPS = 300
+const MAX_CHIPS = 6 // zoom chips shown before "+N more"
+const LONG_TEXT = 200 // a step's text longer than this is cut to three lines until "Show more"
 
-/** The id the viewer knows a zoom point by: runs number their zoom points alike (z1, z2...), so the run id qualifies it. */
-export const zoomKey = (runId: string, id: string) => `${runId}:${id}`
-
-export const toReasoningItem = (e: HarnessStep | HarnessZoom): ReasoningItem =>
-  e.type === 'step'
-    ? { type: 'step', id: e.id, order: e.order, heading: e.heading, text: e.text }
-    : { type: 'zoom', id: e.id, order: e.order, region: e.region, label: e.label, page: e.page, bbox: e.bbox }
-
-/** Adds (or replaces, by id) an item and keeps the list in `order`, with at most MAX_STEPS steps. */
-export function addReasoningItem(items: ReasoningItem[], item: ReasoningItem): ReasoningItem[] {
-  const next = [...items.filter((i) => !(i.type === item.type && i.id === item.id)), item].sort((a, b) => a.order - b.order)
-  const oldest = next.find((i) => i.type === 'step')
-  return next.filter((i) => i.type === 'step').length > MAX_STEPS ? next.filter((i) => i !== oldest) : next
+/** A row's text: whole when short, otherwise cut to three lines with a Show more / Show less button. */
+function StepText({ text }: { text: string }) {
+  const [more, setMore] = useState(false)
+  const long = text.length > LONG_TEXT
+  return (
+    <>
+      <span className={`reasoning-text${long && !more ? ' reasoning-clamp' : ''}`}>{text}</span>
+      {long && <button type="button" className="reasoning-showmore" aria-expanded={more} onClick={() => setMore(!more)}>{more ? 'Show less' : 'Show more'}</button>}
+    </>
+  )
 }
 
-type ZoomItem = Extract<ReasoningItem, { type: 'zoom' }>
-type Entry = { kind: 'step'; n: number; item: Extract<ReasoningItem, { type: 'step' }> } | { kind: 'group'; region: string | null; zooms: ZoomItem[] }
-
-/** Consecutive zooms of one region form a group. */
-function entriesOf(items: ReasoningItem[]): Entry[] {
-  const entries: Entry[] = []
-  let n = 0
-  for (const item of items) {
-    const last = entries[entries.length - 1]
-    if (item.type === 'step') entries.push({ kind: 'step', n: ++n, item })
-    else if (last?.kind === 'group' && last.region === item.region) last.zooms.push(item)
-    else entries.push({ kind: 'group', region: item.region, zooms: [item] })
-  }
-  return entries
+/** A group's zoom chips: the first MAX_CHIPS (and the pressed one), the rest behind "+N more". */
+function ZoomChips({ runId, zooms, activeId, onZoom }: { runId: string; zooms: ZoomItem[]; activeId?: string; onZoom: (zoom: ZoomRegion) => void }) {
+  const [all, setAll] = useState(false)
+  const shown = zooms.filter((z, i) => all || i < MAX_CHIPS || activeId === zoomKey(runId, z.id))
+  const hidden = zooms.length - shown.length
+  return (
+    <div className="reasoning-chips">
+      {shown.map((z) => (
+        <button key={z.id} type="button" className="reasoning-chip" aria-pressed={activeId === zoomKey(runId, z.id)} onClick={() => onZoom({ ...z, id: zoomKey(runId, z.id) })}>{z.label}</button>
+      ))}
+      {zooms.length > MAX_CHIPS && (
+        <button type="button" className="reasoning-morechips" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `+${hidden} more`}</button>
+      )}
+    </div>
+  )
 }
-
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 /** The cost line shown while we test. Delete this component and its one use below before deployment (ROADMAP 4.6). */
 const RunCost = ({ elapsedS = 0, costUsd = 0 }: { elapsedS?: number; costUsd?: number }) => (
@@ -75,7 +67,7 @@ export default function ReasoningCard({ run, isAdmin, onStop, onZoom }: {
     if (!running) setOpen(false)
   }
   const activeZoom = useSyncExternalStore(subscribeZoom, getActiveZoom)
-  const entries = entriesOf(run.items)
+  const rows = buildTimeline(run.items)
   const steps = run.items.filter((i) => i.type === 'step')
   const zooms = run.items.length - steps.length
   const latest = steps[steps.length - 1]?.heading
@@ -96,21 +88,18 @@ export default function ReasoningCard({ run, isAdmin, onStop, onZoom }: {
         <Icon name="arrow" className="reasoning-chev" />
       </button>
       <ol className="reasoning-timeline" aria-live="polite" hidden={!open}>
-        {entries.map((entry) => entry.kind === 'step' ? (
-          <li key={`s-${entry.item.id}`} className="reasoning-step">
-            <details>
-              <summary>{`${entry.n}. ${entry.item.heading}`}</summary>
-              <p>{entry.item.text}</p>
-            </details>
+        {rows.map((row) => row.kind === 'step' ? (
+          <li key={row.key} className={`reasoning-step${row.depth ? ' reasoning-nested' : ''}`}>
+            <span className="reasoning-n">{row.n}</span>
+            <span className="reasoning-body">
+              <span>{row.heading}</span>
+              {row.text && <StepText text={row.text} />}
+            </span>
           </li>
         ) : (
-          <li key={`z-${entry.zooms[0].id}`} className="reasoning-zoomgroup">
-            <span className="reasoning-zoomhead">{`Zoomed into ${entry.region ?? 'the drawing'}`}</span>
-            <div className="reasoning-chips">
-              {entry.zooms.map((z) => (
-                <button key={z.id} type="button" className="reasoning-chip" aria-pressed={activeZoom?.id === zoomKey(run.runId, z.id)} onClick={() => onZoom({ ...z, id: zoomKey(run.runId, z.id) })}>{z.label}</button>
-              ))}
-            </div>
+          <li key={row.key} className={`reasoning-zoomgroup${row.depth ? ' reasoning-nested' : ''}`}>
+            <span className="reasoning-zoomhead">{row.label}</span>
+            <ZoomChips runId={run.runId} zooms={row.zooms} activeId={activeZoom?.id} onZoom={onZoom} />
           </li>
         ))}
       </ol>

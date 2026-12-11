@@ -4,8 +4,19 @@ import { agentFetch, agentUrl } from './agentClient'
 const AGENT_URL = agentUrl('/agent')
 
 export type HarnessBox = [number, number, number, number]
+/** Who made a step or zoom. Optional: traces from before sub-agents were attributed lack them. */
+interface HarnessOrigin {
+  /** = order. */
+  seq?: number
+  /** 'main', or one key per sub-agent ('a1', 'a2'...). */
+  agentKey?: string
+  /** A sub-agent event: the main-agent start step that owns the sub-agent (null until known; it may change as its evidence grows). */
+  parentId?: string | null
+  /** The sub-agent's region name once resolved. */
+  agentName?: string | null
+}
 /** One heading of the agent's own account of what it is doing (`TraceEvents` in harness_runner.py). */
-export interface HarnessStep {
+export interface HarnessStep extends HarnessOrigin {
   type: 'step'
   id: string
   /** Position in the run's timeline, shared by steps and zooms. */
@@ -17,10 +28,12 @@ export interface HarnessStep {
   /** An agent text message: the chat gets one folded bubble for it too. */
   notable: boolean
   box?: HarnessBox
+  /** A region-start step carries the region's name. */
+  regionName?: string | null
   elapsedS: number
 }
 /** One crop the agent rendered: `box` is page fractions, `image` a PNG in the run's scratch folder. */
-export interface HarnessZoom {
+export interface HarnessZoom extends HarnessOrigin {
   type: 'zoom'
   id: string
   order: number

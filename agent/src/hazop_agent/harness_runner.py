@@ -9,7 +9,8 @@
     GET  /agent/harness/runs/{runId}      the saved status (also after a server restart)
     GET  /agent/harness/runs/{runId}/files/{name}.png   a crop the agent rendered (any signed-in user)
     GET  /agent/harness/runs/{runId}/trace              {"events": [...], "status", "answer", "elapsedS", "costUsd"}: re-parsed from the trace
-The stream also carries {"type": "step", ...} and {"type": "zoom", ...} events, built by TraceEvents (each with an `order`).
+The stream also carries {"type": "step", ...} and {"type": "zoom", ...} events, built by TraceEvents (each with an `order`, equal `seq`,
+an `agentKey` 'main'|'a1'.. per sub-agent namespace, and `parentId`/`agentName` saying which start row owns a sub-agent's events).
 
 A watcher task, not tied to the request, owns RUN_LOCK from start to exit, so a closed
 browser tab never leaves a half-watched run or a stuck lock.
@@ -23,6 +24,7 @@ import subprocess
 import sys
 import time
 import uuid
+from collections import Counter
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -83,6 +85,7 @@ _REGION = re.compile(rf'^\s*Region\s+([\w-]+)[,:]?\s*(?:box\s*)?[\[(]?\s*({_NUM}
 _RENDER = re.compile(rf'render\.py\s+({_NUM})\s+({_NUM})\s+({_NUM})\s+({_NUM})((?:\s+--\w+\s+[^\s;&|]+)*)')
 _FLAG = re.compile(r'--(\w+)\s+([^\s;&|]+)')
 _TITLED = re.compile(r'^\s*\*\*(.+?)\*\*\s*(.*)$', re.S)
+_REGION_FILE = re.compile(r'regions/([\w.-]+?)\.json')
 
 
 def _box(vals):
@@ -109,6 +112,13 @@ class TraceEvents:
         self.answer = ''  # the last main-agent text block, capped like a step
         self.regions = []  # (name, box) from the task descriptions
         self.pending = {}  # tool_call_id -> [(out, dpi arg, box)] for renders waiting for their result
+        self.keys = {}  # namespace -> 'a1', 'a2'.. by first appearance
+        self.names = {}  # agentKey -> region name from a regions/<name>.json step text
+        self.prefixes = {}  # agentKey -> Counter of zoom label prefixes
+        self.starts = {}  # lowercase region name -> id of its 'Region <name> started' row
+        self.generics = []  # ids of the generic 'Sub-agent started' rows
+        self.parent = {}  # agentKey -> region start row id, sticky once claimed
+        self.claimed = {}  # agentKey -> generic row id; released when a region claim replaces it
 
     def feed(self, line: str) -> list[dict]:
         try:
@@ -119,7 +129,9 @@ class TraceEvents:
     def _feed(self, rec):
         data = (rec.get('message') or {}).get('data') or {}
         self.t0 = self.t0 if self.t0 is not None else rec['t']
-        base = {'agent': 'sub-agent' if rec.get('namespace') else 'main', 'elapsedS': round(rec['t'] - self.t0, 1)}
+        ns = '/'.join(map(str, rec.get('namespace') or []))
+        key = self.keys.setdefault(ns, f'a{len(self.keys) + 1}') if ns else 'main'
+        base = {'agent': 'sub-agent' if ns else 'main', 'agentKey': key, 'elapsedS': round(rec['t'] - self.t0, 1)}
         out = []
         if data.get('tool_call_id') is not None:
             return self._zooms(data, base)
@@ -142,7 +154,10 @@ class TraceEvents:
                 box = m and _box(m.groups()[1:])
                 if m and box:
                     self.regions.append((m.group(1), box))
-                out.append(self._step('region', f'Region {m.group(1)} started' if m else 'Sub-agent started', desc, base, box=box or None))
+                step = self._step('region', f'Region {m.group(1)} started' if m else 'Sub-agent started', desc, base, box=box or None, region_name=m and m.group(1))
+                out.append(step)
+                if key == 'main':
+                    self.starts.setdefault(m.group(1).lower(), step['id']) if m else self.generics.append(step['id'])
             elif call.get('name') == 'execute':
                 renders = []
                 for m in _RENDER.finditer(str(args.get('command') or '')):
@@ -155,11 +170,27 @@ class TraceEvents:
                     self.pending[call['id']] = renders
         return out
 
-    def _step(self, source, heading, text, base, box=None):
+    def _step(self, source, heading, text, base, box=None, region_name=None):
         self.n += 1
-        step = {'type': 'step', 'id': f's{self.n}', 'order': self.n, 'heading': heading, 'text': text[:4000], 'source': source,
-                'notable': source == 'text', **base}
+        if base['agentKey'] != 'main' and (m := _REGION_FILE.search(text)):
+            self.names.setdefault(base['agentKey'], m.group(1).lower())
+        step = {'type': 'step', 'id': f's{self.n}', 'order': self.n, 'seq': self.n, 'heading': heading, 'text': text[:4000], 'source': source,
+                'notable': source == 'text', **base, **self._owner(base['agentKey'])}
+        step = {**step, 'regionName': region_name} if region_name else step
         return {**step, 'box': box} if box else step
+
+    def _owner(self, key):
+        """parentId (and agentName) for a sub-agent's event from what is known now; main has no parent."""
+        if key == 'main':
+            return {'parentId': None}
+        name = self.names.get(key) or (self.prefixes[key].most_common(1)[0][0] if self.prefixes.get(key) else None)
+        if key not in self.parent and name in self.starts:
+            self.parent[key], self.names[key] = self.starts[name], name  # sticky: later evidence never moves it
+            self.claimed.pop(key, None)
+        pid = self.parent.get(key) or self.claimed.get(key)
+        if pid is None and (free := next((g for g in self.generics if g not in self.claimed.values()), None)):
+            pid = self.claimed[key] = free
+        return {'parentId': pid, 'agentName': self.names.get(key) or name}
 
     def _zooms(self, data, base):
         renders, result = self.pending.pop(data['tool_call_id'], []), data.get('content')
@@ -177,10 +208,12 @@ class TraceEvents:
             hits = [r for r in self.regions if r[1][0] <= cx <= r[1][2] and r[1][1] <= cy <= r[1][3]]
             region = min(hits, key=lambda r: (r[1][2] - r[1][0]) * (r[1][3] - r[1][1]))[0] if hits else None  # the tightest region
             self.n += 1
-            out.append({'type': 'zoom', 'id': f'z{self.n}', 'order': self.n, 'page': 0, 'box': box,
+            if base['agentKey'] != 'main':
+                self.prefixes.setdefault(base['agentKey'], Counter())[re.split(r'[-_]', name.removesuffix('.png'), maxsplit=1)[0].lower()] += 1
+            out.append({'type': 'zoom', 'id': f'z{self.n}', 'order': self.n, 'seq': self.n, 'page': 0, 'box': box,
                         'bbox': [round(box[0], 4), round(box[1], 4), round(box[2] - box[0], 4), round(box[3] - box[1], 4)], 'dpi': int(dpi.group(1)) if dpi else dpi_arg,
                         'image': name if re.fullmatch(r'scratch/[\w.-]+\.png', norm) else None, 'label': name.removesuffix('.png'),
-                        'region': region, **base})
+                        'region': region, **base, **self._owner(base['agentKey'])})
         return out
 
 

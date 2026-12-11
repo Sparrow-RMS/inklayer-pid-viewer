@@ -39,6 +39,22 @@ export const PDF = '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 ob
 /** A 1x1 PNG: the crop a harness zoom event points at. */
 const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64')
 
+/** Who made a harness event (what harness_runner.py adds): the main agent by default; a sub-agent names its key and the start step that owns it. */
+export type MockOrigin = { agentKey?: string; parentId?: string | null; agentName?: string | null }
+/** A harness step event; `order` is also its `seq`. */
+export const mockStep = (id: string, order: number, heading: string, text = 'text', extra: MockOrigin & { regionName?: string } = {}) =>
+  ({ type: 'step', id, order, seq: order, heading, text, source: 'reasoning', agent: 'main', notable: false, elapsedS: 5, agentKey: 'main', parentId: null, ...extra })
+/** A harness zoom event with its crop as [x, y, w, h] page fractions. */
+export const mockZoom = (id: string, order: number, extra: MockOrigin & { region?: string | null; bbox?: number[] } = {}) => {
+  const { region = 'inlet', bbox = [0.4, 0.4, 0.2, 0.2], ...origin } = extra
+  return { type: 'zoom', id, order, seq: order, label: id, region, page: 0, bbox, box: [bbox[0], bbox[1], bbox[0] + bbox[2], bbox[1] + bbox[3]], dpi: 190, image: null, agent: 'main', elapsedS: 6, agentKey: 'main', parentId: null, ...origin }
+}
+/** The same event as an older trace has it: without the sub-agent fields. */
+export const legacy = <T extends object>(event: T) => {
+  const { seq: _seq, agentKey: _key, parentId: _parent, agentName: _name, regionName: _region, ...rest } = event as T & Record<string, unknown>
+  return rest
+}
+
 /** The harness job of `mockAgent(..., { harness: true })`: the review loop and the Recent chip. */
 const HJOB = 'plant-0123456789ab-h1'
 const HNODES = { pages: [{ pageIndex: 0, nodes: [{ id: 'h1', nodeUuid: 'hu1', label: 'Harness node', description: 'From a harness run', categories: [], entityIds: [], bbox: { x: 0.1, y: 0.1, width: 0.3, height: 0.2 }, routes: [] }] }] }

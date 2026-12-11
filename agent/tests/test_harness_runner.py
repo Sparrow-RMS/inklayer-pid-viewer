@@ -544,3 +544,92 @@ def test_cancel_roles_unknown_and_finished_runs(jobs_dir, client):
     assert client.post('/agent/harness/runs/nope/cancel').status_code == 404
     app.dependency_overrides[current_user] = lambda: user_as('member')
     assert client.post(url).status_code == 403
+
+
+# --- which sub-agent and which row owns an event: seq, agentKey, parentId, agentName ---
+
+def zoom_lines(t, cid, label, ns):
+    return [ai(t, calls=[execute(cid, f'python kit/render.py 0 0 .5 .5 --out scratch/{label}.png')], ns=ns),
+            tool_result(t + 0.5, cid, f'scratch/{label}.png: 1x1px at 5 dpi', ns=ns)]
+
+
+def wrote(t, name, ns):
+    return ai(t, blocks=[{'type': 'text', 'text': f'Wrote /scratch/regions/{name}.json with 3 items.'}], ns=ns)
+
+
+U = {k: [f'tools:{k}'] for k in ('u1', 'u2', 'u3', 'u4')}
+
+
+def ownership_trace(generics=1):
+    """Main starts regions loading and transfer plus `generics` generic agents; four sub-agents interleave."""
+    calls = [task('t1', 'Region loading box [0,0,.5,.5] x'), task('t2', 'Region transfer box [.5,0,1,.5] x')]
+    calls += [task(f'g{i}', f'Table agent {i}. Read the notes') for i in range(generics)]
+    return ([ai(1, calls=calls)] + zoom_lines(2, 'e1', 'loading-all', U['u1']) + zoom_lines(3, 'e2', 'zzz-1', U['u2'])
+            + [wrote(4, 'Transfer', U['u2'])] + zoom_lines(5, 'e4', 'zzz-2', U['u2']) + zoom_lines(6, 'e3', 'meta-title', U['u3'])
+            + zoom_lines(7, 'e5', 'loading_b', U['u1']) + zoom_lines(8, 'e6', 'other-1', U['u4'])
+            + [ai(9, blocks=[{'type': 'text', 'text': 'Main again.'}])])
+
+
+def by_agent(ev, kind=None):
+    out = {}
+    for e in ev:
+        if kind is None or e['type'] == kind:
+            out.setdefault(e['agentKey'], []).append(e)
+    return out
+
+
+def test_agent_keys_are_numbered_by_first_appearance_and_seq_is_order():
+    ev = feed_all(ownership_trace())
+    assert all(e['seq'] == e['order'] for e in ev)
+    assert [e['agentKey'] for e in ev if e['type'] == 'zoom'] == ['a1', 'a2', 'a2', 'a3', 'a1', 'a4']
+    assert all(e['agentKey'] == 'main' and e['agent'] == 'main' and e['parentId'] is None for e in ev if e['agent'] == 'main')
+    assert all(e['agent'] == 'sub-agent' for e in ev if e['agentKey'] != 'main')
+    assert {k: len(v) for k, v in by_agent(ev, 'zoom').items()} == {'a1': 2, 'a2': 2, 'a3': 1, 'a4': 1}
+    assert [e['agentKey'] for e in feed_all(ownership_trace())] == [e['agentKey'] for e in ev]  # stable on a re-parse
+
+
+def test_parent_is_resolved_by_label_prefix_and_by_a_regions_file_step():
+    ev = feed_all(ownership_trace())
+    steps = {e['regionName']: e['id'] for e in ev if e.get('regionName')}
+    assert steps.keys() == {'loading', 'transfer'}
+    z = by_agent(ev, 'zoom')
+    assert [(e['parentId'], e['agentName']) for e in z['a1']] == [(steps['loading'], 'loading')] * 2  # 'loading-all', 'loading_b'
+    generic = next(e['id'] for e in ev if e['heading'] == 'Sub-agent started')
+    assert z['a2'][0]['parentId'] == generic  # 'zzz' matches nothing yet: it holds the generic row until its region is known
+    # the step naming regions/Transfer.json (case-insensitive) fixes a2: it and its later zoom point at the transfer row
+    wrote_step = next(e for e in ev if e['type'] == 'step' and e['agentKey'] == 'a2')
+    assert (wrote_step['parentId'], wrote_step['agentName'], z['a2'][1]['parentId']) == (steps['transfer'], 'transfer', steps['transfer'])
+    assert z['a3'][0]['parentId'] == generic  # released by a2, so a3 can take it
+
+
+def test_a_generic_row_is_claimed_by_one_agent_only_and_the_rest_are_unmatched():
+    ev = feed_all(ownership_trace(generics=1))
+    generic = next(e['id'] for e in ev if e['heading'] == 'Sub-agent started')
+    z = by_agent(ev, 'zoom')
+    assert z['a3'][0]['parentId'] == generic and z['a3'][0]['agentName'] == 'meta'
+    assert z['a4'][0]['parentId'] is None and z['a4'][0]['agentName'] == 'other'
+    two = feed_all(ownership_trace(generics=2))
+    ids = [e['id'] for e in two if e.get('heading') == 'Sub-agent started']
+    z2 = by_agent(two, 'zoom')
+    assert (z2['a3'][0]['parentId'], z2['a4'][0]['parentId']) == (ids[0], ids[1])  # a second generic agent takes the next row
+
+
+def test_a_regions_claim_is_sticky_and_a_later_match_never_rewrites_earlier_events():
+    t = [ai(1, calls=[task('t1', 'Region loading box [0,0,.5,.5] x'), task('t2', 'Region fill box [.5,0,1,.5] x')])]
+    t += zoom_lines(2, 'e1', 'loading-a', U['u1']) + zoom_lines(3, 'e2', 'fill-a', U['u1']) + zoom_lines(4, 'e3', 'fill-b', U['u1'])
+    ev = feed_all(t)
+    first = next(e['id'] for e in ev if e.get('regionName') == 'loading')
+    assert [z['parentId'] for z in ev if z['type'] == 'zoom'] == [first] * 3  # fill outvotes loading later, but the first claim stays
+    # an agent with no evidence yet claims the generic row, and gives it back once its region is known
+    u = [ai(1, calls=[task('t1', 'Region loading box [0,0,.5,.5] x'), task('g', 'Table agent. notes')]),
+         ai(2, blocks=[{'type': 'reasoning', 'summary': [{'text': 'Thinking.'}]}], ns=U['u1'])] + zoom_lines(3, 'e1', 'loading-a', U['u1']) + zoom_lines(4, 'e2', 'meta-a', U['u2'])
+    ev2 = feed_all(u)
+    gen, load = (next(e['id'] for e in ev2 if e['heading'] == h) for h in ('Sub-agent started', 'Region loading started'))
+    assert [(e['agentKey'], e['parentId']) for e in ev2 if e['agentKey'] != 'main'] == [('a1', gen), ('a1', load), ('a2', gen)]
+
+
+def test_trace_route_returns_the_ownership_fields(jobs_dir, client):
+    make_run(jobs_dir, trace_lines=ownership_trace())
+    ev = client.get('/agent/harness/runs/abc123abc123/trace').json()['events']
+    assert ev == feed_all(ownership_trace())
+    assert {'seq', 'agentKey', 'parentId'} <= ev[1].keys() and ev[0]['regionName'] == 'loading'

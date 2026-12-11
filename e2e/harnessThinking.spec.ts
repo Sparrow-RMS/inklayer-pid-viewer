@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
-import { mockAgent, PDF, seedSession, type Role } from './mockAgent'
+import { legacy, mockAgent, mockStep, mockZoom, PDF, seedSession, type Role } from './mockAgent'
 import { geometry } from './viewportZoomHelpers'
 
 // A harness run reads as one "Reasoning" card: the agent's steps and zoom points in order, folded once it has ended.
@@ -12,11 +12,8 @@ const started = { type: 'started', runId: 'run-1' }
 const finished = (answer = '') => ({ type: 'result', jobId: HJOB, message: 'Harness complete', answer })
 const cancelled = { type: 'cancelled', runId: 'run-1' }
 
-const step = (id: string, order: number, heading: string, text = 'text') =>
-  ({ type: 'step', id, order, heading, text, source: 'reasoning', agent: 'main', notable: false, elapsedS: 5 })
-const zoom = (id: string, order: number, region: string | null = 'inlet', bbox = [0.4, 0.4, 0.2, 0.2]) => ({
-  type: 'zoom', id, order, label: id, region, page: 0, bbox, box: [bbox[0], bbox[1], bbox[0] + bbox[2], bbox[1] + bbox[3]], dpi: 190, image: null, agent: 'main', elapsedS: 6,
-})
+const step = (id: string, order: number, heading: string, text = 'text') => mockStep(id, order, heading, text)
+const zoom = (id: string, order: number, region: string | null = 'inlet', bbox = [0.4, 0.4, 0.2, 0.2]) => mockZoom(id, order, { region, bbox })
 
 const viewerPage = '.pdfViewer .page[data-page-number="1"][data-loaded]'
 async function openHarnessPdf(page: Page) {
@@ -25,8 +22,10 @@ async function openHarnessPdf(page: Page) {
   await expect(page.locator(viewerPage)).toBeVisible({ timeout: 20_000 }) // the run needs the PDF
 }
 async function startHarness(page: Page) {
-  await page.getByRole('button', { name: 'Run options' }).click()
-  await page.getByRole('menuitem', { name: /Harness run \(paid\)/ }).click()
+  await expect(async () => { // the viewer repainting closes an open menu under the click: open it again
+    await page.getByRole('button', { name: 'Run options' }).click()
+    await page.getByRole('menuitem', { name: /Harness run \(paid\)/ }).click({ timeout: 2000 })
+  }).toPass({ timeout: 15_000 })
   await page.getByRole('tab', { name: /^Chat/ }).click()
 }
 /** The run's stream arrives whole, then ends. */
@@ -78,7 +77,7 @@ const pageWidth = async (page: Page) => (await geometry(page).catch(() => null))
 const expectFitted = (page: Page, fit: number) => expect.poll(() => pageWidth(page)).toBeGreaterThan(fit * 0.9).then(() => expect.poll(() => pageWidth(page)).toBeLessThan(fit * 1.05))
 const reopen = async (page: Page) => { await expect(meta(page)).not.toContainText('Working'); if ((await head(page).getAttribute('aria-expanded')) !== 'true') await head(page).click() }
 
-test('steps and zoom groups sit in the order the agent produced them, whatever order they arrived in', async ({ page }) => {
+test('steps and main-agent zoom groups sit in the order the agent produced them, whatever order they arrived in', async ({ page }) => {
   await runHarness(page, [
     started,
     step('s2', 4, 'Reading the relief valve tags'),
@@ -91,14 +90,124 @@ test('steps and zoom groups sit in the order the agent produced them, whatever o
   ])
   await reopen(page)
   const rows = card(page).locator('.reasoning-timeline > li')
-  await expect(rows).toHaveCount(5)
-  await expect(rows.nth(0)).toContainText('1. Checking the pump discharge header')
-  await expect(rows.nth(1)).toContainText('Zoomed into inlet')
-  await expect(rows.nth(1).getByRole('button')).toHaveText(['z1', 'z2']) // consecutive zooms of one region are one group
-  await expect(rows.nth(2)).toContainText('2. Reading the relief valve tags')
-  await expect(rows.nth(3)).toContainText('Zoomed into outlet')
-  await expect(rows.nth(4)).toContainText('Zoomed into the drawing')
+  await expect(rows).toHaveCount(4)
+  await expect(rows.nth(0)).toContainText('Checking the pump discharge header')
+  await expect(rows.nth(1)).toContainText('Main agent · 2 zoom points')
+  await expect(rows.nth(1).getByRole('button')).toHaveText(['z1', 'z2'])
+  await expect(rows.nth(2)).toContainText('Reading the relief valve tags')
+  await expect(rows.nth(3)).toContainText('Main agent · 2 zoom points')
+  await expect(rows.nth(3).getByRole('button')).toHaveText(['z3', 'z4']) // the region no longer splits a group
+  await expect(card(page).locator('.reasoning-n')).toHaveText(['1', '2'])
   await expect(page.locator('.chat-zoom')).toHaveCount(0) // no separate bubbles
+})
+
+test('events from before sub-agents were attributed still render, one group per consecutive run of zooms in a region', async ({ page }) => {
+  await runHarness(page, [started, legacy(step('s1', 1, 'First heading')), legacy(zoom('z1', 2)), legacy(zoom('z2', 3)), legacy(zoom('z3', 4, 'outlet')), legacy(zoom('z4', 5, null)), finished()])
+  await reopen(page)
+  const rows = card(page).locator('.reasoning-timeline > li')
+  await expect(rows).toHaveCount(4)
+  await expect(rows.nth(1)).toContainText('Zoomed into inlet')
+  await expect(rows.nth(1).getByRole('button')).toHaveText(['z1', 'z2'])
+  await expect(rows.nth(2)).toContainText('Zoomed into outlet')
+  await expect(rows.nth(3)).toContainText('Zoomed into the drawing')
+})
+
+// Three sub-agents (a1..a3), each owned by its region's start step, whose zooms and steps arrive interleaved.
+const SUBS = [
+  started,
+  mockStep('s1', 1, 'Region loading started.', 'Region loading started.', { regionName: 'loading' }),
+  mockStep('s2', 2, 'Region transfer started.', 'Region transfer started.', { regionName: 'transfer' }),
+  mockStep('s3', 3, 'Region storage started.', 'Region storage started.', { regionName: 'storage' }),
+  mockZoom('z1', 4, { agentKey: 'a2', parentId: 's2' }),
+  mockZoom('z2', 5, { agentKey: 'a1', parentId: 's1' }),
+  mockStep('w3', 6, 'Wrote storage.', 'Wrote storage.json with 3 entities.', { agentKey: 'a3', parentId: 's3' }),
+  mockZoom('z3', 7, { agentKey: 'a2', parentId: 's2' }),
+  mockStep('w1', 8, 'Wrote loading.', 'text', { agentKey: 'a1', parentId: 's1' }),
+  mockZoom('z4', 9, { agentKey: 'a3', parentId: 's3' }),
+  mockZoom('z5', 10, { agentKey: 'a2', parentId: 's2' }),
+]
+const nested = (row: ReturnType<typeof card>) => row.evaluate((el) => el.classList.contains('reasoning-nested'))
+const TREE = [/Region loading started\./, /Sub-agent 1 · loading · 1 zoom point/, /Wrote loading\./, /Region transfer started\./, /Sub-agent 2 · transfer · 3 zoom points/, /Region storage started\./, /Wrote storage\./, /Sub-agent 3 · storage · 1 zoom point/]
+
+test('each sub-agent\'s zooms and steps sit under its own start row, in order, however they arrived', async ({ page }) => {
+  await runHarness(page, [...SUBS, finished()])
+  await reopen(page)
+  const rows = card(page).locator('.reasoning-timeline > li')
+  await expect(rows).toHaveCount(8)
+  await expect(rows).toContainText(TREE)
+  expect(await Promise.all([0, 1, 2, 3, 4, 5, 6, 7].map((i) => nested(rows.nth(i))))).toEqual([false, true, true, false, true, false, true, true])
+  await expect(rows.nth(1).getByRole('button')).toHaveText(['z2'])
+  await expect(rows.nth(4).getByRole('button')).toHaveText(['z1', 'z3', 'z5'])
+  await expect(rows.nth(7).getByRole('button')).toHaveText(['z4'])
+  await expect(card(page).locator('.reasoning-n')).toHaveText(['1', '2', '3', '4', '5']) // display order, nested rows included
+  await expect(meta(page)).toHaveText('Done · 5 steps · 5 zoom points')
+})
+
+test('the same tree comes back from /trace after a reload', async ({ page }) => {
+  await runHarness(page, [...SUBS, progress('tool: x', 30, 0.2), finished('Read.')])
+  const tree = () => card(page).locator('.reasoning-timeline > li').evaluateAll((lis) => lis.map((li) => `${li.classList.contains('reasoning-nested') ? '  ' : ''}${li.textContent}`))
+  await reopen(page)
+  const before = await tree()
+  expect(before).toHaveLength(8)
+  await reopenAfterReload(page)
+  await head(page).click()
+  await expect.poll(tree).toEqual(before)
+})
+
+test('zoom points name their source: Sub-agent 2 · transfer · 6 zoom points', async ({ page }) => {
+  await runHarness(page, [started, mockStep('s1', 1, 'Region transfer started.', 'text', { regionName: 'transfer' }), ...Array.from({ length: 6 }, (_, i) => mockZoom(`z${i + 1}`, i + 2, { agentKey: 'a2', parentId: 's1' })), finished()])
+  await reopen(page)
+  await expect(card(page).locator('.reasoning-zoomhead')).toHaveText('Sub-agent 2 · transfer · 6 zoom points')
+})
+
+test('a sub-agent nobody owns gets its own Sub-agent N row; main-agent zooms are labelled Main agent', async ({ page }) => {
+  await runHarness(page, [started, mockZoom('z1', 1), mockZoom('z2', 2, { agentKey: 'a3', parentId: null, agentName: 'meta' }), finished()])
+  await reopen(page)
+  const rows = card(page).locator('.reasoning-timeline > li')
+  await expect(rows).toContainText([/Main agent · 1 zoom point/, /Sub-agent 3/, /Sub-agent 3 · meta · 1 zoom point/])
+})
+
+test('identical childless rows merge into one; a row with children stays apart', async ({ page }) => {
+  await runHarness(page, [
+    started,
+    ...Array.from({ length: 6 }, (_, i) => step(`t${i}`, i + 1, 'Sub-agent started.')),
+    step('c1', 7, 'Checking'), step('c2', 8, 'Checking'), step('c3', 9, 'Checking'),
+    step('r1', 10, 'Region started'), step('r2', 11, 'Region started'),
+    mockZoom('z1', 12, { agentKey: 'a1', parentId: 'r1' }), mockZoom('z2', 13, { agentKey: 'a2', parentId: 'r2' }),
+    finished(),
+  ])
+  await reopen(page)
+  const rows = card(page).locator('.reasoning-timeline > li')
+  await expect(rows).toContainText([/6 sub-agents started/, /Checking ×3/, /Region started/, /Sub-agent 1 · 1 zoom point/, /Region started/, /Sub-agent 2 · 1 zoom point/])
+  await expect(meta(page)).toHaveText('Done · 11 steps · 2 zoom points') // counts the steps behind the merged rows
+})
+
+test('more than six chips: six, then "+N more" that expands to all and back; the pressed chip stays in view', async ({ page }) => {
+  const run = await liveHarness(page)
+  await run.push(started, ...Array.from({ length: 13 }, (_, i) => zoom(`z${i + 1}`, i + 1, 'inlet', [0.1 + i * 0.01, 0.1, 0.2, 0.2])))
+  await expect(zoomLabel(page)).toContainText('z13 ·') // followed to the last one: pressed, so shown beyond the sixth
+  const chips = card(page).locator('.reasoning-chip')
+  const more = card(page).getByRole('button', { name: /^\+\d+ more$|^Show fewer$/ })
+  await expect(chips).toHaveText(['z1', 'z2', 'z3', 'z4', 'z5', 'z6', 'z13'])
+  await expect(more).toHaveText('+6 more')
+  await chip(page, 'z2').click() // pressing another one: z13 is no longer pressed
+  await expect(chips).toHaveText(['z1', 'z2', 'z3', 'z4', 'z5', 'z6'])
+  await expect(more).toHaveText('+7 more')
+  await expect(more).toHaveAttribute('aria-expanded', 'false')
+  await more.click()
+  await expect(chips).toHaveCount(13)
+  await expect(more).toHaveText('Show fewer')
+  await expect(more).toHaveAttribute('aria-expanded', 'true')
+  await chip(page, 'z10').click()
+  await more.click()
+  await expect(chips).toHaveText(['z1', 'z2', 'z3', 'z4', 'z5', 'z6', 'z10']) // collapsed again, the pressed chip stays
+  await expect(more).toHaveText('+6 more')
+})
+
+test('no native details or summary in the card', async ({ page }) => {
+  await runHarness(page, [...SUBS, finished()])
+  await reopen(page)
+  await expect(card(page).locator('details, summary')).toHaveCount(0)
 })
 
 test('the meta line pluralises steps and zoom points', async ({ page }) => {
@@ -137,13 +246,31 @@ test('done: the card folds to its header, shows the answer and the cost line, an
   await expect(page.locator('.chat-bubble-folded')).toHaveCount(0)
 })
 
-test('a step opens to its full text, which is text and never HTML', async ({ page }) => {
+test('a short step text is shown whole, as text and never HTML', async ({ page }) => {
   await runHarness(page, [started, step('s1', 1, 'Region loading box finished', 'Full report: <b>three</b> nozzles found.'), finished()])
   await reopen(page)
-  await expect(card(page).getByText('Full report: <b>three</b> nozzles found.')).toBeHidden()
-  await card(page).locator('summary').click()
   await expect(card(page).getByText('Full report: <b>three</b> nozzles found.')).toBeVisible()
-  await expect(card(page).locator('p b')).toHaveCount(0)
+  await expect(card(page).locator('.reasoning-body b')).toHaveCount(0)
+  await expect(card(page).getByRole('button', { name: /^Show (more|less)$/ })).toHaveCount(0)
+})
+
+test('a long step text is cut to three lines with Show more / Show less', async ({ page }) => {
+  const long = Array.from({ length: 60 }, (_, i) => `word${i}`).join(' ') // over 200 characters
+  await runHarness(page, [started, step('s1', 1, 'Long report', long), finished()])
+  await reopen(page)
+  const text = card(page).locator('.reasoning-text')
+  const toggle = card(page).getByRole('button', { name: /^Show (more|less)$/ })
+  const height = async () => (await text.boundingBox())!.height
+  await expect(toggle).toHaveText('Show more')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  const cut = await height()
+  await toggle.click()
+  await expect(toggle).toHaveText('Show less')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  expect(await height()).toBeGreaterThan(cut * 1.5)
+  await toggle.click()
+  await expect(toggle).toHaveText('Show more')
+  expect(await height()).toBe(cut)
 })
 
 test('running: the card is open, the footer shows the latest step with a Stop button for admins', async ({ page }) => {
