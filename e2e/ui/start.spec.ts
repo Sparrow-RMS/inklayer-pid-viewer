@@ -74,3 +74,9 @@ test('Recent shows the Harness run chip on its saved drawing', async ({ page }) 
   await expect(workflow).toBeVisible()
   await expect(workflow.getByText('Harness run', { exact: true })).toHaveCount(0)
 })
+
+test('the Import screen is the same colour as the shell around it', async ({ page }) => {
+  await openStart(page, 'admin')
+  const color = (selector: string) => page.locator(selector).first().evaluate((el) => getComputedStyle(el).backgroundColor)
+  expect(await color('.upload-screen')).toBe(await color('.dashboard-sidebar')) // the shell's nav: white
+})

@@ -13,6 +13,9 @@
   background: var(--ds-paper);
 }
 
+/* The Import screen sits in the Portal shell, whose header and nav are white: same colour, so it does not read as another app. */
+.upload-screen { background: var(--ds-surface); } /* #fff in the light theme, as the Portal nav */
+
 html,
 body,
 #root {
