@@ -281,8 +281,10 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
   const openedRef = useRef<{
     restoreHarnessJob: (pdfId: string, isCancelled: () => boolean) => Promise<string>
     reattachHarness: (pdfId: string, isCancelled: () => boolean, busy: { on: boolean }) => Promise<void>
-    matchSavedJob: (pdfId: string, openId: string, name: string, data: ArrayBuffer, isCancelled: () => boolean) => Promise<void>
-  }>({ restoreHarnessJob: async (id) => id, reattachHarness: async () => {}, matchSavedJob: async () => {} })
+    matchSavedJob: (pdfId: string, openId: string, name: string, data: ArrayBuffer, isCancelled: () => boolean) => Promise<boolean>
+  }>({ restoreHarnessJob: async (id) => id, reattachHarness: async () => {}, matchSavedJob: async () => false })
+  /** The saved-job check of the open file, while it is out: true when it opened a saved run. A paid run waits for it. */
+  const pendingMatchRef = useRef<Promise<boolean> | null>(null)
   const [changedFileToast, setChangedFileToast] = useState<string | null>(null) // the open file's name, while its "same name, file has changed" toast shows
   const workflowRunsRef = useRef(0)
   const pdfSessionRef = useRef(0) // bumped on every file change
@@ -373,7 +375,11 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
         console.warn('[pid-viewer] could not load the study package', err)
       }
       // Last and in the background: the drawing is already open. Never blocks, never fails the open.
-      if (!fromLibrary) void openedRef.current.matchSavedJob(pdfId, id, fileName, pdfData, () => cancelled)
+      if (!fromLibrary) {
+        const check = openedRef.current.matchSavedJob(pdfId, id, fileName, pdfData, () => cancelled)
+        pendingMatchRef.current = check
+        void check.finally(() => { if (pendingMatchRef.current === check) pendingMatchRef.current = null }) // only guards while the check is out: a later run is deliberate
+      }
     })()
     return () => {
       cancelled = true
@@ -840,6 +846,11 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     setMode('harness')
     setChatCollapsed(false)
     setPipelineRun(null)
+    const pending = pendingMatchRef.current // the file may already have a run: never start a paid one before the check is back
+    if (pending) {
+      const opened = await pending
+      if (opened) return void setIsBusy(false) // the saved run is open instead (matchSavedJob said so in the chat)
+    }
     const session = pdfSessionRef.current
     const gone = () => pdfSessionRef.current !== session // another file was opened: the run goes on, just don't paint it
     const pdfId = await studyIdFor(fileName, pdfData)
@@ -918,22 +929,24 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
   // under another name) already a saved job? Then open that job. Same name but changed content: offer a new run.
   const matchSavedJob = useCallback(
     async (pdfId: string, openId: string, name: string, data: ArrayBuffer, isCancelled: () => boolean) => {
-      if (openId !== pdfId || recall(`workflowChosen:${pdfId}`)) return // a remembered run of this very file is open, or the user chose Workflow for it
+      if (openId !== pdfId || recall(`workflowChosen:${pdfId}`)) return false // a remembered run of this very file is open, or the user chose Workflow for it
       const started = workflowRunsRef.current
       const stale = () => isCancelled() || workflowRunsRef.current !== started
       try {
         const match = await matchJobs(data, name)
-        if (stale()) return
+        if (stale()) return false
         const job = match.exact ?? match.content
         if (job) {
           await paintHarnessJob(job, stale)
-          if (stale()) return
+          if (stale()) return false
           remember(`harnessJob:${pdfId}`, job)
           addAssistantText(match.exact ? `Matched saved job ${job}: this file was run before.` : `Matched saved job ${job} by content (file name differs).`)
+          return true
         } else if (match.sameName.length) setChangedFileToast(name)
       } catch (err) {
         console.warn('[pid-viewer] could not match this file to a saved job', err)
       }
+      return false
     },
     [paintHarnessJob, addAssistantText],
   )

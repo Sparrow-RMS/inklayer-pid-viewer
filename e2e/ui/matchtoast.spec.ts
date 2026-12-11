@@ -67,10 +67,11 @@ test('after a harness run was tried, the toast repeats the harness run', async (
     return route.fulfill({ contentType: 'application/x-ndjson', body: JSON.stringify({ type: 'error', message: 'No budget left.' }) + '\n' })
   })
   await openFile(page)
+  held.release(CHANGED) // a paid run waits for the check, so it is answered first
+  await expect(toast(page)).toBeVisible()
   await runHarness(page)
   await expect(page.getByRole('button', { name: 'Run HAZOP pipeline' })).toBeEnabled() // the failed run is over
   await expect.poll(() => server.calls.filter((c) => c === 'POST /agent/harness/run?fileName=DG-004+Rev+B.pdf').length).toBe(1)
-  held.release(CHANGED)
   await toast(page).getByRole('button', { name: 'Start a new run' }).click()
   await expect(toast(page)).toHaveAttribute('data-state', 'accepted')
   await expect.poll(() => server.calls.filter((c) => c === 'POST /agent/harness/run?fileName=DG-004+Rev+B.pdf').length).toBe(2)
@@ -119,9 +120,10 @@ test('the button while a run is going starts nothing and does not claim it did',
     return route.abort()
   })
   await openFile(page)
+  held.release(CHANGED) // a paid run waits for the check, so it is answered first
+  await expect(toast(page)).toBeVisible()
   await runHarness(page)
   await expect.poll(() => harnessRuns(server.calls)).toBe(1)
-  held.release(CHANGED)
   await toast(page).getByRole('button', { name: 'Start a new run' }).click()
   await expect(toast(page)).toHaveCount(0)
   await expect(page.getByText('New run started')).toHaveCount(0)
@@ -171,4 +173,30 @@ test('a drawing run with Workflow is not swapped for its saved harness job on re
   await page.waitForTimeout(800)
   expect(matchCalls()).toBe(1) // the check was skipped
   await expect(page.getByText(/Matched saved job/)).toHaveCount(0)
+})
+
+// The paid run must not start while the check is still out: the answer may be "this file already has a run".
+test('Harness run clicked while the saved-job check is still out waits for it, and does not start when the file already has a run', async ({ page }) => {
+  const held = gate()
+  const { server } = await setup(page, [held.answer])
+  await openFile(page)
+  await runHarness(page)
+  await page.waitForTimeout(1500)
+  expect(harnessRuns(server.calls)).toBe(0) // still waiting for the check
+  held.release({ exact: 'ws-job', content: null, sameName: [] })
+  await page.getByRole('tab', { name: 'Chat' }).click() // the note is a chat message
+  await expect(page.getByText(/Matched saved job ws-job/)).toBeAttached()
+  await page.waitForTimeout(1000)
+  expect(harnessRuns(server.calls)).toBe(0) // the saved run opened instead of a second paid run
+})
+
+test('Harness run clicked while the check is out and nothing is saved goes ahead once the check is back; a later run is not held back', async ({ page }) => {
+  const held = gate()
+  const { server } = await setup(page, [held.answer])
+  await openFile(page)
+  await runHarness(page)
+  await page.waitForTimeout(1000)
+  expect(harnessRuns(server.calls)).toBe(0)
+  held.release(NOTHING)
+  await expect.poll(() => harnessRuns(server.calls)).toBe(1)
 })
