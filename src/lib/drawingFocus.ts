@@ -91,6 +91,51 @@ function centreOn(box: Box, page: HTMLElement, container: HTMLElement) {
   })
 }
 
+/** Draws a DOM outline over `box` (page fractions) that follows the page through scroll, zoom and resize. It stays until clearFocus, or until `timeoutMs`. */
+function outlineBox(box: Box, page: HTMLElement, container: HTMLElement, { kind, border, pad = 0, radius = '0', label, timeoutMs }:
+  { kind: string; border: string; pad?: number; radius?: string; label?: string; timeoutMs?: number }) {
+  const { x, y } = box
+  const overlay = document.createElement('div')
+  overlay.dataset.focusOverlay = kind
+  overlay.style.cssText = 'position:fixed;z-index:10;pointer-events:none;overflow:hidden'
+  const ring = document.createElement('div')
+  ring.style.cssText = `position:absolute;box-sizing:border-box;border:${border};border-radius:${radius}`
+  if (label) {
+    const tag = document.createElement('span')
+    tag.textContent = label // model text: a text node, never HTML
+    tag.style.cssText = 'position:absolute;left:0;top:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 4px;font-size:var(--ds-fs-meta);line-height:16px;background:var(--ds-accent);color:var(--ds-on-accent)'
+    ring.appendChild(tag)
+  }
+  overlay.appendChild(ring)
+  document.body.appendChild(overlay)
+
+  const update = () => {
+    const p = page.getBoundingClientRect()
+    const c = container.getBoundingClientRect()
+    Object.assign(overlay.style, { left: `${c.left}px`, top: `${c.top}px`, width: `${c.width}px`, height: `${c.height}px` })
+    Object.assign(ring.style, {
+      left: `${p.left + page.clientLeft - c.left + x * page.clientWidth - pad}px`,
+      top: `${p.top + page.clientTop - c.top + y * page.clientHeight - pad}px`,
+      width: `${box.width * page.clientWidth + 2 * pad}px`,
+      height: `${box.height * page.clientHeight + 2 * pad}px`,
+    })
+  }
+  const resize = new ResizeObserver(update)
+  resize.observe(page)
+  resize.observe(container)
+  container.addEventListener('scroll', update, { passive: true })
+  window.addEventListener('resize', update)
+  update()
+  const timer = timeoutMs ? window.setTimeout(clearFocus, timeoutMs) : undefined
+  setFocusOverlayCleanup(() => {
+    window.clearTimeout(timer)
+    resize.disconnect()
+    container.removeEventListener('scroll', update)
+    window.removeEventListener('resize', update)
+    overlay.remove()
+  })
+}
+
 /** Centre the worksheet's node on the drawing and outline it for three seconds. */
 export function flashNode(node: ReviewedNode) {
   clearFocus()
@@ -108,39 +153,7 @@ export function flashNode(node: ReviewedNode) {
     const box = { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y }
     centreOn(box, page, container)
 
-    const overlay = document.createElement('div')
-    overlay.dataset.focusOverlay = 'node'
-    overlay.style.cssText = 'position:fixed;z-index:10;pointer-events:none;overflow:hidden'
-    const ring = document.createElement('div')
-    ring.style.cssText = 'position:absolute;box-sizing:border-box;border:3px solid var(--ds-accent);border-radius:4px'
-    overlay.appendChild(ring)
-    document.body.appendChild(overlay)
-
-    const update = () => {
-      const p = page.getBoundingClientRect()
-      const c = container.getBoundingClientRect()
-      Object.assign(overlay.style, { left: `${c.left}px`, top: `${c.top}px`, width: `${c.width}px`, height: `${c.height}px` })
-      Object.assign(ring.style, {
-        left: `${p.left + page.clientLeft - c.left + x * page.clientWidth - 4}px`,
-        top: `${p.top + page.clientTop - c.top + y * page.clientHeight - 4}px`,
-        width: `${box.width * page.clientWidth + 8}px`,
-        height: `${box.height * page.clientHeight + 8}px`,
-      })
-    }
-    const resize = new ResizeObserver(update)
-    resize.observe(page)
-    resize.observe(container)
-    container.addEventListener('scroll', update, { passive: true })
-    window.addEventListener('resize', update)
-    update()
-    const timer = window.setTimeout(clearFocus, 3000)
-    setFocusOverlayCleanup(() => {
-      window.clearTimeout(timer)
-      resize.disconnect()
-      container.removeEventListener('scroll', update)
-      window.removeEventListener('resize', update)
-      overlay.remove()
-    })
+    outlineBox(box, page, container, { kind: 'node', border: '3px solid var(--ds-accent)', pad: 4, radius: '4px', timeoutMs: 3000 })
   }, { stableMs: 0, requireLoaded: false, isCurrent: () => sequence === focusSequence.current })
 }
 
@@ -177,4 +190,14 @@ export function zoomViewerTo(box: Box, pageIndex: number) {
       centreOn(box, zoomed, ct)
       markZoom('zoomed + centred')
     }, { notWidth: width, isCurrent: () => sequence === focusSequence.current })
+}
+
+/** Zoom to a crop the harness agent made and keep a dashed, labelled outline on it until the next focus. `box` is [x0, y0, x1, y1] page fractions. */
+export function showZoomBox([x0, y0, x1, y1]: [number, number, number, number], label: string) {
+  const box = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
+  clearFocus()
+  const sequence = focusSequence.current
+  zoomViewerTo(box, 0)
+  whenPageSettled(0, (page, container) => outlineBox(box, page, container, { kind: 'zoom', border: '2px dashed var(--ds-accent)', label }),
+    { stableMs: 0, requireLoaded: false, isCurrent: () => sequence === focusSequence.current })
 }

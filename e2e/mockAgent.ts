@@ -36,6 +36,9 @@ const OTHER_DEVIATION = {
 /** A one-page PDF, enough for pdf.js to open. */
 export const PDF = '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R/Size 4>>\n%%EOF'
 
+/** A 1x1 PNG: the crop a harness zoom event points at. */
+const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64')
+
 /** The harness job of `mockAgent(..., { harness: true })`: the review loop and the Recent chip. */
 const HJOB = 'plant-0123456789ab-h1'
 const HNODES = { pages: [{ pageIndex: 0, nodes: [{ id: 'h1', nodeUuid: 'hu1', label: 'Harness node', description: 'From a harness run', categories: [], entityIds: [], bbox: { x: 0.1, y: 0.1, width: 0.3, height: 0.2 }, routes: [] }] }] }
@@ -105,6 +108,8 @@ export async function mockAgent(page: Page, role: Role, threads: MockThread[] = 
       const body = harnessEvents ?? [{ type: 'started', runId: 'run-1' }, { type: 'result', jobId: HJOB, message: 'Harness complete' }]
       return route.fulfill({ status: 200, contentType: 'application/x-ndjson', body: body.map((e) => JSON.stringify(e)).join('\n') + '\n' })
     }
+    if (/^\/agent\/harness\/runs\/[^/]+\/files\/[\w.-]+\.png$/.test(path)) return route.fulfill({ status: 200, contentType: 'image/png', body: PIXEL })
+    if (/^\/agent\/harness\/runs\/[^/]+\/trace$/.test(path)) return json(route, { events: (harnessEvents ?? []).filter((e) => ['step', 'zoom'].includes((e as { type: string }).type)) })
     if (path.startsWith('/agent/harness/runs/')) return json(route, { runId: 'run-1', status: harnessEvents && !harnessEvents.some((e) => ['result', 'error'].includes((e as { type: string }).type)) ? 'running' : 'done', startedAt: '2026-01-01T00:00:00Z', elapsedS: 1, costUsd: 0, message: 'Harness complete', jobId: HJOB })
     if (harness && path.startsWith(`/agent/jobs/${HJOB}/`)) {
       const rest = path.slice(`/agent/jobs/${HJOB}`.length)

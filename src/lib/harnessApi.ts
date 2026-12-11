@@ -3,9 +3,38 @@ import { agentFetch, agentUrl } from './agentClient'
 
 const AGENT_URL = agentUrl('/agent')
 
+export type HarnessBox = [number, number, number, number]
+/** One heading of the agent's own account of what it is doing (`TraceEvents` in harness_runner.py). */
+export interface HarnessStep {
+  type: 'step'
+  id: string
+  heading: string
+  text: string
+  source: 'reasoning' | 'text' | 'region'
+  agent: string
+  /** An agent text message: the chat gets one folded bubble for it too. */
+  notable: boolean
+  box?: HarnessBox
+  elapsedS: number
+}
+/** One crop the agent rendered: `box` is page fractions, `image` a PNG in the run's scratch folder. */
+export interface HarnessZoom {
+  type: 'zoom'
+  id: string
+  box: HarnessBox
+  dpi: number | null
+  image: string | null
+  label: string
+  region: string | null
+  agent: string
+  elapsedS: number
+}
+
 export type HarnessEvent =
   | { type: 'started'; runId: string }
   | { type: 'progress'; message: string; elapsedS: number; costUsd: number }
+  | HarnessStep
+  | HarnessZoom
   | { type: 'result'; jobId: string; message: string }
   /** offerWorkflow: the viewer may offer the normal pipeline instead. */
   | { type: 'error'; message: string; offerWorkflow: boolean }
@@ -52,6 +81,20 @@ export async function getHarnessRun(runId: string): Promise<HarnessRun> {
     throw new Error(body?.detail || `Harness status request failed (${response.status})`)
   }
   return (await response.json()) as HarnessRun
+}
+
+/** The run's recorded steps and zooms again (`GET /harness/runs/{id}/trace`), for rebuilding a view after a reload. */
+export async function getHarnessTrace(runId: string): Promise<{ events: (HarnessStep | HarnessZoom)[] }> {
+  const response = await agentFetch(`${AGENT_URL}/harness/runs/${encodeURIComponent(runId)}/trace`)
+  if (!response.ok) throw new Error(`Harness trace request failed (${response.status})`)
+  return await response.json()
+}
+
+/** A crop of the run as a blob URL (the request carries the sign-in token, so a plain <img src> can't). The caller revokes it. */
+export async function harnessImage(runId: string, name: string): Promise<string> {
+  const response = await agentFetch(`${AGENT_URL}/harness/runs/${encodeURIComponent(runId)}/files/${encodeURIComponent(name)}`)
+  if (!response.ok) throw new Error(`Harness image request failed (${response.status})`)
+  return URL.createObjectURL(new Blob([await response.blob()], { type: 'image/png' })) // never the server's type: it is shown as an image only
 }
 
 /** Saved jobs an opened PDF belongs to (`match_pdf` in agent/src/hazop_agent/pipeline/jobs.py). */

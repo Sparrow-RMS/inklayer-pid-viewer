@@ -40,6 +40,8 @@ test('a failed Export PDF shows an error toast, and the button comes back', asyn
 test('Export PDF shows a spinner while it runs, and the dock does not move', async ({ page }) => {
   await open(page)
   const exportBtn = page.getByRole('button', { name: 'Export PDF' })
+  await expect(exportBtn).toBeVisible()
+  await expect.poll(async () => JSON.stringify(await exportBtn.boundingBox())).not.toBe('null') // laid out
   const before = await exportBtn.boundingBox()
   await exportBtn.evaluate((el) => { // record the busy flag: a fast export could finish between two polls
     const seen: string[] = []

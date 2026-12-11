@@ -1,6 +1,7 @@
 import asyncio
 import json
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -18,6 +19,7 @@ from .conftest import FIXTURE_PDF, REPO_ROOT
 
 RUN = REPO_ROOT / 'data' / 'eval' / 'HW037-350-E-PR-DG-004' / 'runs' / 'B-20261130T055040Z'
 STUB = Path(__file__).parent / 'fixtures' / 'fake_harness.py'
+SYNTH = Path(__file__).parent / 'fixtures' / 'fake_trace_harness.py'
 
 
 @pytest.fixture
@@ -179,3 +181,231 @@ def test_stale_running_status_reads_as_interrupted(jobs_dir, client):
     harness_runner.RUNS.clear()
     s = client.get('/agent/harness/runs/abc123abc123').json()
     assert s['status'] == 'failed' and 'interrupted' in s['message']
+
+
+PNG = b'\x89PNG\r\n\x1a\n' + b'0' * 20  # the same bytes fake_trace_harness.py writes
+
+
+# --- step / zoom events (synthetic lines shaped like the real trace; no client text) ---
+
+def ai(t, blocks=(), calls=(), ns=()):
+    return json.dumps({'t': t, 'namespace': list(ns), 'node': 'model',
+                       'message': {'type': 'ai', 'data': {'content': list(blocks), 'tool_calls': list(calls)}}})
+
+
+def tool_result(t, call_id, content, ns=()):
+    return json.dumps({'t': t, 'namespace': list(ns), 'node': 'tools',
+                       'message': {'type': 'tool', 'data': {'content': content, 'tool_call_id': call_id}}})
+
+
+def execute(call_id, command):
+    return {'name': 'execute', 'id': call_id, 'args': {'command': command}}
+
+
+def task(call_id, desc):
+    return {'name': 'task', 'id': call_id, 'args': {'description': desc, 'subagent_type': 'x'}}
+
+
+def feed_all(lines):
+    p = harness_runner.TraceEvents()
+    return [e for ln in lines for e in p.feed(ln)]
+
+
+def test_task_region_formats_and_started_steps():
+    descs = ['Region aa box [0.1,0.2,0.5,0.6]. Own it', 'Region bb: (.1,.2,.5,.6) x', 'Region cc box .1 .2 .5 .6 x', 'Region dd, box (.1, .2, .5, .6)']
+    ev = feed_all([ai(10 + i, calls=[task(f'c{i}', d)]) for i, d in enumerate(descs)])
+    assert [e['heading'] for e in ev] == ['Region aa started', 'Region bb started', 'Region cc started', 'Region dd started']
+    assert all(e['box'] == [0.1, 0.2, 0.5, 0.6] and e['source'] == 'region' and e['text'] and e['notable'] is False for e in ev)
+    assert ev[1]['elapsedS'] == 1.0 and ev[0]['agent'] == 'main'
+    odd = feed_all([ai(1, calls=[task('c', 'Table agent. Read the notes')])])
+    assert odd[0]['heading'] == 'Sub-agent started' and 'box' not in odd[0]
+
+
+def test_chained_renders_give_one_zoom_each_in_the_tightest_region():
+    cmd = r'python kit\render.py 0.1 0.1 0.2 0.2 --dpi 150 --out scratch\a.png; python kit/render.py .6 .6 .7 .7 --out scratch/b.png'
+    res = 'scratch\\a.png: 1600x900px at 140 dpi (x)\nscratch/b.png: 800x600px at 77 dpi\n\n[Command succeeded with exit code 0]'
+    ev = feed_all([ai(1, calls=[task('t1', 'Region big box [0,0,1,1] x'), task('t2', 'Region small box [0,0,0.4,0.4] x')]),
+                   ai(2, calls=[execute('e1', cmd)]), tool_result(3, 'e1', res, ns=['tools:u1'])])
+    zooms = [e for e in ev if e['type'] == 'zoom']
+    assert [(z['image'], z['dpi'], z['region'], z['label'], z['agent']) for z in zooms] == [
+        ('a.png', 140, 'small', 'a', 'sub-agent'), ('b.png', 77, 'big', 'b', 'sub-agent')]
+    assert zooms[0]['box'] == [0.1, 0.1, 0.2, 0.2]
+
+
+def test_zoom_dpi_falls_back_to_the_argument_then_null_and_no_region_is_null():
+    ev = feed_all([ai(1, calls=[execute('e1', 'python kit/render.py 0 0 1 1 --dpi 90 --out scratch/a.png; python kit/render.py 0 0 1 1 --out scratch/b.png')]),
+                   tool_result(2, 'e1', 'scratch/a.png: ok\nscratch/b.png: ok')])
+    assert [(e['dpi'], e['region']) for e in ev] == [(90, None), (None, None)]
+
+
+def test_render_without_its_out_in_the_result_gives_no_zoom():
+    ev = feed_all([ai(1, calls=[execute('e1', 'python kit/render.py 0 0 1 1 --out scratch/a.png')]),
+                   tool_result(2, 'e1', 'Traceback: render failed\n\n[Command failed with exit code 1]')])
+    assert ev == []
+
+
+def test_image_only_for_a_direct_scratch_out_and_the_result_match_must_start_a_line_or_follow_a_slash():
+    cmd = (r'python kit/render.py 0 0 1 1 --out scratch\r1\p.png; python kit/render.py 0 0 1 1 --out crops\q.png; '
+           r'python kit/render.py 0 0 1 1 --out \scratch\s.png; python kit/render.py 0 0 1 1 --out ./scratch/t.png; python kit/render.py 0 0 1 1 --out x.png')
+    res = 'scratch/r1/p.png: 1x1px at 5 dpi\ncrops/q.png: ok\n/scratch/s.png: ok\nscratch/t.png: ok\nscratch/bx.png: ok'
+    ev = feed_all([ai(1, calls=[execute('e1', cmd)]), tool_result(2, 'e1', res)])
+    assert [(e['label'], e['image']) for e in ev] == [('p', None), ('q', None), ('s', None), ('t', 't.png')]
+
+
+def test_hostile_long_inputs_are_parsed_fast():
+    t = time.perf_counter()
+    ev = feed_all([ai(1, calls=[task('t', 'Region a' + ' ' * 20000 + 'x')]), ai(2, blocks=[{'type': 'text', 'text': '[' * 20000}])])
+    assert len(ev) == 2 and time.perf_counter() - t < 0.5
+
+
+def test_upside_down_and_out_of_range_boxes():
+    ev = feed_all([ai(1, calls=[execute('e1', 'python kit/render.py 0.5 0.1 0.2 0.3 --out scratch/a.png; python kit/render.py -0.5 0.1 1.5 0.3 --out scratch/b.png')]),
+                   tool_result(2, 'e1', 'scratch/a.png: 1x1px at 5 dpi\nscratch/b.png: 1x1px at 6 dpi'),
+                   ai(3, calls=[task('t', 'Region x box [0.5,0.5,0.2,0.9]')])])
+    assert [(e['type'], e.get('box')) for e in ev] == [('zoom', [0.0, 0.1, 1.0, 0.3]), ('step', None)]
+
+
+def test_other_tools_and_results_give_nothing():
+    ev = feed_all([ai(1, calls=[{'name': 'ls', 'id': 'l', 'args': {'path': '/'}}, {'name': 'read_file', 'id': 'r', 'args': {'file_path': '/x'}},
+                                execute('p', 'python kit/probe.py 0 0 1 1')]),
+                   tool_result(2, 'l', 'a\nb'), tool_result(3, 'r', [{'type': 'image', 'base64': 'AA'}]), tool_result(4, 'p', 'out.png: 1x1px at 1 dpi'),
+                   'not json', json.dumps({'t': 1}), json.dumps([1, 2])])
+    assert ev == []
+
+
+def test_reasoning_and_text_steps():
+    reasoning = {'type': 'reasoning', 'summary': [{'type': 'summary_text', 'text': '**Checking the pump header**\n\nLooking at line numbers.'},
+                                                  {'type': 'summary_text', 'text': 'No title here. More words.'}], 'content': []}
+    empty = {'type': 'reasoning', 'summary': [], 'content': [], 'encrypted_content': 'x'}
+    text = {'type': 'text', 'text': '**Region aa done.** I found `3` items; see [notes](http://x).\n\nMore.' + 'z' * 5000}
+    short = {'type': 'text', 'text': 'x' * 200}
+    ev = feed_all([ai(100, blocks=[empty, reasoning, text, short, {'type': 'text', 'text': '  '}])])
+    assert [(e['source'], e['notable']) for e in ev] == [('reasoning', False), ('reasoning', False), ('text', True), ('text', True)]
+    assert (ev[0]['heading'], ev[0]['text']) == ('Checking the pump header', 'Looking at line numbers.')
+    assert ev[1]['heading'] == 'No title here.'
+    assert ev[2]['heading'] == 'Region aa done.' and len(ev[2]['text']) == 4000
+    assert len(ev[3]['heading']) == 80
+    assert len({e['id'] for e in ev}) == 4
+
+
+def test_run_streams_steps_and_zooms_before_the_error_and_serves_its_crops(jobs_dir, client, monkeypatch):
+    monkeypatch.setenv('HARNESS_COMMAND', f'{sys.executable} {SYNTH}')  # a synthetic trace; exits 1 so no import is needed
+    ev = events(post(client))
+    kinds = [e['type'] for e in ev]
+    assert kinds[0] == 'started' and kinds[-1] == 'error' and kinds.count('error') == 1
+    assert kinds.index('error') > max(i for i, k in enumerate(kinds) if k in ('step', 'zoom'))
+    assert [e['heading'] for e in ev if e['type'] == 'step'] == ['Region aa started', 'Checking the header']
+    zoom = next(e for e in ev if e['type'] == 'zoom')
+    assert (zoom['image'], zoom['dpi'], zoom['region']) == ('a.png', 33, 'aa')
+    run_id = ev[0]['runId']
+    saved_status = next((jobs_dir / 'harness-runs').glob(f'*/{run_id}.status.json')).read_text(encoding='utf-8')
+    assert 'events' not in json.loads(saved_status) and json.loads(saved_status)['runDir']
+    assert client.get(f'/agent/harness/runs/{run_id}/files/a.png').content == PNG
+    assert [e['type'] for e in client.get(f'/agent/harness/runs/{run_id}/trace').json()['events']] == ['step', 'step', 'zoom']
+
+
+async def test_stream_flushes_late_events_before_an_error():
+    st = {'runId': 'r', 'status': 'running', 'message': 'm', 'elapsedS': 0, 'costUsd': 0, 'events': []}
+    gen = harness_runner._stream(st)
+    assert json.loads(await gen.__anext__())['type'] == 'started'
+    st['events'].append({'type': 'step', 'id': 's1'})
+    st.update(status='failed', message='boom')  # the run ends between two ticks
+    rest = [json.loads(x)['type'] async for x in gen]
+    assert rest == ['step', 'error']
+
+
+async def test_stream_does_not_skip_an_event_appended_while_yielding():
+    st = {'runId': 'r', 'status': 'running', 'message': 'm', 'elapsedS': 0, 'costUsd': 0, 'events': [{'type': 'step', 'id': 's1'}]}
+    gen = harness_runner._stream(st)
+    await gen.__anext__()
+    assert json.loads(await gen.__anext__())['id'] == 's1'
+    st['events'].append({'type': 'step', 'id': 's2'})  # lands while the consumer holds s1
+    st['status'] = 'failed'
+    assert [json.loads(x).get('id') for x in [y async for y in gen]] == ['s2', None]
+
+
+def make_run(jobs_dir, trace_lines=None, scratch=None, run_dir=None):
+    d = run_dir or jobs_dir / 'harness-runs' / 'k' / 'runs' / 'B-1'
+    (d / 'trace').mkdir(parents=True)
+    (jobs_dir / 'harness-runs' / 'k').mkdir(parents=True, exist_ok=True)
+    if trace_lines is not None:
+        (d / 'trace' / 'events.jsonl').write_text('\n'.join(trace_lines) + '\n', encoding='utf-8')
+    for name, data in (scratch or {}).items():
+        (d / 'scratch').mkdir(exist_ok=True)
+        (d / 'scratch' / name).write_bytes(data)
+    st = {'runId': 'abc123abc123', 'key': 'k', 'status': 'done', 'startedAt': 'x', 'elapsedS': 3, 'costUsd': 0, 'message': 'finished',
+          'jobId': None, 'runDir': str(d)}
+    (jobs_dir / 'harness-runs' / 'k' / 'abc123abc123.status.json').write_text(json.dumps(st), encoding='utf-8')
+    harness_runner.RUNS.clear()
+    return d
+
+
+
+@pytest.mark.parametrize('role', ['admin', 'member'])
+def test_crop_route_serves_a_png_to_any_signed_in_user(jobs_dir, client, role):
+    from hazop_agent.auth import current_user
+    from .conftest import user_as
+    make_run(jobs_dir, scratch={'a.png': PNG})
+    app.dependency_overrides[current_user] = lambda: user_as(role)
+    r = client.get('/agent/harness/runs/abc123abc123/files/a.png')
+    assert r.status_code == 200 and r.content == PNG and r.headers['content-type'] == 'image/png'
+    assert r.headers['x-content-type-options'] == 'nosniff' and r.headers['cache-control'] == 'private, no-cache'
+
+
+def test_crop_route_refuses_anything_else(jobs_dir, tmp_path, client):
+    d = make_run(jobs_dir, scratch={'a.png': PNG, 'a.txt': b'x'})
+    (jobs_dir / 'harness-runs' / 'k' / 'secret.png').write_bytes(PNG)
+    base = '/agent/harness/runs/abc123abc123/files/'
+    for name in ('..%2Fx.png', '..%2F..%2Fsecret.png', 'a.txt', 'missing.png', 'a.png.txt'):
+        assert client.get(base + name).status_code == 404, name
+    assert client.get('/agent/harness/runs/nope/files/a.png').status_code == 404
+    try:
+        (d / 'scratch' / 'link.png').symlink_to(tmp_path / 'outside.png')
+        (tmp_path / 'outside.png').write_bytes(PNG)
+        assert client.get(base + 'link.png').status_code == 404  # a symlink out of scratch
+    except OSError:
+        pass  # no symlink permission on this OS
+
+
+def test_crop_route_refuses_a_run_dir_outside_harness_runs(jobs_dir, tmp_path, client):
+    make_run(jobs_dir, scratch={'a.png': PNG}, run_dir=tmp_path / 'elsewhere')
+    assert client.get('/agent/harness/runs/abc123abc123/files/a.png').status_code == 404
+    assert client.get('/agent/harness/runs/abc123abc123/trace').status_code == 404
+
+
+def test_trace_route_reparses_the_whole_trace(jobs_dir, client):
+    make_run(jobs_dir, trace_lines=[ai(1, calls=[task('t', 'Region aa box [0,0,1,1] x')]),
+                                    ai(2, calls=[execute('e', 'python kit/render.py 0 0 .5 .5 --out scratch/a.png')]),
+                                    tool_result(3, 'e', 'scratch/a.png: 9x9px at 12 dpi')])
+    ev = client.get('/agent/harness/runs/abc123abc123/trace').json()['events']
+    assert [e['type'] for e in ev] == ['step', 'zoom'] and ev[1]['region'] == 'aa' and ev[1]['dpi'] == 12
+
+
+def test_trace_route_survives_a_half_written_last_line(jobs_dir, client):
+    d = make_run(jobs_dir, trace_lines=[ai(1, calls=[task('t', 'Region aa box [0,0,1,1] x')])])
+    with open(d / 'trace' / 'events.jsonl', 'ab') as f:
+        f.write('{"t": 2, "x": "\u00e9"'.encode('utf-8')[:-2])  # cut inside the two-byte character
+    r = client.get('/agent/harness/runs/abc123abc123/trace')
+    assert r.status_code == 200 and len(r.json()['events']) == 1
+
+
+def test_crop_route_refuses_a_scratch_that_points_outside_the_run_dir(jobs_dir, tmp_path, client):
+    d = make_run(jobs_dir)
+    (tmp_path / 'other').mkdir()
+    (tmp_path / 'other' / 'a.png').write_bytes(PNG)
+    try:
+        (d / 'scratch').symlink_to(tmp_path / 'other', target_is_directory=True)
+    except OSError:
+        if sys.platform != 'win32' or subprocess.run(['cmd', '/c', 'mklink', '/J', str(d / 'scratch'), str(tmp_path / 'other')], capture_output=True).returncode:
+            pytest.skip('cannot link folders on this OS')  # a Windows junction needs no privilege
+    assert client.get('/agent/harness/runs/abc123abc123/files/a.png').status_code == 404
+
+
+def test_trace_route_404s_without_a_run_dir_or_file(jobs_dir, client):
+    d = make_run(jobs_dir)  # a trace folder without events.jsonl
+    assert client.get('/agent/harness/runs/abc123abc123/trace').status_code == 404
+    st = json.loads((jobs_dir / 'harness-runs' / 'k' / 'abc123abc123.status.json').read_text(encoding='utf-8'))
+    del st['runDir']  # a run from before runDir was recorded
+    (jobs_dir / 'harness-runs' / 'k' / 'abc123abc123.status.json').write_text(json.dumps(st), encoding='utf-8')
+    assert client.get('/agent/harness/runs/abc123abc123/trace').status_code == 404
+    assert client.get('/agent/harness/runs/abc123abc123/files/a.png').status_code == 404

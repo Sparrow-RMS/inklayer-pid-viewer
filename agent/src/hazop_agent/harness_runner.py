@@ -5,6 +5,9 @@
         {"type": "progress", "message": ..., "elapsedS": ..., "costUsd": ...}
         {"type": "result", "jobId": ...}  or  {"type": "error", "message": ..., "offerWorkflow": true}
     GET  /agent/harness/runs/{runId}      the saved status (also after a server restart)
+    GET  /agent/harness/runs/{runId}/files/{name}.png   a crop the agent rendered (any signed-in user)
+    GET  /agent/harness/runs/{runId}/trace              {"events": [...]}: the step/zoom events, re-parsed from the trace
+The stream also carries {"type": "step", ...} and {"type": "zoom", ...} events, built by TraceEvents.
 
 A watcher task, not tied to the request, owns RUN_LOCK from start to exit, so a closed
 browser tab never leaves a half-watched run or a stuck lock.
@@ -12,13 +15,14 @@ browser tab never leaves a half-watched run or a stuck lock.
 import asyncio
 import json
 import os
+import re
 import sys
 import time
 import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 
 from .harness.import_job import import_run
 from .harness.prices import PRICES
@@ -55,6 +59,105 @@ def describe_event(line: str) -> str | None:
         return None
 
 
+_NUM = r'-?(?:\d*\.\d+|\d+)'
+_REGION = re.compile(rf'^\s*Region\s+([\w-]+)[,:]?\s*(?:box\s*)?[\[(]?\s*({_NUM})[,\s]+({_NUM})[,\s]+({_NUM})[,\s]+({_NUM})', re.I)
+_RENDER = re.compile(rf'render\.py\s+({_NUM})\s+({_NUM})\s+({_NUM})\s+({_NUM})((?:\s+--\w+\s+[^\s;&|]+)*)')
+_FLAG = re.compile(r'--(\w+)\s+([^\s;&|]+)')
+_TITLED = re.compile(r'^\s*\*\*(.+?)\*\*\s*(.*)$', re.S)
+
+
+def _box(vals):
+    """Four numbers as a box clamped to 0..1, or None when it is empty or upside down."""
+    x0, y0, x1, y1 = (min(max(float(v), 0.0), 1.0) for v in vals)
+    return [x0, y0, x1, y1] if x1 > x0 and y1 > y0 else None
+
+
+def _heading(text):
+    """First sentence of an agent message, markdown stripped, at most 80 characters."""
+    plain = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', text)
+    plain = re.sub(r'[*_`#>]+', '', plain).strip()
+    return re.split(r'(?<=[.!?])\s|\n', plain, maxsplit=1)[0][:80].strip()
+
+
+class TraceEvents:
+    """Turns events.jsonl lines into the step/zoom events of the live view (one instance per run, lines in order)."""
+
+    def __init__(self):
+        self.t0, self.n = None, 0
+        self.regions = []  # (name, box) from the task descriptions
+        self.pending = {}  # tool_call_id -> [(out, dpi arg, box)] for renders waiting for their result
+
+    def feed(self, line: str) -> list[dict]:
+        try:
+            return self._feed(json.loads(line))
+        except (ValueError, AttributeError, TypeError, KeyError):
+            return []
+
+    def _feed(self, rec):
+        data = (rec.get('message') or {}).get('data') or {}
+        self.t0 = self.t0 if self.t0 is not None else rec['t']
+        base = {'agent': 'sub-agent' if rec.get('namespace') else 'main', 'elapsedS': round(rec['t'] - self.t0, 1)}
+        out = []
+        if data.get('tool_call_id') is not None:
+            return self._zooms(data, base)
+        content = data.get('content')
+        for block in content if isinstance(content, list) else []:
+            if block.get('type') == 'reasoning':
+                for item in block.get('summary') or []:
+                    text = (item.get('text') if isinstance(item, dict) else item) or ''
+                    m = _TITLED.match(text)
+                    out.append(self._step('reasoning', m.group(1).strip() if m else _heading(text[:1000]), (m.group(2) if m else text).strip(), base))
+            elif block.get('type') == 'text' and (block.get('text') or '').strip():
+                out.append(self._step('text', _heading(block['text'][:1000]), block['text'].strip(), base))
+        for call in data.get('tool_calls') or []:
+            args = call.get('args') or {}
+            if call.get('name') == 'task':
+                desc = str(args.get('description') or '')
+                m = _REGION.match(desc[:500])  # capped: the pattern is run on the event loop
+                box = m and _box(m.groups()[1:])
+                if m and box:
+                    self.regions.append((m.group(1), box))
+                out.append(self._step('region', f'Region {m.group(1)} started' if m else 'Sub-agent started', desc, base, box=box or None))
+            elif call.get('name') == 'execute':
+                renders = []
+                for m in _RENDER.finditer(str(args.get('command') or '')):
+                    flags = dict(_FLAG.findall(m.group(5)))
+                    box = _box(m.groups()[:4])
+                    if box and flags.get('out'):
+                        dpi = re.match(r'\d+', flags.get('dpi') or '')
+                        renders.append((flags['out'].strip('\'"'), int(dpi.group()) if dpi else None, box))
+                if renders and call.get('id'):
+                    self.pending[call['id']] = renders
+        return out
+
+    def _step(self, source, heading, text, base, box=None):
+        self.n += 1
+        step = {'type': 'step', 'id': f's{self.n}', 'heading': heading, 'text': text[:4000], 'source': source,
+                'notable': source == 'text', **base}
+        return {**step, 'box': box} if box else step
+
+    def _zooms(self, data, base):
+        renders, result = self.pending.pop(data['tool_call_id'], []), data.get('content')
+        if not isinstance(result, str):
+            return []
+        result, out = result.replace('\\', '/'), []
+        for path, dpi_arg, box in renders:
+            norm = path.replace('\\', '/').removeprefix('./')
+            hit = re.search(r'(?:^|/)' + re.escape(norm) + ':', result, re.M)  # a longer path must not match its tail
+            if not hit:  # the render failed: no crop exists
+                continue
+            dpi = re.search(r'at (\d+) dpi', result[hit.start():].split('\n', 1)[0])
+            name = norm.rsplit('/', 1)[-1]
+            cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+            hits = [r for r in self.regions if r[1][0] <= cx <= r[1][2] and r[1][1] <= cy <= r[1][3]]
+            region = min(hits, key=lambda r: (r[1][2] - r[1][0]) * (r[1][3] - r[1][1]))[0] if hits else None  # the tightest region
+            self.n += 1
+            out.append({'type': 'zoom', 'id': f'z{self.n}', 'box': box, 'dpi': int(dpi.group(1)) if dpi else dpi_arg,
+                        'image': name if re.fullmatch(r'scratch/[\w.-]+\.png', norm) else None, 'label': name.removesuffix('.png'),
+                        'region': region, **base})
+        return out
+
+
 def _usage_cost(line, model, total):
     """Adds one line's token usage to total and returns the running cost in USD."""
     try:
@@ -89,7 +192,7 @@ def _status_path(st):
 def _save(st):
     st['elapsedS'] = round(time.time() - st['t0'], 1)
     RUNS[st['runId']] = st
-    _status_path(st).write_text(json.dumps({k: v for k, v in st.items() if k != 'proc'}), encoding='utf-8')
+    _status_path(st).write_text(json.dumps({k: v for k, v in st.items() if k not in ('proc', 'events')}), encoding='utf-8')
 
 
 def _public(st):
@@ -99,7 +202,7 @@ def _public(st):
 
 async def _watch(st, proc):
     """Follow the process to its exit, import the run, and always release RUN_LOCK."""
-    run_dir, offset, usage = [None], 0, {}
+    run_dir, offset, usage, parser = [None], 0, {}, TraceEvents()
     model = os.environ.get('HARNESS_MODEL') or 'gpt-6.2-sol'
 
     async def read_stdout():
@@ -111,6 +214,7 @@ async def _watch(st, proc):
                 log.flush()
                 if text.startswith('run folder:'):
                     run_dir[0] = Path(text.split(':', 1)[1].strip())
+                    st['runDir'] = str(run_dir[0])
 
     def tail():
         nonlocal offset
@@ -125,6 +229,7 @@ async def _watch(st, proc):
         for ln in chunk[:done].decode('utf-8', 'replace').splitlines():
             st['costUsd'] = round(_usage_cost(ln, model, usage), 4)
             st['message'] = describe_event(ln) or st['message']
+            st['events'].extend(parser.feed(ln))
         _save(st)
 
     try:
@@ -180,7 +285,7 @@ async def run(request: Request, fileName: str = Query('document.pdf')):
         pdf = folder / name  # the import names the job after this file
         pdf.write_bytes(data)
         st = {'runId': uuid.uuid4().hex[:12], 'key': key, 'status': 'running', 'startedAt': jobs.now_iso(), 't0': time.time(),
-              'elapsedS': 0, 'costUsd': 0, 'message': 'starting the harness', 'jobId': None}
+              'elapsedS': 0, 'costUsd': 0, 'message': 'starting the harness', 'jobId': None, 'runDir': None, 'events': []}
         proc = await asyncio.create_subprocess_exec(*_command(pdf), stdout=asyncio.subprocess.PIPE,
                                                     stderr=asyncio.subprocess.STDOUT, cwd=AGENT_ROOT,
                                                     env={**os.environ, 'OPENAI_LOG': 'info'})
@@ -202,26 +307,67 @@ async def run(request: Request, fileName: str = Query('document.pdf')):
 
 async def _stream(st):
     yield _line({'type': 'started', 'runId': st['runId']})
-    last = None
+    last, sent = None, 0
     while st['status'] == 'running':
         await asyncio.sleep(0.25)
+        batch = st['events'][sent:]
+        sent += len(batch)
+        for e in batch:
+            yield _line(e)
         if st['status'] == 'running' and st['message'] != last:
             last = st['message']
             yield _line({'type': 'progress', 'message': last, 'elapsedS': st['elapsedS'], 'costUsd': st['costUsd']})
+    for e in st['events'][sent:]:  # every step and zoom goes out before the result
+        yield _line(e)
     if st['status'] == 'done':
         yield _line({'type': 'result', 'jobId': st['jobId'], 'message': st['message']})
     else:
         yield _line({'type': 'error', 'message': st['message'], 'offerWorkflow': True})
 
 
-@router.get('/agent/harness/runs/{run_id}')
-async def status(run_id: str):
+def _load(run_id):
+    """The run's status: in memory, or after a restart from the saved file (a saved 'running' died with the server)."""
     st = RUNS.get(run_id)
-    if not st:  # after a restart: the saved file
+    if not st:
         found = next(iter((jobs.jobs_root() / 'harness-runs').glob(f'*/{Path(run_id).name}.status.json')), None)
         if not found:
             raise HTTPException(404, 'unknown run')
         st = json.loads(found.read_text(encoding='utf-8'))
         if st['status'] == 'running':  # one server process: a saved 'running' is from a run that died with it
             st = {**st, 'status': 'failed', 'message': INTERRUPTED}
-    return _public(st)
+    return st
+
+
+def _run_dir(st):
+    """The run folder, only when it lies inside harness-runs; 404 for runs from before it was recorded."""
+    root = (jobs.jobs_root() / 'harness-runs').resolve()
+    d = Path(st['runDir']).resolve() if st.get('runDir') else None
+    if not d or not d.is_relative_to(root):
+        raise HTTPException(404, 'no recorded run folder')
+    return d
+
+
+@router.get('/agent/harness/runs/{run_id}')
+async def status(run_id: str):
+    return _public(_load(run_id))
+
+
+@router.get('/agent/harness/runs/{run_id}/files/{name}')
+async def crop(run_id: str, name: str):
+    if not re.fullmatch(r'[\w.-]+\.png', name):
+        raise HTTPException(404, 'no such crop')
+    run_dir = _run_dir(_load(run_id))
+    scratch = (run_dir / 'scratch').resolve()
+    f = (scratch / name).resolve()
+    if not scratch.is_relative_to(run_dir) or f.parent != scratch or not f.is_file():  # a symlink out of scratch resolves elsewhere
+        raise HTTPException(404, 'no such crop')
+    return FileResponse(f, media_type='image/png', headers={'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-cache'})
+
+
+@router.get('/agent/harness/runs/{run_id}/trace')
+def trace(run_id: str):
+    f = _run_dir(_load(run_id)) / 'trace' / 'events.jsonl'
+    if not f.is_file():
+        raise HTTPException(404, 'no trace')
+    parser = TraceEvents()
+    return {'events': [e for ln in f.read_text(encoding='utf-8', errors='replace').splitlines() for e in parser.feed(ln)]}

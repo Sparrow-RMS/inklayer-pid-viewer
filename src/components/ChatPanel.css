@@ -450,6 +450,53 @@
   }
 }
 
+.chat-thinking ol {
+  margin: 4px 0 0;
+  padding-left: var(--ds-s4);
+  list-style: none;
+}
+
+.chat-thinking li summary {
+  display: block;
+  white-space: normal;
+}
+
+.chat-thinking li p {
+  margin: 2px 0 var(--ds-s1);
+  max-height: 200px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A region's zooms: one bubble, one entry per crop. */
+.chat-zoom {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-s2);
+}
+
+.chat-zoom-entry {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ds-s1);
+  padding-top: var(--ds-s2);
+  border-top: 1px solid var(--ds-hairline);
+  font-size: var(--ds-fs-meta);
+}
+
+.chat-zoom-img {
+  max-width: 100%;
+  max-height: 140px;
+  object-fit: contain;
+  border: 1px solid var(--ds-hairline);
+}
+
+.chat-zoom-coords {
+  color: var(--ds-muted);
+}
+
 .chat-thinking pre,
 .chat-error-detail pre {
   margin: 4px 0 0;

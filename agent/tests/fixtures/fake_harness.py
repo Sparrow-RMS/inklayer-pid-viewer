@@ -17,8 +17,9 @@ run = pdf.parent / 'runs' / f"{variant}-{datetime.now(timezone.utc).strftime('%Y
 (run / 'trace').mkdir(parents=True)
 print(f'run folder: {run}', flush=True)
 print(f"OPENAI_LOG={os.environ.get('OPENAI_LOG')}", flush=True)
-for sub in ('input', 'output'):
-    shutil.copytree(saved / sub, run / sub)
+for sub in ('input', 'output', 'scratch'):
+    if (saved / sub).exists():  # scratch only when the saved run kept its crops
+        shutil.copytree(saved / sub, run / sub)
 for n in ('step1.json', 'step1-network.json', 'step3.json', 'sheet.json'):
     shutil.copy(saved / n, run / n)
 with open(saved / 'trace' / 'events.jsonl', encoding='utf-8') as src, open(run / 'trace' / 'events.jsonl', 'w', encoding='utf-8') as out:

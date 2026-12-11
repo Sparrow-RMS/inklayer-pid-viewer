@@ -324,7 +324,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     setPlant3dOpen(false)
     setNodes3dOpen(false)
     setManualItem(null) // comment and item ids repeat from job to job
-    setMessages((prev) => prev.filter((m) => !(m.kind === 'text' && m.action))) // "Run Workflow instead" belongs to the drawing it was offered for
+    setMessages((prev) => prev.filter((m) => !(m.kind === 'text' && m.action) && m.kind !== 'zoom')) // "Run Workflow instead" and zoom crops belong to the drawing they were made for
   }, [])
 
   // The portal's breadcrumb asks for the upload page, same as the toolbar's "new file".
@@ -613,8 +613,8 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     }, 0)
   }, [])
 
-  const addAssistantText = useCallback((text: string, action?: { label: string; onClick: () => void }) => {
-    setMessages((prev) => [...prev, { id: makeMessageId(), role: 'assistant', kind: 'text', text, ...(action && { action }) }])
+  const addAssistantText = useCallback((text: string, action?: { label: string; onClick: () => void }, display?: string) => {
+    setMessages((prev) => [...prev, { id: makeMessageId(), role: 'assistant', kind: 'text', text, ...(action && { action }), ...(display && { display }) }])
   }, [])
 
   // A failure reads as an alert; an out-of-credits one gets a friendly line first, with the raw message folded under it.
@@ -885,20 +885,33 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     const thinkingId = makeMessageId() // one block for the whole run, updated in place
     const setThinking = (update: (m: Extract<ChatMessage, { kind: 'thinking' }>) => Partial<Extract<ChatMessage, { kind: 'thinking' }>>) =>
       setMessages((prev) => prev.map((m) => (m.id === thinkingId && m.kind === 'thinking' ? { ...m, ...update(m) } : m)))
-    setMessages((prev) => [...prev, { id: thinkingId, role: 'assistant', kind: 'thinking', lines: [], done: false }])
-    let steps = 0
+    setMessages((prev) => [...prev, { id: thinkingId, role: 'assistant', kind: 'thinking', steps: [], done: false }])
+    let steps = 0 // progress events: the summary's count
+    let headings = 0 // numbers the accordion's headings
+    let runId = ''
     let last = { elapsedS: 0, costUsd: 0 }
     let ended = false
     let failed = false
     try {
       await runHarness(pdfData.slice(0), fileName, (event) => {
-        if (event.type === 'started') remember(`harnessRun:${pdfId}`, event.runId)
-        else if (event.type === 'progress') {
-          if (gone()) return
-          steps++
+        if (event.type === 'started') {
+          runId = event.runId
+          remember(`harnessRun:${pdfId}`, event.runId)
+        } else if (event.type === 'progress') {
+          steps++ // only counted: the agent's own headings (step events) are what the accordion lists
           last = { elapsedS: event.elapsedS, costUsd: event.costUsd }
-          const line = `${event.message.trim()} (${formatElapsed(event.elapsedS)}, $${event.costUsd.toFixed(2)})`
-          setThinking((m) => ({ lines: [...m.lines, line].slice(-200) }))
+        } else if (event.type === 'step') {
+          if (gone()) return
+          const n = ++headings
+          setThinking((m) => ({ steps: [...m.steps, { id: event.id, n, heading: event.heading, text: event.text }].slice(-300) }))
+          if (event.notable) addAssistantText(event.text, undefined, event.heading)
+        } else if (event.type === 'zoom') {
+          if (gone()) return
+          const zoom = { id: event.id, box: event.box, dpi: event.dpi, image: event.image, label: event.label }
+          const same = (m: ChatMessage) => m.kind === 'zoom' && m.runId === runId && m.region === event.region
+          setMessages((prev) => prev.some(same)
+            ? prev.map((m) => (m.kind === 'zoom' && same(m) ? { ...m, zooms: [...m.zooms.filter((z) => z.id !== zoom.id), zoom] } : m))
+            : [...prev, { id: makeMessageId(), role: 'assistant', kind: 'zoom', runId, region: event.region, zooms: [zoom] }])
         } else if (event.type === 'result') {
           ended = true
           void harnessEnded(pdfId, event.jobId, event.message, gone)

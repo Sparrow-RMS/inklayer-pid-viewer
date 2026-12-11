@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { pickNodeColor } from '../lib/annotationFromNode'
+import { showZoomBox } from '../lib/drawingFocus'
+import { harnessImage, type HarnessBox } from '../lib/harnessApi'
 import { worksheetNodeId } from '../lib/hazopApi'
 import { DENIED, useRole } from '../lib/role'
 import Spinner from '../design/Spinner'
@@ -149,8 +151,10 @@ export type ReviewedNode = ProposedNode & { status: NodeStatus; colorIndex: numb
 
 export type ChatMessage =
   | { id: string; role: 'user' | 'assistant'; kind: 'text'; text: string; /** Set for a worksheet comment: shown as this line, the full text folded under it. */ display?: string; /** A button under the message (admins only). */ action?: { label: string; onClick: () => void }; /** error: an alert with an icon; detail is the raw message, folded under `text`. */ tone?: 'error'; detail?: string }
-  /** One per harness run: the progress lines fold into it; `summary` replaces the latest line once `done`. */
-  | { id: string; role: 'assistant'; kind: 'thinking'; lines: string[]; done: boolean; summary?: string }
+  /** One per harness run: a numbered list of the agent's headings (text folded under each); `summary` replaces the latest heading once `done`. */
+  | { id: string; role: 'assistant'; kind: 'thinking'; steps: { id: string; n: number; heading: string; text: string }[]; done: boolean; summary?: string }
+  /** One per harness run and region, updated in place as more zooms of that region arrive (`region` null: the drawing as a whole). */
+  | { id: string; role: 'assistant'; kind: 'zoom'; runId: string; region: string | null; zooms: { id: string; box: HarnessBox; dpi: number | null; image: string | null; label: string }[] }
   | { id: string; role: 'assistant'; kind: 'nodes'; nodes: ReviewedNode[] }
 
 export interface ChatPanelProps {
@@ -258,6 +262,24 @@ function HazopSheet({ h }: { h: HazopDetails }) {
   )
 }
 
+const f2 = (n: number) => n.toFixed(2)
+
+/** A crop of the drawing: loaded with the sign-in token, shown only when it loads. */
+function ZoomThumb({ runId, image, label }: { runId: string; image: string; label: string }) {
+  const [src, setSrc] = useState<string | null | false>(null) // null: loading, false: failed
+  useEffect(() => {
+    let url: string | undefined
+    let live = true
+    harnessImage(runId, image).then((u) => (live ? setSrc((url = u)) : URL.revokeObjectURL(u)), () => live && setSrc(false))
+    return () => {
+      live = false
+      if (url) URL.revokeObjectURL(url)
+    }
+  }, [runId, image])
+  if (src === false) return null
+  return src ? <img className="chat-zoom-img" src={src} alt={`Crop ${label}`} /> : <Spinner label="Loading crop…" />
+}
+
 function NodeCard({
   node,
   onStatusChange,
@@ -350,8 +372,29 @@ export default function ChatPanel({
   const listRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
+  // Follow new messages only while the reader is at the bottom, so an opened heading can be read during a live run.
+  const atBottom = useRef(true)
+  const lastUserId = useRef<string | undefined>(undefined)
   useEffect(() => {
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' })
+    const el = listRef.current
+    if (!el) return
+    const track = () => {
+      atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    }
+    atBottom.current = true // a list that has just appeared is scrolled to the bottom
+    el.addEventListener('scroll', track, { passive: true })
+    el.addEventListener('toggle', track, true) // a heading opened or closed (toggle doesn't bubble: capture)
+    return () => {
+      el.removeEventListener('scroll', track)
+      el.removeEventListener('toggle', track, true)
+    }
+  }, [chatHidden, collapsed])
+  useEffect(() => {
+    // Your own new message always comes into view, even after scrolling up to read an opened heading (its "Thinking…" bubble lands in the same render, so the last message isn't yours).
+    const mine = messages.findLast((m) => m.role === 'user')?.id
+    const sentNow = mine !== lastUserId.current
+    lastUserId.current = mine
+    if ((atBottom.current || sentNow) && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight
   }, [messages, isSending, chatHidden])
 
   if (collapsed) {
@@ -404,15 +447,39 @@ export default function ChatPanel({
             )
           }
           if (m.kind === 'thinking') {
-            const latest = m.lines[m.lines.length - 1]
+            const latest = m.steps[m.steps.length - 1]?.heading
             return (
               <details key={m.id} className="chat-thinking">
                 <summary>
                   {!m.done && <span className="chat-thinking-dot" aria-hidden="true" />}
                   <span>{m.done ? m.summary : latest ? `Thinking · ${latest}` : 'Starting the harness run…'}</span>
                 </summary>
-                <pre>{m.lines.join('\n')}</pre>
+                <ol>
+                  {m.steps.map((step) => (
+                    <li key={step.id}>
+                      <details>
+                        <summary>{`${step.n}. ${step.heading}`}</summary>
+                        <p>{step.text}</p>
+                      </details>
+                    </li>
+                  ))}
+                </ol>
               </details>
+            )
+          }
+          if (m.kind === 'zoom') {
+            return (
+              <div key={m.id} className="chat-bubble chat-bubble-assistant chat-zoom">
+                <strong>{`Zoomed into ${m.region ?? 'the drawing'}`}</strong>
+                {m.zooms.map((z) => (
+                  <div key={z.id} className="chat-zoom-entry">
+                    <span>{z.label}</span>
+                    {z.image && <ZoomThumb runId={m.runId} image={z.image} label={z.label} />}
+                    <span className="chat-zoom-coords">{`x ${f2(z.box[0])}-${f2(z.box[2])}, y ${f2(z.box[1])}-${f2(z.box[3])}${z.dpi == null ? '' : ` · ${Math.round(z.dpi)} dpi`}`}</span>
+                    <button type="button" className="ds-btn" onClick={() => showZoomBox(z.box, z.label)}>Show on drawing</button>
+                  </div>
+                ))}
+              </div>
             )
           }
           return (
