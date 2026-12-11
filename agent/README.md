@@ -69,6 +69,31 @@ run finishes. The endpoint streams newline-delimited JSON; see
 `src/hazop_agent/server.py`. It uses the same job directory as the CLI, so
 opening the same drawing again reuses its cached steps.
 
+### The run queue
+
+A fresh run waits its turn in a queue (`src/hazop_agent/run_queue.py`) instead of being
+refused while another runs. The viewer shows "Queued" until it starts. Capacity, in `.env`:
+
+- `PIPELINE_CONCURRENCY` (default 2): runs at once, for everyone. Set it from your model
+  rate limits and the server's CPU.
+- `PIPELINE_PER_ORG` (default 1): runs at once for one organisation, so no client takes
+  every slot.
+
+When there is room, the next run comes from the organisation that started one least
+recently, so one client queueing ten drawings doesn't hold up another's single drawing.
+Two runs of the same drawing never run at once, and uploading a drawing that is already
+queued or running follows that run. A drawing already run replays its saved steps and
+skips the queue.
+
+A run belongs to the queue, not to the browser: it carries on if the tab closes, and the
+viewer reconnects if the connection drops (`GET /agent/runs/{id}/events`). `GET
+/agent/runs` lists the organisation's queued and running runs; an admin can take a queued
+one out with `DELETE /agent/runs/{id}`, which gives its run-limit slot back. A run that was
+running when the server stopped is queued again when it starts.
+
+The queue's progress logs are kept in this process, so it supports one agent process for
+now; running several behind nginx needs them shared first.
+
 ## Exposing the agent (API keys, other origins, API docs)
 
 The agent's HTTP API can be called by the viewer from another site and by

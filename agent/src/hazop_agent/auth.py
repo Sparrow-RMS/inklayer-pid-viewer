@@ -115,6 +115,11 @@ CREATE TABLE IF NOT EXISTS pipeline_runs (
     user_id TEXT, at TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'done', 'failed')), finished_at TEXT);
 CREATE INDEX IF NOT EXISTS pipeline_runs_tenant ON pipeline_runs (tenant_id);
+CREATE TABLE IF NOT EXISTS run_queue (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, job_id TEXT NOT NULL, file_name TEXT NOT NULL,
+    max_nodes INTEGER, user_id TEXT, state TEXT NOT NULL CHECK (state IN ('queued', 'running')),
+    created_at TEXT NOT NULL, started_at TEXT);
+CREATE INDEX IF NOT EXISTS run_queue_tenant ON run_queue (tenant_id);
 """
 
 # Admin invitations come only from operators (operators.py): an admin's own invitations

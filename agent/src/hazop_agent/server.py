@@ -8,7 +8,11 @@ Interactive API docs: /agent/docs (OpenAPI at /agent/openapi.json). Access
 The response is newline-delimited JSON, one event per line, so a run that
 takes minutes shows progress as it goes:
 
-    {"type": "run", "jobId": ..., "cached": true}    first; cached = the nodes are already on disk
+    {"type": "queued", "runId": ..., "jobId": ..., "ahead": 1}   a fresh run waits its turn (run_queue.py);
+                                                     ahead = the organisation's own runs before it
+    {"type": "started", "runId": ...}                its turn came
+    {"type": "run", "jobId": ..., "cached": true}    cached = the nodes are already on disk (a replay,
+                                                     which skips the queue and starts here)
     {"type": "progress", "message": "[step1] page 0: 6 tiles, ..."}
     {"type": "step", "step": "step1", "status": "computed"}
     {"type": "result", "jobId": ..., "document": <step3 or step3-consolidated>, ...}
@@ -20,6 +24,12 @@ so proxies don't close the connection as idle; skip empty lines.
 `document` has the same shape as the step3.json / step3-consolidated.json the
 viewer's file loader reads. Runs go through the same content-addressed job
 directory as the CLI, so uploading a drawing again reuses its cached steps.
+
+A fresh run belongs to the queue, not to the request: closing the response doesn't stop it.
+
+    GET    /agent/runs                     the organisation's queued and running runs
+    GET    /agent/runs/{runId}/events      follow one again: its events so far, then the rest
+    DELETE /agent/runs/{runId}             take a queued run out (admin); a started run can't be
 
 The HAZOP worksheet routes live in worksheets.py, the study package (supporting
 documents and readiness checklist) in study_package.py; both under /agent/hazop/.
@@ -42,7 +52,6 @@ conversation, and one thread in LangSmith:
 
 The run result's document has the reviewer's saved edits applied (pipeline/edits.py).
 """
-import asyncio
 import json
 import tempfile
 from contextlib import asynccontextmanager
@@ -51,7 +60,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from . import access, runs, storage, tenancy, tracing, usage
+from . import access, run_queue, storage, tenancy, tracing, usage
 from . import chat as chat_agent
 from .auth import require, signed_in, writes_need
 from .auth import router as auth_router
@@ -66,8 +75,6 @@ from .streaming import STREAM_HEADERS, with_heartbeat
 from .study_package import router as study_package_router
 from .worksheets import router as worksheets_router
 
-# One run at a time: two runs of the same drawing would write the same job directory.
-_run_lock = asyncio.Lock()
 
 
 
@@ -76,7 +83,10 @@ async def lifespan(app):
     tracing.enable_by_default()
     # Data from before each organisation had its own folder moves into Sparrow (internal)'s (storage.py).
     storage.move_shared_data()
+    # Fresh pipeline runs wait their turn in a queue, shared fairly between organisations (run_queue.py).
+    run_queue.ensure_worker()
     yield
+    await run_queue.stop_worker()
 
 
 app = FastAPI(
@@ -113,7 +123,7 @@ for _router in (study_package_router, plant3d_router, plant_scene_router, librar
 @app.get('/agent/health')
 async def health():
     return {'ok': True, 'hasApiKey': llm.has_api_key(), 'provider': llm.provider(), 'model': llm.model_name(),
-            'busy': _run_lock.locked()}
+            'busy': run_queue.running_count() > 0}
 
 
 # The raw PDF is the body; described here because FastAPI can't infer it from Request.
@@ -123,76 +133,97 @@ async def run(request: Request, fileName: str = Query('document.pdf'), maxNodes:
     data = await request.body()
     if not data.startswith(b'%PDF'):
         raise HTTPException(400, 'request body must be a PDF')
-    if _run_lock.locked():
-        raise HTTPException(409, 'a pipeline run is already in progress')
     # The job id hashes the file name as well as the bytes, so keep the
-    # viewer's name (minus any directory part) for the temp copy.
+    # viewer's name (minus any directory part).
     name = Path(fileName).name or 'document.pdf'
     if not name.lower().endswith('.pdf'):
         name += '.pdf'
-    # A fresh run holds a slot of the organisation's run limit, and keeps it only if it saves the
-    # drawing's nodes (runs.py); a drawing already run replays its saved steps and is always allowed.
     job_id = jobs.job_id_for(name, data)
-    artifact = 'step3-consolidated' if maxNodes else 'step3'
-    stream = _stream(data, name, maxNodes)
-    if not jobs.has_artifact(job_id, artifact):
-        stream = _counted(stream, runs.claim(tenancy.current_tenant_id(), job_id, user.get('id')), job_id, artifact)
-    return StreamingResponse(with_heartbeat(stream), media_type='application/x-ndjson', headers=STREAM_HEADERS)
+    if jobs.has_artifact(job_id, run_queue.artifact_for(maxNodes)):
+        # Already run: its saved steps replay in seconds with no model calls, so it skips the queue.
+        return StreamingResponse(with_heartbeat(_lines(_replay(data, name, maxNodes))), media_type='application/x-ndjson', headers=STREAM_HEADERS)
+    # A fresh run waits its turn in the queue (run_queue.py), holding a slot of the organisation's
+    # run limit (runs.py); this response follows it. Closing it doesn't stop the run.
+    run_queue.ensure_worker()
+    run_id = await run_queue.enqueue(tenancy.current_tenant_id(), user.get('id'), job_id, name, data, maxNodes)
+    return StreamingResponse(with_heartbeat(_lines(run_queue.follow(run_id))), media_type='application/x-ndjson', headers=STREAM_HEADERS)
 
 
-async def _counted(stream, run_id, job_id, artifact):
-    """Passes the run's events through, then records whether it produced the drawing's nodes:
-    on success, on an error, and when the viewer goes away mid-run."""
-    try:
-        async for line in stream:
-            yield line
-    finally:
-        runs.finish(run_id, jobs.has_artifact(job_id, artifact))
+@app.get('/agent/runs')
+async def queued_runs(user=Depends(signed_in)):
+    """This organisation's queued and running pipeline runs, oldest first (to follow one again after a reload)."""
+    return run_queue.active(user['tenant_id'])
+
+
+@app.get('/agent/runs/{run_id}/events')
+async def run_events(run_id: str, user=Depends(signed_in)):
+    """Follows a queued or running run again: what it has said so far, then the rest as it comes."""
+    if run_queue.log_for(run_id, user['tenant_id']) is None:
+        raise HTTPException(404, 'no such run, or it ended a while ago')
+    return StreamingResponse(with_heartbeat(_lines(run_queue.follow(run_id))), media_type='application/x-ndjson', headers=STREAM_HEADERS)
+
+
+@app.delete('/agent/runs/{run_id}', status_code=204)
+async def cancel_run(run_id: str, user=Depends(require('admin'))):
+    """Takes a queued run out of the queue (its run-limit slot is given back). A started run can't be cancelled."""
+    if not await run_queue.cancel(run_id, user['tenant_id']):
+        raise HTTPException(404, 'no queued run with this id; a run that has started runs to its end')
 
 
 def _line(event):
     return json.dumps(event) + '\n'
 
 
-async def _stream(data, name, max_nodes):
+async def _lines(events):
+    async for event in events:
+        yield _line(event)
+
+
+async def _replay(data, name, max_nodes):
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf_path = Path(tmp) / name
+        pdf_path.write_bytes(data)
+        usage.begin('pipeline', jobs.job_id_for(name, data))  # the stream runs in its own task (streaming.with_heartbeat)
+        async for event in pipeline_events(pdf_path, max_nodes):
+            yield event
+
+
+async def pipeline_events(pdf_path, max_nodes):
+    """Runs the graph on a PDF and yields the run's events (see the top of this file), for
+    the current organisation. Used by the queue (a fresh run) and by a replay."""
     # Imported here so the CLI module can import this one for `serve`.
     from .cli import describe_progress
 
-    async with _run_lock:
-        with tempfile.TemporaryDirectory() as tmp:
-            pdf_path = Path(tmp) / name
-            pdf_path.write_bytes(data)
-            payload = {'pdf_path': str(pdf_path)}
-            if max_nodes:
-                payload['max_nodes'] = max_nodes
-            # The drawing's thread: the same id the viewer and the chat use.
-            thread_id = jobs.job_id_for(name, data)
-            config = chat_agent.thread_config(thread_id, 'hazop-pipeline')
-            # Lets the viewer tell a fresh run (minutes of model calls) from a replay of
-            # this drawing's saved nodes before any step reports.
-            artifact = 'step3-consolidated' if max_nodes else 'step3'
-            yield _line({'type': 'run', 'jobId': thread_id, 'cached': jobs.has_artifact(thread_id, artifact)})
+    payload = {'pdf_path': str(pdf_path)}
+    if max_nodes:
+        payload['max_nodes'] = max_nodes
+    # The drawing's thread: the same id the viewer and the chat use.
+    pdf_path = Path(pdf_path)
+    thread_id = jobs.job_id_for(pdf_path.name, pdf_path.read_bytes())
+    config = chat_agent.thread_config(thread_id, 'hazop-pipeline')
+    # Lets the viewer tell a fresh run (minutes of model calls) from a replay of
+    # this drawing's saved nodes before any step reports.
+    yield {'type': 'run', 'jobId': thread_id, 'cached': jobs.has_artifact(thread_id, run_queue.artifact_for(max_nodes))}
 
-            final = {}
-            usage.begin('pipeline', thread_id)  # the stream runs in its own task (streaming.with_heartbeat)
-            try:
-                async for mode, chunk in graph.astream(payload, config=config, stream_mode=['custom', 'updates', 'values']):
-                    if mode == 'custom':
-                        message = describe_progress(chunk)
-                        if message:
-                            yield _line({'type': 'progress', 'message': message})
-                    elif mode == 'updates':
-                        for update in chunk.values():
-                            for step, status in ((update or {}).get('step_status') or {}).items():
-                                yield _line({'type': 'step', 'step': step, 'status': status})
-                    else:
-                        final = chunk
-            except Exception as err:  # noqa: BLE001 — reported to the viewer instead of a dropped stream
-                yield _line({'type': 'error', 'message': f'{type(err).__name__}: {err}'})
-                return
+    final = {}
+    try:
+        async for mode, chunk in graph.astream(payload, config=config, stream_mode=['custom', 'updates', 'values']):
+            if mode == 'custom':
+                message = describe_progress(chunk)
+                if message:
+                    yield {'type': 'progress', 'message': message}
+            elif mode == 'updates':
+                for update in chunk.values():
+                    for step, status in ((update or {}).get('step_status') or {}).items():
+                        yield {'type': 'step', 'step': step, 'status': status}
+            else:
+                final = chunk
+    except Exception as err:  # noqa: BLE001 — reported to the viewer instead of a dropped stream
+        yield {'type': 'error', 'message': f'{type(err).__name__}: {err}'}
+        return
 
     if final.get('failure'):
-        yield _line({'type': 'error', 'message': final['failure'], 'issues': final.get('issues', [])})
+        yield {'type': 'error', 'message': final['failure'], 'issues': final.get('issues', [])}
         return
     document = final.get('consolidated') if max_nodes else None
     base = 'step3-consolidated' if document is not None else 'step3'
@@ -205,7 +236,7 @@ async def _stream(data, name, max_nodes):
         document, stale = edits.apply_edits(document, edits.load_edits(job_id, base))
         issues += [{'step': 'edits', 'problem': f"your {e['type']} of {', '.join(e['labels'])} no longer fits the nodes and was not applied"}
                    for e in stale]
-    yield _line({
+    yield {
         'type': 'result',
         'jobId': job_id,
         'threadId': job_id,
@@ -217,7 +248,7 @@ async def _stream(data, name, max_nodes):
         'validation': [{'pageIndex': p['pageIndex'], **p['validation']} for p in (final.get('step3') or {}).get('pages', [])],
         'summaries': final.get('summaries', {}),
         'issues': issues,
-    })
+    }
 
 
 @app.post('/agent/chat', dependencies=[Depends(require('admin'))])

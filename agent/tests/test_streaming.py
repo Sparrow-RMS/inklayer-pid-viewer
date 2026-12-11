@@ -82,7 +82,8 @@ def test_the_run_endpoint_keeps_a_quiet_step_alive(jobs_dir, monkeypatch):
     lines = body.split('\n')
     assert '' in lines[1:-2]  # keep-alive lines while the step was quiet
     events = [json.loads(line) for line in lines if line]
-    assert events[0]['type'] == 'run' and events[-1]['type'] == 'result'
+    # A fresh run is queued first, then runs.
+    assert [e['type'] for e in events][:3] == ['queued', 'started', 'run'] and events[-1]['type'] == 'result'
 
 
 def test_long_responses_tell_proxies_not_to_buffer_or_compress(jobs_dir, monkeypatch):

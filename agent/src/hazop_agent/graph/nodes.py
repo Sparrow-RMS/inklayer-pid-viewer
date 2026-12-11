@@ -15,6 +15,7 @@ input from there rather than from disk.
 Progress events from the step modules go to LangGraph's custom stream
 (`stream_mode="custom"`), so a caller sees tile-by-tile progress live.
 """
+import asyncio
 import time
 from pathlib import Path
 
@@ -213,7 +214,9 @@ async def trace(state: HazopState):
         result, changed, status = previous, False, 'cached'
     else:
         started = time.monotonic()
-        result = network.trace_document(load_pdf(jobs.source_path(job_id)), state['step1'])
+        # Geometry only, but seconds of CPU on a big sheet: in a thread, so the server keeps answering.
+        source = jobs.source_path(job_id)
+        result = await asyncio.to_thread(lambda: network.trace_document(load_pdf(source), state['step1']))
         result['durationMs'] = round((time.monotonic() - started) * 1000)
         changed = previous is None or _stable(previous) != _stable(result)
         if changed:

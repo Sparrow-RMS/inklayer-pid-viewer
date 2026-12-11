@@ -598,7 +598,13 @@ export default function App({ embedded = false }: { embedded?: boolean }) {
     try {
       const outcome: { result?: { document: unknown; source: string; report: string }; failure?: string } = {}
       await runPipeline(pdfData.slice(0), fileName, maxNodes, (event) => {
-        if (event.type === 'run') {
+        if (event.type === 'queued') {
+          setStatus(event.ahead
+            ? `Queued: ${event.ahead} of your organisation's run${event.ahead === 1 ? '' : 's'} ahead. It starts on its own; you can keep working.`
+            : 'Queued: waiting for a free slot. It starts on its own; you can keep working.')
+        } else if (event.type === 'started') {
+          setStatus('Starting the HAZOP pipeline…')
+        } else if (event.type === 'run') {
           if (!event.cached)
             setPipelineRun({ open: true, phase: 'running', startedAt: Date.now(), lines: [], steps: {}, consolidating: maxNodes !== null })
         } else if (event.type === 'progress') {
