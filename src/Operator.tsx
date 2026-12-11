@@ -93,7 +93,7 @@ function LinkResult({ invitation, onDone }: { invitation: AdminInvitation; onDon
 }
 
 function CreateDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (tenant: Tenant) => void }) {
-  const [form, setForm] = useState({ name: '', adminEmail: '', seats: '', region: '', contractEnd: '' })
+  const [form, setForm] = useState({ name: '', adminEmail: '', seats: '', region: '', contractEnd: '', runLimit: '' })
   const [invitation, setInvitation] = useState<AdminInvitation | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -105,7 +105,7 @@ function CreateDialog({ onClose, onCreated }: { onClose: () => void; onCreated: 
     try {
       const created = await createTenant({
         name: form.name.trim(), adminEmail: form.adminEmail.trim(), seats: form.seats ? Number(form.seats) : null,
-        region: form.region.trim() || null, contractEnd: form.contractEnd || null,
+        region: form.region.trim() || null, contractEnd: form.contractEnd || null, runLimit: form.runLimit ? Number(form.runLimit) : null,
       })
       onCreated(created.tenant)
       setInvitation(created.invitation)
@@ -125,6 +125,9 @@ function CreateDialog({ onClose, onCreated }: { onClose: () => void; onCreated: 
         <span><label htmlFor="op-seats">Seats</label><div className="field-wrap"><input id="op-seats" min={1} onChange={set('seats')} placeholder="No limit" type="number" value={form.seats} /></div></span>
         <span><label htmlFor="op-end">Contract end</label><div className="field-wrap"><input id="op-end" onChange={set('contractEnd')} type="date" value={form.contractEnd} /></div></span>
       </div>
+      <label htmlFor="op-runs">HAZOP pipeline runs <small>(for the whole contract)</small></label>
+      <div className="field-wrap"><Symbol>schema</Symbol><input id="op-runs" min={0} onChange={set('runLimit')} placeholder="No limit" type="number" value={form.runLimit} /></div>
+      <small className="field-hint">Each new drawing that runs to the end counts once. Failed runs and opening a drawing already run are free.</small>
       <label htmlFor="op-region">Region <small>(optional, recorded only for now)</small></label>
       <div className="field-wrap"><Symbol>public</Symbol><input id="op-region" maxLength={50} onChange={set('region')} placeholder="e.g. in, eu, us" value={form.region} /></div>
       {error && <p className="auth-error" role="alert">{error}</p>}
@@ -170,6 +173,7 @@ function AdminDialog({ tenant, onClose, onInvited }: { tenant: Tenant; onClose: 
 function EditDialog({ tenant, onClose, onSaved }: { tenant: Tenant; onClose: () => void; onSaved: (tenant: Tenant) => void }) {
   const [seats, setSeats] = useState(tenant.seats?.toString() ?? '')
   const [contractEnd, setContractEnd] = useState(tenant.contractEnd ?? '')
+  const [runLimit, setRunLimit] = useState(tenant.runLimit?.toString() ?? '')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const submit = async (event: FormEvent) => {
@@ -177,20 +181,22 @@ function EditDialog({ tenant, onClose, onSaved }: { tenant: Tenant; onClose: () 
     setBusy(true)
     setError('')
     try {
-      onSaved(await updateTenant(tenant.id, { seats: seats ? Number(seats) : null, contractEnd: contractEnd || null }))
+      onSaved(await updateTenant(tenant.id, { seats: seats ? Number(seats) : null, contractEnd: contractEnd || null, runLimit: runLimit ? Number(runLimit) : null }))
       onClose()
     } catch (err) {
       setError(message(err))
       setBusy(false)
     }
   }
-  return <Dialog blurb={`Lowering seats below ${tenant.users + tenant.pendingInvitations} in use keeps everyone, but blocks new invitations. After the contract end, nobody in ${tenant.name} can sign in.`} icon="tune" onClose={onClose} title={`Seats and contract · ${tenant.name}`}>
+  return <Dialog blurb={`Lowering seats below ${tenant.users + tenant.pendingInvitations} in use keeps everyone, but blocks new invitations. After the contract end, nobody in ${tenant.name} can sign in. ${tenant.runsUsed} HAZOP run${tenant.runsUsed === 1 ? '' : 's'} used so far.`} icon="tune" onClose={onClose} title={`Seats, runs and contract · ${tenant.name}`}>
     <form className="op-form" onSubmit={submit}>
       <div className="op-field-row">
         <span><label htmlFor="op-edit-seats">Seats</label><div className="field-wrap"><input id="op-edit-seats" min={1} onChange={(event) => setSeats(event.target.value)} placeholder="No limit" type="number" value={seats} /></div></span>
         <span><label htmlFor="op-edit-end">Contract end</label><div className="field-wrap"><input id="op-edit-end" onChange={(event) => setContractEnd(event.target.value)} type="date" value={contractEnd} /></div></span>
       </div>
-      <small className="field-hint">Leave a field empty for no limit or no end date.</small>
+      <label htmlFor="op-edit-runs">HAZOP pipeline runs <small>(for the whole contract)</small></label>
+      <div className="field-wrap"><input id="op-edit-runs" min={0} onChange={(event) => setRunLimit(event.target.value)} placeholder="No limit" type="number" value={runLimit} /></div>
+      <small className="field-hint">Leave a field empty for no limit or no end date. To give more runs, raise the run limit; runs already used stay counted.</small>
       {error && <p className="auth-error" role="alert">{error}</p>}
       <div className="op-dialog-actions">
         <button className="button-secondary" onClick={onClose} type="button">Cancel</button>
@@ -482,19 +488,20 @@ function Console({ operator, onSignOut }: { operator: Operator; onSignOut: () =>
           <label className="roster-search"><Symbol>search</Symbol><input aria-label="Search organisations" onChange={(event) => setQuery(event.target.value)} placeholder="Search by name or region" value={query} /></label>
         </div>
         {tenants === null ? <div className="roster-no-match"><span>Loading…</span></div>
-          : shown.length ? <div className="roster-table-wrap"><table className="roster-table"><thead><tr><th scope="col">Organisation</th><th scope="col">Status</th><th scope="col">Users / seats</th><th scope="col">Admins</th><th scope="col">Contract end</th><th aria-label="Actions" scope="col" /></tr></thead><tbody>
+          : shown.length ? <div className="roster-table-wrap"><table className="roster-table"><thead><tr><th scope="col">Organisation</th><th scope="col">Status</th><th scope="col">Users / seats</th><th scope="col">HAZOP runs</th><th scope="col">Admins</th><th scope="col">Contract end</th><th aria-label="Actions" scope="col" /></tr></thead><tbody>
             {shown.map((t) => <tr key={t.id}>
               <td><span className="op-org"><strong>{t.name}</strong><small>{[t.region?.toUpperCase(), `Created ${day(t.createdAt)}`, t.createdBy && `by ${t.createdBy}`].filter(Boolean).join(' · ')}</small>
                 {(!t.sharedKey || t.ownKeys > 0) && <small className="op-key-note"><Symbol>key</Symbol>{t.sharedKey ? `${t.ownKeys} key${t.ownKeys === 1 ? '' : 's'} of its own` : 'Own keys only'}</small>}</span></td>
               <td><StatusPill tenant={t} /></td>
               <td className="op-num">{t.users} / {t.seats ?? '∞'}{t.pendingInvitations > 0 && <small>{t.pendingInvitations} invited</small>}</td>
+              <td className="op-num">{t.runsUsed} / {t.runLimit ?? '∞'}{t.runLimit !== null && t.runsUsed >= t.runLimit && <small className="op-warn">None left</small>}</td>
               <td className="op-num">{t.admins}{t.admins === 0 && <small className="op-warn">{t.pendingInvitations ? 'Waiting to join' : 'None: send a link'}</small>}</td>
               <td>{t.contractEnd ? day(t.contractEnd) : <span className="op-muted">None</span>}</td>
               <td className="action-cell"><div className="action-menu-wrap">
                 <button aria-expanded={menu === t.id} aria-label={`Actions for ${t.name}`} className="icon-button row-menu-button" onClick={() => setMenu(menu === t.id ? null : t.id)} type="button"><Symbol>more_horiz</Symbol></button>
                 {menu === t.id && <div className="row-action-menu op-menu">
                   <button onClick={() => { setMenu(null); setDialog({ kind: 'admin', tenant: t }) }} type="button"><span><Symbol>shield_person</Symbol>Admin invite link</span></button>
-                  <button onClick={() => { setMenu(null); setDialog({ kind: 'edit', tenant: t }) }} type="button"><span><Symbol>tune</Symbol>Seats and contract</span></button>
+                  <button onClick={() => { setMenu(null); setDialog({ kind: 'edit', tenant: t }) }} type="button"><span><Symbol>tune</Symbol>Seats, runs and contract</span></button>
                   <button onClick={() => { setMenu(null); setDialog({ kind: 'keys', tenant: t }) }} type="button"><span><Symbol>key</Symbol>API keys</span></button>
                   <hr />
                   {t.status === 'active'

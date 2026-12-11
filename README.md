@@ -58,6 +58,13 @@ don't open it, and an operator's session doesn't open the app). Operators can:
 - make another admin invite link for an organisation, or a fresh one if the first expired
   (the older link for that email stops working).
 - change seats and the contract end date (empty means no limit / no end).
+- set how many **HAZOP pipeline runs** the organisation may make in its contract, in all
+  (when creating it, or later under *Seats, runs and contract*; empty means no limit). Only
+  fresh runs that produce the drawing's nodes count: opening a drawing it has already run is
+  free and always allowed, and a run that fails gives its slot back (a run in progress holds
+  one, so two can't take the last). At the limit, new runs are refused with "your organisation has used all the HAZOP
+  pipeline runs in its contract" (the client never sees the numbers). To sell more runs,
+  raise the limit. The list shows runs used against the limit.
 - suspend an organisation (its users are signed out at once; nothing is deleted) and reactivate it.
 - manage an organisation's **API keys**. By default every organisation uses the shared app
   key (`AGENT_API_KEYS`, carried by the viewer build). An operator can make keys of its own

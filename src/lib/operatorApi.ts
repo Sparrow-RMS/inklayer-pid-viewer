@@ -15,10 +15,13 @@ export interface Tenant {
   sharedKey: boolean
   /** Active keys of its own. */
   ownKeys: number
+  /** HAZOP pipeline runs allowed in the contract, in all; null = no limit. Only fresh runs count. */
+  runLimit: number | null
+  runsUsed: number
 }
 export interface AdminInvitation { id: string; email: string; role: 'admin'; token: string; expiresAt: string }
-export interface NewTenant { name: string; adminEmail: string; seats?: number | null; region?: string | null; contractEnd?: string | null }
-export interface TenantChange { status?: 'active' | 'suspended'; seats?: number | null; contractEnd?: string | null; sharedKey?: boolean }
+export interface NewTenant { name: string; adminEmail: string; seats?: number | null; region?: string | null; contractEnd?: string | null; runLimit?: number | null }
+export interface TenantChange { status?: 'active' | 'suspended'; seats?: number | null; contractEnd?: string | null; runLimit?: number | null; sharedKey?: boolean }
 export interface ApiKey { id: string; name: string; prefix: string; createdAt: string; createdBy: string | null; lastUsedAt: string | null; revokedAt: string | null }
 
 const TOKEN_KEY = 'inklayer.operator.session'

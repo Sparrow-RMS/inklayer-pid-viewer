@@ -82,7 +82,8 @@ CREATE TABLE IF NOT EXISTS tenants (
     seat_limit INTEGER CHECK (seat_limit IS NULL OR seat_limit > 0), contract_end TEXT,
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended')),
     created_by TEXT REFERENCES platform_operators(id) ON DELETE SET NULL, created_at TEXT NOT NULL,
-    shared_key INTEGER NOT NULL DEFAULT 1);
+    shared_key INTEGER NOT NULL DEFAULT 1,
+    run_limit INTEGER CHECK (run_limit IS NULL OR run_limit >= 0));
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id),
     email TEXT NOT NULL UNIQUE, name TEXT NOT NULL DEFAULT '',
@@ -109,6 +110,11 @@ CREATE TABLE IF NOT EXISTS tenant_api_keys (
     created_by TEXT REFERENCES platform_operators(id) ON DELETE SET NULL, created_at TEXT NOT NULL,
     last_used_at TEXT, revoked_at TEXT);
 CREATE INDEX IF NOT EXISTS api_keys_tenant ON tenant_api_keys (tenant_id);
+CREATE TABLE IF NOT EXISTS pipeline_runs (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, job_id TEXT NOT NULL,
+    user_id TEXT, at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'done', 'failed')), finished_at TEXT);
+CREATE INDEX IF NOT EXISTS pipeline_runs_tenant ON pipeline_runs (tenant_id);
 """
 
 # Admin invitations come only from operators (operators.py): an admin's own invitations
@@ -165,13 +171,23 @@ def _upgrade_invitations(conn):
         raise
 
 
+# Columns added to tenants after phase 1, with how an existing row starts out.
+_TENANT_COLUMNS = {
+    # Every organisation keeps working with the shared app key until an operator changes that (api_keys.py).
+    'shared_key': 'INTEGER NOT NULL DEFAULT 1',
+    # No run limit until an operator sets one (runs.py).
+    'run_limit': 'INTEGER CHECK (run_limit IS NULL OR run_limit >= 0)',
+}
+
+
 def _upgrade_tenants(conn):
-    """Adds tenants.shared_key (phase 3) to a database made before it: 1, so every
-    organisation keeps working with the shared app key until an operator changes that."""
+    """Adds the columns in _TENANT_COLUMNS to a database made before them."""
     columns = {r['name'] for r in conn.execute('PRAGMA table_info(tenants)')}
-    if 'shared_key' not in columns:
+    for column, definition in _TENANT_COLUMNS.items():
+        if column in columns:
+            continue
         try:
-            conn.execute('ALTER TABLE tenants ADD COLUMN shared_key INTEGER NOT NULL DEFAULT 1')
+            conn.execute(f'ALTER TABLE tenants ADD COLUMN {column} {definition}')
             conn.commit()
         except sqlite3.OperationalError as e:  # another process added it meanwhile
             if 'duplicate column' not in str(e):
@@ -633,7 +649,7 @@ def create_operator(email, password):
         return 'created'
 
 
-def insert_tenant(conn, name, admin_email, operator_id, seats=None, region=None, tier='pooled', contract_end=None):
+def insert_tenant(conn, name, admin_email, operator_id, seats=None, region=None, tier='pooled', contract_end=None, run_limit=None):
     """Checks and inserts an organisation, inside the caller's transaction (the CLI's create_tenant and
     the operator console share it). admin_email is its first admin's, which must not have an account yet.
     Returns the new organisation's id; raises ValueError with a message for the operator."""
@@ -644,6 +660,8 @@ def insert_tenant(conn, name, admin_email, operator_id, seats=None, region=None,
         raise ValueError('the name is longer than 200 characters')
     if seats is not None and seats < 1:
         raise ValueError('seats must be at least 1')
+    if run_limit is not None and run_limit < 0:
+        raise ValueError('the run limit cannot be negative')
     if contract_end:
         contract_end = date.fromisoformat(str(contract_end)).isoformat()
     if tier not in ('pooled', 'silo'):
@@ -653,8 +671,8 @@ def insert_tenant(conn, name, admin_email, operator_id, seats=None, region=None,
     if conn.execute('SELECT 1 FROM users WHERE email = ?', (admin_email,)).fetchone():
         raise ValueError(f'{admin_email} already has an account; an email belongs to one organisation only')
     tenant_id = uuid.uuid4().hex
-    conn.execute('INSERT INTO tenants (id, name, tier, region, seat_limit, contract_end, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)',
-                 (tenant_id, name, tier, region or None, seats, contract_end, operator_id, _now()))
+    conn.execute('INSERT INTO tenants (id, name, tier, region, seat_limit, contract_end, run_limit, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+                 (tenant_id, name, tier, region or None, seats, contract_end, run_limit, operator_id, _now()))
     return tenant_id
 
 

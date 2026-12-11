@@ -96,13 +96,13 @@ def test_an_operator_token_for_a_removed_operator_stops_working(op):
 # --- creating an organisation ---------------------------------------------------------------
 
 def test_creating_an_organisation_sends_its_admin_an_invite_link(op):
-    r = create(op, seats=5, region='in', contractEnd='2099-12-31')
+    r = create(op, seats=5, region='in', contractEnd='2099-12-31', runLimit=10)
     assert r.status_code == 201, r.text
     tenant, invitation = r.json()['tenant'], r.json()['invitation']
     assert tenant | {'id': None, 'createdAt': None} == {
         'id': None, 'name': 'Acme', 'status': 'active', 'open': True, 'tier': 'pooled', 'region': 'in', 'seats': 5,
         'contractEnd': '2099-12-31', 'users': 0, 'admins': 0, 'pendingInvitations': 1, 'createdAt': None, 'createdBy': OPERATOR,
-        'sharedKey': True, 'ownKeys': 0}
+        'sharedKey': True, 'ownKeys': 0, 'runLimit': 10, 'runsUsed': 0}
     assert invitation['role'] == 'admin' and invitation['email'] == 'boss@acme.example'
     # The admin opens the link, picks a password and is an admin of Acme.
     assert client.post('/agent/invitations/check', json={'token': invitation['token']}).json() == {
@@ -234,3 +234,13 @@ def test_a_phase_1_invitations_table_is_rebuilt_with_its_rows(op):
         rows = conn.execute('SELECT id, email, role FROM invitations ORDER BY created_at').fetchall()
         assert conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'invitations_tenant'").fetchone()
     assert rows[0] == ('i1', 'old@acme.example', 'member') and rows[1][1:] == ('boss@acme.example', 'admin')
+
+
+def test_run_limit_is_set_changed_and_cleared_with_runs_used_alongside(op):
+    tenant_id = create(op, runLimit=10).json()['tenant']['id']
+    url = f'/agent/operator/tenants/{tenant_id}'
+    r = client.patch(url, json={'runLimit': 25}, headers=op)
+    assert r.status_code == 200 and r.json()['runLimit'] == 25 and r.json()['runsUsed'] == 0
+    assert client.patch(url, json={'runLimit': -1}, headers=op).status_code == 422
+    assert client.patch(url, json={'runLimit': None}, headers=op).json()['runLimit'] is None
+    assert client.patch(url, json={'runLimit': 0}, headers=op).json()['runLimit'] == 0

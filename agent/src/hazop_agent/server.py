@@ -51,7 +51,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from . import access, storage, tracing, usage
+from . import access, runs, storage, tenancy, tracing, usage
 from . import chat as chat_agent
 from .auth import require, signed_in, writes_need
 from .auth import router as auth_router
@@ -117,8 +117,9 @@ async def health():
 
 
 # The raw PDF is the body; described here because FastAPI can't infer it from Request.
-@app.post('/agent/run', dependencies=[Depends(require('admin'))], openapi_extra={'requestBody': {'required': True, 'content': {'application/pdf': {'schema': {'type': 'string', 'format': 'binary'}}}}})
-async def run(request: Request, fileName: str = Query('document.pdf'), maxNodes: int | None = Query(None, ge=1)):
+@app.post('/agent/run', openapi_extra={'requestBody': {'required': True, 'content': {'application/pdf': {'schema': {'type': 'string', 'format': 'binary'}}}}})
+async def run(request: Request, fileName: str = Query('document.pdf'), maxNodes: int | None = Query(None, ge=1),
+              user=Depends(require('admin'))):
     data = await request.body()
     if not data.startswith(b'%PDF'):
         raise HTTPException(400, 'request body must be a PDF')
@@ -129,7 +130,24 @@ async def run(request: Request, fileName: str = Query('document.pdf'), maxNodes:
     name = Path(fileName).name or 'document.pdf'
     if not name.lower().endswith('.pdf'):
         name += '.pdf'
-    return StreamingResponse(with_heartbeat(_stream(data, name, maxNodes)), media_type='application/x-ndjson', headers=STREAM_HEADERS)
+    # A fresh run holds a slot of the organisation's run limit, and keeps it only if it saves the
+    # drawing's nodes (runs.py); a drawing already run replays its saved steps and is always allowed.
+    job_id = jobs.job_id_for(name, data)
+    artifact = 'step3-consolidated' if maxNodes else 'step3'
+    stream = _stream(data, name, maxNodes)
+    if not jobs.has_artifact(job_id, artifact):
+        stream = _counted(stream, runs.claim(tenancy.current_tenant_id(), job_id, user.get('id')), job_id, artifact)
+    return StreamingResponse(with_heartbeat(stream), media_type='application/x-ndjson', headers=STREAM_HEADERS)
+
+
+async def _counted(stream, run_id, job_id, artifact):
+    """Passes the run's events through, then records whether it produced the drawing's nodes:
+    on success, on an error, and when the viewer goes away mid-run."""
+    try:
+        async for line in stream:
+            yield line
+    finally:
+        runs.finish(run_id, jobs.has_artifact(job_id, artifact))
 
 
 def _line(event):

@@ -6,9 +6,9 @@ worksheets, only the organisations' accounts.
     POST  /agent/operator/login                            {email, password} -> {token, operator}   (open)
     GET   /agent/operator/me                               -> {operator}
     GET   /agent/operator/tenants                          every organisation, with users, seats and status
-    POST  /agent/operator/tenants                          {name, adminEmail, seats?, region?, contractEnd?}
+    POST  /agent/operator/tenants                          {name, adminEmail, seats?, region?, contractEnd?, runLimit?}
                                                            -> {tenant, invitation}: the first admin's invite link, shown once
-    PATCH /agent/operator/tenants/{id}                     {status?, seats?, contractEnd?, sharedKey?} (null clears seats or contractEnd)
+    PATCH /agent/operator/tenants/{id}                     {status?, seats?, contractEnd?, runLimit?, sharedKey?} (null clears seats, contractEnd or runLimit)
     POST  /agent/operator/tenants/{id}/admin-invitations   {email} -> invitation: another admin, or a new link for the first
     GET   /agent/operator/tenants/{id}/api-keys            the organisation's own API keys (api_keys.py), revoked ones too
     POST  /agent/operator/tenants/{id}/api-keys            {name} -> {key, secret}: the key itself, shown once
@@ -17,6 +17,9 @@ worksheets, only the organisations' accounts.
     GET   /agent/operator/billing.csv?month=YYYY-MM        the same, as a spreadsheet
     GET   /agent/operator/tenants/{id}/billing?months=6    one organisation, month by month, by feature and model
     GET   /agent/operator/prices                           the prices costs are worked out with
+
+runLimit is the HAZOP pipeline runs the organisation may make in its contract, in all (runs.py);
+null means no limit. The tenant lists show runsUsed against it.
 
 Operators never set a client's password: an admin gets an invite link and picks their own.
 
@@ -38,7 +41,7 @@ import jwt
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
-from . import api_keys, auth, usage
+from . import api_keys, auth, runs, usage
 
 AUDIENCE = 'operator'
 SESSION_HOURS = 8
@@ -87,12 +90,14 @@ class TenantIn(BaseModel):
     seats: int | None = Field(None, ge=1, le=100_000)
     region: str | None = Field(None, max_length=50)
     contractEnd: date | None = None
+    runLimit: int | None = Field(None, ge=0, le=1_000_000)
 
 
 class TenantPatch(BaseModel):
     status: Literal['active', 'suspended'] | None = None
     seats: int | None = Field(None, ge=1, le=100_000)
     contractEnd: date | None = None
+    runLimit: int | None = Field(None, ge=0, le=1_000_000)
     sharedKey: bool | None = None
 
 
@@ -115,9 +120,16 @@ SELECT t.*, o.email AS created_by_email,
        (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id AND u.role = 'admin') AS admins,
        (SELECT COUNT(DISTINCT i.email) FROM invitations i
          WHERE i.tenant_id = t.id AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?) AS pending,
-       (SELECT COUNT(*) FROM tenant_api_keys k WHERE k.tenant_id = t.id AND k.revoked_at IS NULL) AS own_keys
+       (SELECT COUNT(*) FROM tenant_api_keys k WHERE k.tenant_id = t.id AND k.revoked_at IS NULL) AS own_keys,
+       (SELECT COUNT(*) FROM pipeline_runs r WHERE r.tenant_id = t.id
+         AND (r.status = 'done' OR (r.status = 'running' AND r.at > ?))) AS runs_used
 FROM tenants t LEFT JOIN platform_operators o ON o.id = t.created_by
 """
+
+
+def _tenant_params():
+    """_TENANTS's parameters: now (pending invitations) and the cutoff for runs that never finished (runs.py)."""
+    return auth._now(), (datetime.now(timezone.utc) - runs.STALE_AFTER).isoformat()
 
 
 def _tenant_out(row):
@@ -126,11 +138,12 @@ def _tenant_out(row):
             'tier': row['tier'], 'region': row['region'], 'seats': row['seat_limit'], 'contractEnd': row['contract_end'],
             'users': row['users'], 'admins': row['admins'], 'pendingInvitations': row['pending'],
             'sharedKey': bool(row['shared_key']), 'ownKeys': row['own_keys'],
+            'runLimit': row['run_limit'], 'runsUsed': row['runs_used'],
             'createdAt': row['created_at'], 'createdBy': row['created_by_email']}
 
 
 def _tenant(conn, tenant_id):
-    row = conn.execute(_TENANTS + 'WHERE t.id = ?', (auth._now(), tenant_id)).fetchone()
+    row = conn.execute(_TENANTS + 'WHERE t.id = ?', (*_tenant_params(), tenant_id)).fetchone()
     if row is None:
         raise HTTPException(404, 'no organisation with this id')
     return _tenant_out(row)
@@ -157,7 +170,7 @@ def me(operator=Depends(current_operator)):
 @router.get('/tenants')
 def list_tenants(operator=Depends(current_operator)):
     with closing(auth._connect()) as conn:
-        rows = conn.execute(_TENANTS + 'ORDER BY t.name', (auth._now(),)).fetchall()
+        rows = conn.execute(_TENANTS + 'ORDER BY t.name', _tenant_params()).fetchall()
     return [_tenant_out(r) for r in rows]
 
 
@@ -169,10 +182,11 @@ def create_tenant(body: TenantIn, operator=Depends(current_operator)):
             with conn:  # the organisation and its first admin's invitation, or neither
                 conn.execute('BEGIN IMMEDIATE')
                 tenant_id = auth.insert_tenant(conn, body.name, admin_email, operator['id'], seats=body.seats,
-                                               region=(body.region or '').strip() or None, contract_end=body.contractEnd)
+                                               region=(body.region or '').strip() or None, contract_end=body.contractEnd,
+                                               run_limit=body.runLimit)
                 invitation = auth.issue_invitation(conn, tenant_id, admin_email, 'admin', operator_id=operator['id'])
                 _record(conn, operator, tenant_id, 'create', name=body.name.strip(), admin=admin_email, seats=body.seats,
-                        region=body.region, contractEnd=body.contractEnd)
+                        region=body.region, contractEnd=body.contractEnd, runLimit=body.runLimit)
         except ValueError as e:
             raise HTTPException(409, str(e)) from None
         return {'tenant': _tenant(conn, tenant_id), 'invitation': invitation}
@@ -185,7 +199,7 @@ def update_tenant(tenant_id: str, patch: TenantPatch, operator=Depends(current_o
         raise HTTPException(422, "status is 'active' or 'suspended'")
     if 'sharedKey' in given and patch.sharedKey is None:
         raise HTTPException(422, 'sharedKey is true or false')
-    columns = {'status': 'status', 'seats': 'seat_limit', 'contractEnd': 'contract_end', 'sharedKey': 'shared_key'}
+    columns = {'status': 'status', 'seats': 'seat_limit', 'contractEnd': 'contract_end', 'runLimit': 'run_limit', 'sharedKey': 'shared_key'}
     changes = {columns[k]: getattr(patch, k) for k in given}
     if 'contract_end' in changes and changes['contract_end'] is not None:
         changes['contract_end'] = changes['contract_end'].isoformat()
