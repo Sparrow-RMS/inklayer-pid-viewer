@@ -201,3 +201,18 @@ export function showZoomBox([x0, y0, x1, y1]: [number, number, number, number], 
   whenPageSettled(0, (page, container) => outlineBox(box, page, container, { kind: 'zoom', border: '2px dashed var(--ds-accent)', label }),
     { stableMs: 0, requireLoaded: false, isCurrent: () => sequence === focusSequence.current })
 }
+
+const ZOOM_HOLD_MS = 2500
+let pulseUntil = 0
+/** Zoom in on a crop the agent looked at, hold, then zoom back out to the whole page (unless something else took the focus meanwhile). `live`: skip it when the last pulse is still playing, so a run's burst of zooms isn't a strobe. */
+export function pulseZoomBox(box: [number, number, number, number], label: string, live = false) {
+  if (live && Date.now() < pulseUntil) return
+  pulseUntil = Date.now() + ZOOM_HOLD_MS + 1500
+  showZoomBox(box, label)
+  const sequence = focusSequence.current
+  window.setTimeout(() => {
+    if (sequence !== focusSequence.current) return
+    clearFocus()
+    zoomViewerTo({ x: 0, y: 0, width: 1, height: 1 }, 0) // the whole page: zooms out to fit
+  }, ZOOM_HOLD_MS)
+}

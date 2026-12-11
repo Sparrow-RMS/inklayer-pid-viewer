@@ -31,7 +31,7 @@ import { getHarnessRun, matchJobs, runHarness } from './lib/harnessApi'
 import { addComment, confirmSavedAnswer, decideCard, estimate, getEntities, getReview, isSendableReviewItem, putAnswer, sendBatch, type AnswerScope, type Box, type ChangeLine, type Entity, type FocusItem, type NodeDrawingPreview, type ReviewState } from './lib/reviewApi'
 import { drawNodeRoutePreview, hideOriginalNodeRoutes } from './lib/drawNodeRoutePreview'
 import { entitiesInRect } from './lib/selection'
-import { clearFocus, droppedNote, flashNode, formatElapsed, markZoom, recall, remember, reviewOutcomeCounts, setFocusOverlayCleanup, zoomViewerTo } from './lib/drawingFocus'
+import { clearFocus, droppedNote, flashNode, formatElapsed, markZoom, pulseZoomBox, recall, remember, reviewOutcomeCounts, setFocusOverlayCleanup, zoomViewerTo } from './lib/drawingFocus'
 
 // Room taken by PdfAnnotator's own header controls left of our toolbar.
 const TOOLBAR_LEADING_PX = 120
@@ -904,9 +904,9 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
           if (gone()) return
           const n = ++headings
           setThinking((m) => ({ steps: [...m.steps, { id: event.id, n, heading: event.heading, text: event.text }].slice(-300) }))
-          if (event.notable) addAssistantText(event.text, undefined, event.heading)
         } else if (event.type === 'zoom') {
           if (gone()) return
+          pulseZoomBox(event.box, event.label, true) // the agent looked here: show it on the drawing, then back out
           const zoom = { id: event.id, box: event.box, dpi: event.dpi, image: event.image, label: event.label }
           const same = (m: ChatMessage) => m.kind === 'zoom' && m.runId === runId && m.region === event.region
           setMessages((prev) => prev.some(same)

@@ -56,18 +56,16 @@ test('while it runs, the summary shows the latest heading', async ({ page }) => 
   await expect(thinking(page).locator(':scope > summary')).not.toContainText('First heading')
 })
 
-test('an agent text step gives one bubble with the full text folded under its heading', async ({ page }) => {
+test('an agent text step stays in the accordion: no bubble, its full text under its heading', async ({ page }) => {
   await runHarness(page, [
     { type: 'started', runId: 'run-1' },
     step('s1', 'Region loading box finished', 'Full report: <b>three</b> nozzles found.', true),
     { type: 'result', jobId: HJOB, message: 'Harness complete' },
   ])
-  await expect(bubbles(page)).toHaveCount(1)
-  await expect(bubbles(page).locator('summary')).toHaveText('Region loading box finished')
-  await expect(bubbles(page).getByText('Full report', { exact: false })).toBeHidden()
-  await bubbles(page).locator('summary').click()
-  await expect(bubbles(page).getByText('Full report: <b>three</b> nozzles found.')).toBeVisible() // model text is text, never HTML
-  await expect(thinking(page).locator('li')).toHaveCount(1)
+  await expect(bubbles(page)).toHaveCount(0)
+  await thinking(page).locator(':scope > summary').click()
+  await thinking(page).locator('li summary').click()
+  await expect(thinking(page).getByText('Full report: <b>three</b> nozzles found.')).toBeVisible() // model text is text, never HTML
 })
 
 test('zooms of one region share one bubble that grows, another region gets its own', async ({ page }) => {
@@ -82,30 +80,33 @@ test('zooms of one region share one bubble that grows, another region gets its o
   await expect(zooms(page)).toHaveCount(3)
   await expect(zooms(page).nth(0)).toContainText('Zoomed into inlet')
   await expect(zooms(page).nth(0).locator('.chat-zoom-entry')).toHaveCount(2)
-  await expect(zooms(page).nth(0)).toContainText('x 0.05-0.20, y 0.09-0.45 · 190 dpi')
+  await expect(zooms(page).nth(0)).not.toContainText('dpi') // no coordinates in the bubble
   await expect(zooms(page).nth(1)).toContainText('Zoomed into outlet')
   await expect(zooms(page).nth(1).locator('.chat-zoom-entry')).toHaveCount(1)
   await expect(zooms(page).nth(2)).toContainText('Zoomed into the drawing')
-  await expect(zooms(page).nth(0).getByRole('img', { name: 'Crop inlet z1' })).toBeVisible()
-  await expect(zooms(page).nth(2).getByRole('img')).toHaveCount(0) // no image name, no thumbnail
-  await expect(zooms(page).getByRole('button', { name: 'Show on drawing' })).toHaveCount(4)
+  await expect(zooms(page).getByRole('img')).toHaveCount(0) // the drawing zooms, the bubble shows no crop
+  await expect(zooms(page).getByRole('button', { name: /^Zoom in:/ })).toHaveCount(4)
 })
 
-test('Show on drawing outlines the crop with a dashed box that stays', async ({ page }) => {
-  await runHarness(page, [{ type: 'started', runId: 'run-1' }, zoom('z1', 'inlet', [0.05, 0.09, 0.2, 0.45]), { type: 'result', jobId: HJOB, message: 'Harness complete' }])
+test('a zoom zooms the drawing in, then back out; clicking the bubble does it again', async ({ page }) => {
+  await runHarness(page, [{ type: 'started', runId: 'run-1' }, zoom('z1', 'inlet', [0.4, 0.4, 0.44, 0.43]), { type: 'result', jobId: HJOB, message: 'Harness complete' }])
   await expect(page.locator('.node-card')).toBeVisible()
   const ring = page.locator('[data-focus-overlay="zoom"] > div')
-  // Painting the run's nodes redraws the canvas a moment after the card shows, and that clears any focus: click again until one survives it.
+  const pageEl = page.locator('.pdfViewer .page[data-page-number="1"]')
+  await page.waitForTimeout(4500) // the run's own live zoom (in, hold, out) has played by now
+  const fitted = (await pageEl.boundingBox())!.width
+  // Painting the run's nodes redraws the canvas a moment after the card shows and clears any focus: click until one plays.
   await expect(async () => {
-    await zooms(page).getByRole('button', { name: 'Show on drawing' }).click()
+    await zooms(page).getByRole('button', { name: /^Zoom in:/ }).click()
     await expect(ring).toBeVisible({ timeout: 500 })
-    await page.waitForTimeout(1000)
+    await page.waitForTimeout(800) // a still-pending node paint would clear it
     await expect(ring).toBeVisible({ timeout: 500 })
   }).toPass({ timeout: 15_000 })
   await expect(ring).toHaveCSS('border-top-style', 'dashed')
   await expect(ring).toContainText('inlet z1')
-  await page.waitForTimeout(3500) // a node flash would be gone by now
-  await expect(ring).toBeVisible()
+  await expect.poll(async () => (await pageEl.boundingBox())!.width, { timeout: 5000 }).toBeGreaterThan(fitted * 1.3) // zoomed in on the box
+  await expect(ring).toBeHidden({ timeout: 6000 }) // after the hold the outline goes
+  await expect.poll(async () => (await pageEl.boundingBox())!.width, { timeout: 6000 }).toBeLessThan(fitted * 2) // and the page is back out, fitted to the viewer (not the zoomed 10x)
 })
 
 test('a stream of progress only gives no bubble and still ends "Worked for"', async ({ page }) => {
@@ -138,10 +139,9 @@ test('a plain error reads as an alert', async ({ page }) => {
   await expect(page.getByRole('alert')).toContainText('The model refused the drawing.')
 })
 
-test('a crop whose dpi is unknown shows no dpi part', async ({ page }) => {
+test('a zoom with an unknown dpi still shows its bubble', async ({ page }) => {
   await runHarness(page, [{ type: 'started', runId: 'run-1' }, { ...zoom('z1', 'inlet', [0.05, 0.09, 0.2, 0.45]), dpi: null }, { type: 'result', jobId: HJOB, message: 'Harness complete' }])
-  await expect(zooms(page)).toContainText('x 0.05-0.20, y 0.09-0.45')
-  await expect(zooms(page)).not.toContainText('dpi')
+  await expect(zooms(page)).toContainText('Zoomed into inlet')
 })
 
 test('opening another file drops the zoom bubbles of the drawing before', async ({ page }) => {
@@ -155,8 +155,7 @@ test('opening another file drops the zoom bubbles of the drawing before', async 
 })
 
 test('your own message scrolls into view even after scrolling up to read', async ({ page }) => {
-  const text = 'Long report line. '.repeat(40)
-  await runHarness(page, [{ type: 'started', runId: 'run-1' }, ...Array.from({ length: 12 }, (_, i) => step(`s${i}`, `Region ${i} finished`, text, true)), { type: 'result', jobId: HJOB, message: 'Harness complete' }])
+  await runHarness(page, [{ type: 'started', runId: 'run-1' }, ...Array.from({ length: 14 }, (_, i) => zoom(`z${i}`, `region ${i}`, [0.1, 0.1, 0.3, 0.3])), { type: 'result', jobId: HJOB, message: 'Harness complete' }])
   const list = page.locator('.chat-panel-messages')
   const fromBottom = () => list.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)
   await expect.poll(fromBottom).toBeLessThan(80)

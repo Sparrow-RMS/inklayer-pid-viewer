@@ -76,7 +76,10 @@ def _heading(text):
     """First sentence of an agent message, markdown stripped, at most 80 characters."""
     plain = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', text)
     plain = re.sub(r'[*_`#>]+', '', plain).strip()
-    return re.split(r'(?<=[.!?])\s|\n', plain, maxsplit=1)[0][:80].strip()
+    first = re.split(r'(?<=[.!?])\s|\n', plain, maxsplit=1)[0].strip()
+    if len(first) <= 80:
+        return first
+    return (first[:80].rsplit(' ', 1)[0] if ' ' in first[:80] else first[:80]).rstrip(' ,;:') + '…'  # cut at a word, and say it was cut
 
 
 class TraceEvents:

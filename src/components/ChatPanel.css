@@ -486,17 +486,6 @@
   font-size: var(--ds-fs-meta);
 }
 
-.chat-zoom-img {
-  max-width: 100%;
-  max-height: 140px;
-  object-fit: contain;
-  border: 1px solid var(--ds-hairline);
-}
-
-.chat-zoom-coords {
-  color: var(--ds-muted);
-}
-
 .chat-thinking pre,
 .chat-error-detail pre {
   margin: 4px 0 0;

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { pickNodeColor } from '../lib/annotationFromNode'
-import { showZoomBox } from '../lib/drawingFocus'
-import { harnessImage, type HarnessBox } from '../lib/harnessApi'
+import { pulseZoomBox } from '../lib/drawingFocus'
+import type { HarnessBox } from '../lib/harnessApi'
 import { worksheetNodeId } from '../lib/hazopApi'
 import { DENIED, useRole } from '../lib/role'
 import Spinner from '../design/Spinner'
@@ -262,24 +262,6 @@ function HazopSheet({ h }: { h: HazopDetails }) {
   )
 }
 
-const f2 = (n: number) => n.toFixed(2)
-
-/** A crop of the drawing: loaded with the sign-in token, shown only when it loads. */
-function ZoomThumb({ runId, image, label }: { runId: string; image: string; label: string }) {
-  const [src, setSrc] = useState<string | null | false>(null) // null: loading, false: failed
-  useEffect(() => {
-    let url: string | undefined
-    let live = true
-    harnessImage(runId, image).then((u) => (live ? setSrc((url = u)) : URL.revokeObjectURL(u)), () => live && setSrc(false))
-    return () => {
-      live = false
-      if (url) URL.revokeObjectURL(url)
-    }
-  }, [runId, image])
-  if (src === false) return null
-  return src ? <img className="chat-zoom-img" src={src} alt={`Crop ${label}`} /> : <Spinner label="Loading crop…" />
-}
-
 function NodeCard({
   node,
   onStatusChange,
@@ -473,10 +455,7 @@ export default function ChatPanel({
                 <strong>{`Zoomed into ${m.region ?? 'the drawing'}`}</strong>
                 {m.zooms.map((z) => (
                   <div key={z.id} className="chat-zoom-entry">
-                    <span>{z.label}</span>
-                    {z.image && <ZoomThumb runId={m.runId} image={z.image} label={z.label} />}
-                    <span className="chat-zoom-coords">{`x ${f2(z.box[0])}-${f2(z.box[2])}, y ${f2(z.box[1])}-${f2(z.box[3])}${z.dpi == null ? '' : ` · ${Math.round(z.dpi)} dpi`}`}</span>
-                    <button type="button" className="ds-btn" onClick={() => showZoomBox(z.box, z.label)}>Show on drawing</button>
+                    <button type="button" className="ds-btn" onClick={() => pulseZoomBox(z.box, z.label)}>{`Zoom in: ${z.label}`}</button>
                   </div>
                 ))}
               </div>

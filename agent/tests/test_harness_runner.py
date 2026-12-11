@@ -284,7 +284,9 @@ def test_reasoning_and_text_steps():
     assert (ev[0]['heading'], ev[0]['text']) == ('Checking the pump header', 'Looking at line numbers.')
     assert ev[1]['heading'] == 'No title here.'
     assert ev[2]['heading'] == 'Region aa done.' and len(ev[2]['text']) == 4000
-    assert len(ev[3]['heading']) == 80
+    assert len(ev[3]['heading']) == 81 and ev[3]['heading'].endswith('…')  # no space to cut at: cut hard, mark it
+    long = feed_all([ai(100, blocks=[{'type': 'text', 'text': 'The node checker is treating the red reducer-size arrows as revision marks on nearby fittings.'}])])
+    assert long[0]['heading'] == 'The node checker is treating the red reducer-size arrows as revision marks on…'
     assert len({e['id'] for e in ev}) == 4
 
 
