@@ -49,6 +49,7 @@ const ICON = { viewBox: '0 0 16 16', 'aria-hidden': true } as const
 
 function Toolbar(props: {
   exportToPdf: (fileName?: string) => Promise<void>
+  onExportFailed: (message: string) => void
   onRunPipeline: () => void
   /** The paid harness run (Run options menu, admins only). */
   onRunHarness: () => void
@@ -195,7 +196,7 @@ function Toolbar(props: {
         disabled={exporting}
         onClick={() => {
           setExporting(true)
-          void props.exportToPdf().finally(() => setExporting(false))
+          props.exportToPdf().catch((err: unknown) => props.onExportFailed(err instanceof Error ? err.message : String(err))).finally(() => setExporting(false))
         }}
       >
         {exporting ? <Spinner label="Exporting PDF" size="md" showLabel={false} /> : <svg {...ICON}><path d="M4 1.5h5.5L12.5 4.5v10h-8.5zM9.5 1.5v3h3M8 7v4M6.2 9.3L8 11l1.8-1.7" /></svg>}
@@ -300,6 +301,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
   const [checkingRun, setCheckingRun] = useState(false) // a run is waiting for the saved-job check
   const [opening, setOpening] = useState(false) // the open file's chat, counts and study package are still loading
   const [reviewTried, setReviewTried] = useState<string | null>(null) // the job whose review load has finished, either way
+  const [exportError, setExportError] = useState<string | null>(null) // why Export PDF failed, shown as a toast until dismissed
   const [changedFileToast, setChangedFileToast] = useState<string | null>(null) // the open file's name, while its "same name, file has changed" toast shows
   const workflowRunsRef = useRef(0)
   const pdfSessionRef = useRef(0) // bumped on every file change
@@ -1520,6 +1522,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
                 hasStudy={!!studyId}
                 onOpen3d={() => setPlant3dOpen(true)}
                 onOpenNodes3d={() => setNodes3dOpen(true)}
+                onExportFailed={setExportError}
                 is3dBusy={plant3dBusy}
                 packageProgress={studyPackage && { provided: studyPackage.checklist.provided, total: studyPackage.checklist.total }}
                 isAnalyzing={isBusy}
@@ -1646,6 +1649,12 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
           onSendToAgent={(message, display) => void handleSend(message, display)}
           agentBusy={isBusy}
         />
+      )}
+      {exportError && (
+        <div className="ds-toast" role="alert">
+          <span>Could not export the PDF: {exportError}</span>
+          <button type="button" className="ds-btn" onClick={() => setExportError(null)}>Dismiss</button>
+        </div>
       )}
       {worksheetDeleteError && (
         <div className="ds-toast" role="alert">
