@@ -72,6 +72,7 @@ function Toolbar(props: {
   onJumpToNode: (nodeNumber: number) => void
 }) {
   const { isAdmin } = useRole()
+  const [exporting, setExporting] = useState(false) // Export PDF is running: the icon becomes a spinner, same 16px, so the dock does not move
   const [menu, setMenu] = useState<'3d' | 'jump' | 'run' | null>(null)
   const trigger = useRef<HTMLElement | null>(null) // the button that opened the menu: Esc gives focus back to it
   const [menuPos, setMenuPos] = useState<{ top: number; left?: number; right?: number }>({ top: 0 })
@@ -186,8 +187,18 @@ function Toolbar(props: {
           </div>
         )}
       </div>
-      <button className="icon" aria-label="Export PDF" title="Export PDF" onClick={() => props.exportToPdf()}>
-        <svg {...ICON}><path d="M4 1.5h5.5L12.5 4.5v10h-8.5zM9.5 1.5v3h3M8 7v4M6.2 9.3L8 11l1.8-1.7" /></svg>
+      <button
+        className="icon"
+        aria-label={exporting ? 'Exporting PDF' : 'Export PDF'}
+        aria-busy={exporting}
+        title={exporting ? 'Exporting PDF…' : 'Export PDF'}
+        disabled={exporting}
+        onClick={() => {
+          setExporting(true)
+          void props.exportToPdf().finally(() => setExporting(false))
+        }}
+      >
+        {exporting ? <Spinner label="Exporting PDF" size="md" showLabel={false} /> : <svg {...ICON}><path d="M4 1.5h5.5L12.5 4.5v10h-8.5zM9.5 1.5v3h3M8 7v4M6.2 9.3L8 11l1.8-1.7" /></svg>}
       </button>
     </div>
   )

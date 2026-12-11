@@ -67,3 +67,20 @@ test('dock never scrolls at 1280 while a run is in progress', async ({ page }) =
     hold.close()
   }
 })
+
+test('Export PDF shows a spinner while it runs, and the dock does not move', async ({ page }) => {
+  await openDrawing(page, 'admin')
+  const exportBtn = page.getByRole('button', { name: 'Export PDF' })
+  const before = await exportBtn.boundingBox()
+  // Record the busy flag: the export can finish before a poll would see it.
+  await exportBtn.evaluate((el) => {
+    const seen: string[] = []
+    ;(window as unknown as { exportBusy: string[] }).exportBusy = seen
+    new MutationObserver(() => seen.push(`${el.getAttribute('aria-busy')}|${el.querySelector('[role=status]') ? 'spinner' : 'icon'}`)).observe(el, { attributes: true, childList: true, subtree: true })
+  })
+  await exportBtn.click()
+  await expect.poll(() => page.evaluate(() => (window as unknown as { exportBusy: string[] }).exportBusy.join(','))).toContain('true|spinner')
+  await expect(page.getByRole('button', { name: 'Export PDF' })).toHaveAttribute('aria-busy', 'false') // done: the icon is back
+  const after = await page.getByRole('button', { name: 'Export PDF' }).boundingBox()
+  expect(after).toEqual(before)
+})
