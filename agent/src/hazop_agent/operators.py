@@ -8,8 +8,11 @@ worksheets, only the organisations' accounts.
     GET   /agent/operator/tenants                          every organisation, with users, seats and status
     POST  /agent/operator/tenants                          {name, adminEmail, seats?, region?, contractEnd?}
                                                            -> {tenant, invitation}: the first admin's invite link, shown once
-    PATCH /agent/operator/tenants/{id}                     {status?, seats?, contractEnd?} (null clears seats or contractEnd)
+    PATCH /agent/operator/tenants/{id}                     {status?, seats?, contractEnd?, sharedKey?} (null clears seats or contractEnd)
     POST  /agent/operator/tenants/{id}/admin-invitations   {email} -> invitation: another admin, or a new link for the first
+    GET   /agent/operator/tenants/{id}/api-keys            the organisation's own API keys (api_keys.py), revoked ones too
+    POST  /agent/operator/tenants/{id}/api-keys            {name} -> {key, secret}: the key itself, shown once
+    DELETE /agent/operator/tenants/{id}/api-keys/{key_id}  revoke
     GET   /agent/operator/billing?month=YYYY-MM            every organisation's AI cost and use that month (usage.py)
     GET   /agent/operator/billing.csv?month=YYYY-MM        the same, as a spreadsheet
     GET   /agent/operator/tenants/{id}/billing?months=6    one organisation, month by month, by feature and model
@@ -35,7 +38,7 @@ import jwt
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
-from . import auth, usage
+from . import api_keys, auth, usage
 
 AUDIENCE = 'operator'
 SESSION_HOURS = 8
@@ -58,6 +61,9 @@ def current_operator(request: Request):
     header = request.headers.get('authorization', '')
     if header[:7].lower() != 'bearer ':
         raise auth._unauthorized()
+    if api_keys.presented(request)[0] == api_keys.OWN:
+        # An organisation's own key is for that organisation's app, never for the console.
+        raise HTTPException(401, 'missing or invalid API key', headers={'WWW-Authenticate': 'Bearer'})
     try:
         claims = jwt.decode(header[7:].strip(), auth._secret(), algorithms=['HS256'], audience=AUDIENCE,
                             options={'require': ['exp', 'sub', 'aud']})
@@ -87,10 +93,15 @@ class TenantPatch(BaseModel):
     status: Literal['active', 'suspended'] | None = None
     seats: int | None = Field(None, ge=1, le=100_000)
     contractEnd: date | None = None
+    sharedKey: bool | None = None
 
 
 class AdminInviteIn(BaseModel):
     email: str = Field(pattern=auth.EMAIL, max_length=320)
+
+
+class KeyIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
 
 
 def _record(conn, operator, tenant_id, action, **detail):
@@ -103,7 +114,8 @@ SELECT t.*, o.email AS created_by_email,
        (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id) AS users,
        (SELECT COUNT(*) FROM users u WHERE u.tenant_id = t.id AND u.role = 'admin') AS admins,
        (SELECT COUNT(DISTINCT i.email) FROM invitations i
-         WHERE i.tenant_id = t.id AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?) AS pending
+         WHERE i.tenant_id = t.id AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?) AS pending,
+       (SELECT COUNT(*) FROM tenant_api_keys k WHERE k.tenant_id = t.id AND k.revoked_at IS NULL) AS own_keys
 FROM tenants t LEFT JOIN platform_operators o ON o.id = t.created_by
 """
 
@@ -113,6 +125,7 @@ def _tenant_out(row):
             'open': auth._tenant_open(row['status'], row['contract_end']),
             'tier': row['tier'], 'region': row['region'], 'seats': row['seat_limit'], 'contractEnd': row['contract_end'],
             'users': row['users'], 'admins': row['admins'], 'pendingInvitations': row['pending'],
+            'sharedKey': bool(row['shared_key']), 'ownKeys': row['own_keys'],
             'createdAt': row['created_at'], 'createdBy': row['created_by_email']}
 
 
@@ -170,13 +183,20 @@ def update_tenant(tenant_id: str, patch: TenantPatch, operator=Depends(current_o
     given = patch.model_fields_set
     if 'status' in given and patch.status is None:
         raise HTTPException(422, "status is 'active' or 'suspended'")
-    columns = {'status': 'status', 'seats': 'seat_limit', 'contractEnd': 'contract_end'}
+    if 'sharedKey' in given and patch.sharedKey is None:
+        raise HTTPException(422, 'sharedKey is true or false')
+    columns = {'status': 'status', 'seats': 'seat_limit', 'contractEnd': 'contract_end', 'sharedKey': 'shared_key'}
     changes = {columns[k]: getattr(patch, k) for k in given}
     if 'contract_end' in changes and changes['contract_end'] is not None:
         changes['contract_end'] = changes['contract_end'].isoformat()
+    if 'shared_key' in changes:
+        changes['shared_key'] = int(changes['shared_key'])
     with closing(auth._connect()) as conn:
         with conn:
+            conn.execute('BEGIN IMMEDIATE')
             _tenant(conn, tenant_id)  # 404 first
+            if changes.get('shared_key') == 0 and not api_keys.active_count(conn, tenant_id):
+                raise HTTPException(409, 'make a key for this organisation first: with the shared key off and no key of its own, nobody could reach it')
             if changes:
                 sets = ', '.join(f'{c} = ?' for c in changes)
                 conn.execute(f'UPDATE tenants SET {sets} WHERE id = ?', (*changes.values(), tenant_id))
@@ -204,6 +224,38 @@ def invite_admin(tenant_id: str, body: AdminInviteIn, operator=Depends(current_o
         invitation = auth.issue_invitation(conn, tenant_id, email, 'admin', operator_id=operator['id'])
         _record(conn, operator, tenant_id, 'invite-admin', email=email)
         return invitation
+
+
+# --- the organisation's own API keys (api_keys.py) -----------------------------------------------
+
+@router.get('/tenants/{tenant_id}/api-keys')
+def list_api_keys(tenant_id: str, operator=Depends(current_operator)):
+    with closing(auth._connect()) as conn:
+        tenant = _tenant(conn, tenant_id)
+        return {'sharedKey': tenant['sharedKey'], 'keys': api_keys.list_keys(conn, tenant_id)}
+
+
+@router.post('/tenants/{tenant_id}/api-keys', status_code=201)
+def create_api_key(tenant_id: str, body: KeyIn, operator=Depends(current_operator)):
+    with closing(auth._connect()) as conn, conn:
+        _tenant(conn, tenant_id)
+        key, secret = api_keys.create(conn, tenant_id, body.name, operator['id'])
+        _record(conn, operator, tenant_id, 'create-api-key', key=key['id'], name=key['name'], prefix=key['prefix'])
+        return {'key': key, 'secret': secret}
+
+
+@router.delete('/tenants/{tenant_id}/api-keys/{key_id}', status_code=204)
+def revoke_api_key(tenant_id: str, key_id: str, operator=Depends(current_operator)):
+    with closing(auth._connect()) as conn, conn:
+        conn.execute('BEGIN IMMEDIATE')
+        tenant = _tenant(conn, tenant_id)
+        active = {k['id'] for k in api_keys.list_keys(conn, tenant_id) if not k['revokedAt']}
+        if key_id not in active:
+            raise HTTPException(404, 'no active key with this id in this organisation')
+        if not tenant['sharedKey'] and len(active) == 1:
+            raise HTTPException(409, "this is the organisation's last key and the shared key is off: switch the shared key on first, or make another key")
+        api_keys.revoke(conn, tenant_id, key_id)
+        _record(conn, operator, tenant_id, 'revoke-api-key', key=key_id)
 
 
 # --- billing: what each organisation's AI use costs (usage.py) ------------------------------------

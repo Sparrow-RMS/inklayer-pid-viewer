@@ -81,6 +81,10 @@ other systems. Settings in `.env` (see `.env.example`):
   sign-up and invitation checks **also needs a signed-in user**
   (`Authorization: Bearer <session token>` from `POST /agent/auth/login`).
   There is no service account, so a key alone no longer works for server-to-server calls.
+  These shared keys work for every organisation by default. An organisation can also be
+  given keys of its own in the operator console (`api_keys.py`), sent the same way; such a
+  key works only with that organisation's users, and an operator can switch the shared keys
+  off for that organisation so only its own keys work.
 - `AGENT_SESSION_SECRET`: signs the session tokens. Set it to a long random string,
   or everyone is signed out whenever the agent restarts.
 - Organisations and their first admins are made by platform operators, in the operator

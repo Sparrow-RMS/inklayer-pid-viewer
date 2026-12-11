@@ -31,6 +31,8 @@ user (sub), role and organisation (tid); the app-level API key travels in
 `X-API-Key` (access.py). The user and organisation are loaded from the database on
 every request, so a role change, removal or suspension applies at once.
 `signed_in` then sets the organisation for the rest of the request (tenancy.py).
+The app key must also be one this organisation accepts: the shared one by default, or
+one of its own (api_keys.py).
 
 Accounts live in their own database, accounts.sqlite3 at the top of the data
 directory (ACCOUNTS_DB moves it), apart from the drawings and worksheets, which
@@ -57,7 +59,7 @@ import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import tenancy
+from . import api_keys, tenancy
 from .pipeline import jobs
 
 log = logging.getLogger(__name__)
@@ -79,7 +81,8 @@ CREATE TABLE IF NOT EXISTS tenants (
     tier TEXT NOT NULL DEFAULT 'pooled' CHECK (tier IN ('pooled', 'silo')), region TEXT,
     seat_limit INTEGER CHECK (seat_limit IS NULL OR seat_limit > 0), contract_end TEXT,
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended')),
-    created_by TEXT REFERENCES platform_operators(id) ON DELETE SET NULL, created_at TEXT NOT NULL);
+    created_by TEXT REFERENCES platform_operators(id) ON DELETE SET NULL, created_at TEXT NOT NULL,
+    shared_key INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id),
     email TEXT NOT NULL UNIQUE, name TEXT NOT NULL DEFAULT '',
@@ -100,6 +103,12 @@ CREATE TABLE IF NOT EXISTS usage_records (
     cost_usd REAL);
 CREATE INDEX IF NOT EXISTS usage_tenant_at ON usage_records (tenant_id, at);
 CREATE INDEX IF NOT EXISTS usage_at ON usage_records (at);
+CREATE TABLE IF NOT EXISTS tenant_api_keys (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id), name TEXT NOT NULL,
+    prefix TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE,
+    created_by TEXT REFERENCES platform_operators(id) ON DELETE SET NULL, created_at TEXT NOT NULL,
+    last_used_at TEXT, revoked_at TEXT);
+CREATE INDEX IF NOT EXISTS api_keys_tenant ON tenant_api_keys (tenant_id);
 """
 
 # Admin invitations come only from operators (operators.py): an admin's own invitations
@@ -129,6 +138,7 @@ def _connect():
     conn.executescript(_SCHEMA)
     conn.execute('PRAGMA foreign_keys = ON')
     _upgrade_invitations(conn)
+    _upgrade_tenants(conn)
     _import_legacy_accounts(conn)
     return conn
 
@@ -153,6 +163,19 @@ def _upgrade_invitations(conn):
     except BaseException:
         conn.rollback()
         raise
+
+
+def _upgrade_tenants(conn):
+    """Adds tenants.shared_key (phase 3) to a database made before it: 1, so every
+    organisation keeps working with the shared app key until an operator changes that."""
+    columns = {r['name'] for r in conn.execute('PRAGMA table_info(tenants)')}
+    if 'shared_key' not in columns:
+        try:
+            conn.execute('ALTER TABLE tenants ADD COLUMN shared_key INTEGER NOT NULL DEFAULT 1')
+            conn.commit()
+        except sqlite3.OperationalError as e:  # another process added it meanwhile
+            if 'duplicate column' not in str(e):
+                raise
 
 
 def _now():
@@ -242,6 +265,7 @@ _DUMMY_HASH = hash_password('not-a-real-password')
 # --- organisations ---------------------------------------------------------
 
 CLOSED = "your organisation's access is suspended; contact your admin or Sparrow support"
+OWN_KEY_NEEDED = "your organisation uses its own API key: sign in through your organisation's own app, or ask Sparrow support"
 
 
 def _tenant_open(status, contract_end):
@@ -251,7 +275,8 @@ def _tenant_open(status, contract_end):
 
 # A user row plus the organisation fields every check needs.
 _USER_WITH_TENANT = ('SELECT u.id, u.tenant_id, u.email, u.name, u.role, u.password_hash, u.created_at, '
-                     't.name AS tenant_name, t.status AS tenant_status, t.contract_end AS tenant_contract_end '
+                     't.name AS tenant_name, t.status AS tenant_status, t.contract_end AS tenant_contract_end, '
+                     't.shared_key AS tenant_shared_key '
                      'FROM users u JOIN tenants t ON t.id = u.tenant_id ')
 
 # --- session token ---------------------------------------------------------
@@ -306,8 +331,13 @@ def current_user(request: Request):
     if not _tenant_open(row['tenant_status'], row['tenant_contract_end']):
         # 401, not 403: the session is over, so the viewer drops it and shows sign-in, which explains why.
         raise _unauthorized(CLOSED)
+    if not api_keys.allows(request, row['tenant_id'], row['tenant_shared_key']):
+        # Same words as access.py's refusal: an organisation's key used with another one's session
+        # looks like a wrong key, and says nothing about the other organisation.
+        raise HTTPException(401, 'missing or invalid API key', headers={'WWW-Authenticate': 'Bearer'})
     user = dict(row)
     del user['password_hash']
+    del user['tenant_shared_key']
     return user
 
 
@@ -424,6 +454,8 @@ def login(body: LoginIn, request: Request):
     # Checked after the password, so a suspension is only revealed to the account's owner.
     if not _tenant_open(user['tenant_status'], user['tenant_contract_end']):
         raise HTTPException(403, CLOSED)
+    if not api_keys.allows(request, user['tenant_id'], user['tenant_shared_key']):
+        raise HTTPException(403, OWN_KEY_NEEDED)
     return {'token': make_token(user), 'user': _with_organisation(user)}
 
 

@@ -101,7 +101,8 @@ def test_creating_an_organisation_sends_its_admin_an_invite_link(op):
     tenant, invitation = r.json()['tenant'], r.json()['invitation']
     assert tenant | {'id': None, 'createdAt': None} == {
         'id': None, 'name': 'Acme', 'status': 'active', 'open': True, 'tier': 'pooled', 'region': 'in', 'seats': 5,
-        'contractEnd': '2099-12-31', 'users': 0, 'admins': 0, 'pendingInvitations': 1, 'createdAt': None, 'createdBy': OPERATOR}
+        'contractEnd': '2099-12-31', 'users': 0, 'admins': 0, 'pendingInvitations': 1, 'createdAt': None, 'createdBy': OPERATOR,
+        'sharedKey': True, 'ownKeys': 0}
     assert invitation['role'] == 'admin' and invitation['email'] == 'boss@acme.example'
     # The admin opens the link, picks a password and is an admin of Acme.
     assert client.post('/agent/invitations/check', json={'token': invitation['token']}).json() == {

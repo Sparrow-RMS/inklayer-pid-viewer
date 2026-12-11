@@ -68,3 +68,17 @@
   .op-billing-tools { width: 100%; }
   .op-month { flex: 1; }
 }
+
+/* API keys dialog */
+.op-switch { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; }
+.op-switch input { margin-top: 3px; }
+.op-switch span { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.op-switch small { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.op-block { display: block; }
+.op-revoked td { color: var(--muted); }
+.op-revoked code { text-decoration: line-through; }
+.op-small-button { padding: 4px 10px; font-size: 12px; }
+.op-inline-form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.op-inline-form .field-wrap { flex: 1 1 220px; }
+.op-key-note { display: inline-flex; align-items: center; gap: 4px; color: #7a4a00; }
+.op-key-note .material-symbol { font-size: 14px; }

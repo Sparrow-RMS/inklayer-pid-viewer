@@ -11,10 +11,15 @@ export interface Tenant {
   open: boolean
   tier: 'pooled' | 'silo'; region: string | null; seats: number | null; contractEnd: string | null
   users: number; admins: number; pendingInvitations: number; createdAt: string; createdBy: string | null
+  /** The shared app key (AGENT_API_KEYS) still works for this organisation: the default. */
+  sharedKey: boolean
+  /** Active keys of its own. */
+  ownKeys: number
 }
 export interface AdminInvitation { id: string; email: string; role: 'admin'; token: string; expiresAt: string }
 export interface NewTenant { name: string; adminEmail: string; seats?: number | null; region?: string | null; contractEnd?: string | null }
-export interface TenantChange { status?: 'active' | 'suspended'; seats?: number | null; contractEnd?: string | null }
+export interface TenantChange { status?: 'active' | 'suspended'; seats?: number | null; contractEnd?: string | null; sharedKey?: boolean }
+export interface ApiKey { id: string; name: string; prefix: string; createdAt: string; createdBy: string | null; lastUsedAt: string | null; revokedAt: string | null }
 
 const TOKEN_KEY = 'inklayer.operator.session'
 const OPERATOR_KEY = 'inklayer.operator'
@@ -64,6 +69,13 @@ export const listTenants = () => request<Tenant[]>('/tenants')
 export const createTenant = (tenant: NewTenant) => request<{ tenant: Tenant; invitation: AdminInvitation }>('/tenants', send('POST', tenant))
 export const updateTenant = (id: string, change: TenantChange) => request<Tenant>(`/tenants/${encodeURIComponent(id)}`, send('PATCH', change))
 export const inviteAdmin = (id: string, email: string) => request<AdminInvitation>(`/tenants/${encodeURIComponent(id)}/admin-invitations`, send('POST', { email }))
+
+// --- an organisation's own API keys (agent api_keys.py) --------------------------------------------
+const keysPath = (id: string) => `/tenants/${encodeURIComponent(id)}/api-keys`
+export const listApiKeys = (id: string) => request<{ sharedKey: boolean; keys: ApiKey[] }>(keysPath(id))
+/** The key itself (`secret`) comes back only here, once. */
+export const createApiKey = (id: string, name: string) => request<{ key: ApiKey; secret: string }>(keysPath(id), send('POST', { name }))
+export const revokeApiKey = (id: string, keyId: string) => request<void>(`${keysPath(id)}/${encodeURIComponent(keyId)}`, { method: 'DELETE' })
 
 // --- billing: what each organisation's AI use costs (agent usage.py) ---------------------------
 

@@ -1,5 +1,6 @@
 // The operator console, at /operator: Sparrow's sales and ops people create client organisations,
-// send the first admin an invite link, set seats and contract end, and suspend or reactivate;
+// send the first admin an invite link, set seats and contract end, give it API keys of its own,
+// and suspend or reactivate;
 // /operator/billing shows what each organisation's AI use costs, month by month.
 // Separate from the client application: its own sign-in, its own session (lib/operatorApi.ts).
 // Operators themselves are made with `hazop-agent create-operator`.
@@ -9,9 +10,9 @@ import { Navigate, NavLink, Route, Routes, useNavigate } from 'react-router-dom'
 import Symbol from './components/Symbol'
 import { inviteLink } from './lib/authApi'
 import {
-  createTenant, downloadBillingCsv, FEATURES, getBilling, getTenantBilling, inviteAdmin, listTenants, operatorLogin, operatorLogout,
-  operatorMe, storedOperator, updateTenant,
-  type AdminInvitation, type BillingReport, type Feature, type Operator, type Tenant, type TenantBilling, type TenantHistory,
+  createApiKey, createTenant, downloadBillingCsv, FEATURES, getBilling, getTenantBilling, inviteAdmin, listApiKeys, listTenants,
+  operatorLogin, operatorLogout, operatorMe, revokeApiKey, storedOperator, updateTenant,
+  type AdminInvitation, type ApiKey, type BillingReport, type Feature, type Operator, type Tenant, type TenantBilling, type TenantHistory,
 } from './lib/operatorApi'
 import './Portal.css'
 import './Operator.css'
@@ -199,6 +200,88 @@ function EditDialog({ tenant, onClose, onSaved }: { tenant: Tenant; onClose: () 
   </Dialog>
 }
 
+/** The organisation's own API keys, and whether the shared app key still works for it. */
+function KeysDialog({ tenant, onClose, onChanged }: { tenant: Tenant; onClose: () => void; onChanged: (tenant: Tenant) => void }) {
+  const [keys, setKeys] = useState<ApiKey[] | null>(null)
+  const [shared, setShared] = useState(tenant.sharedKey)
+  const [name, setName] = useState('')
+  const [made, setMade] = useState<{ key: ApiKey; secret: string } | null>(null)
+  const [copied, setCopied] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const load = () => listApiKeys(tenant.id).then((r) => { setKeys(r.keys); setShared(r.sharedKey) }, (err) => setError(message(err)))
+  useEffect(() => { void load() }, [tenant.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  const active = (keys ?? []).filter((k) => !k.revokedAt)
+
+  const act = async (work: () => Promise<unknown>) => {
+    setBusy(true)
+    setError('')
+    try { await work() } catch (err) { setError(message(err)) } finally { setBusy(false) }
+  }
+  const make = (event: FormEvent) => {
+    event.preventDefault()
+    void act(async () => {
+      setMade(await createApiKey(tenant.id, name.trim()))
+      setName('')
+      setCopied(false)
+      await load()
+      onChanged({ ...tenant, sharedKey: shared, ownKeys: active.length + 1 })
+    })
+  }
+  const revoke = (key: ApiKey) => {
+    if (!window.confirm(`Revoke "${key.name}" (${key.prefix}…)? Anything using it stops working at once.`)) return
+    void act(async () => {
+      await revokeApiKey(tenant.id, key.id)
+      await load()
+      onChanged({ ...tenant, sharedKey: shared, ownKeys: active.length - 1 })
+    })
+  }
+  const toggleShared = (on: boolean) => {
+    const question = on
+      ? `Let ${tenant.name} use the shared app key again? The usual viewer works for its users again.`
+      : `Switch the shared app key off for ${tenant.name}? Its users can then only reach InkLayer through an app that carries one of its own keys; the usual viewer stops working for them at once.`
+    if (!window.confirm(question)) return
+    void act(async () => {
+      const updated = await updateTenant(tenant.id, { sharedKey: on })
+      setShared(updated.sharedKey)
+      onChanged(updated)
+    })
+  }
+  const copy = () => made && navigator.clipboard?.writeText(made.secret).then(() => setCopied(true), () => {})
+
+  return <Dialog blurb="By default every organisation uses the shared app key. Give one its own keys for its integrations or its own app, and switch the shared key off if it must use only those." icon="key" onClose={onClose} title={`API keys · ${tenant.name}`}>
+    <label className="op-switch">
+      <input checked={shared} disabled={busy || (shared && active.length === 0)} onChange={(event) => toggleShared(event.target.checked)} type="checkbox" />
+      <span><strong>Accept the shared app key</strong><small>{shared
+        ? (active.length ? 'On: the usual viewer and its own keys both work.' : 'On. To switch it off, make a key for this organisation first.')
+        : 'Off: only this organisation\'s own keys work for its users.'}</small></span>
+    </label>
+
+    {made && <div className="invite-link" role="status">
+      <span>The key <strong>{made.key.name}</strong>. It is shown only now: copy it into the app or integration that will use it, sent as the <code>X-API-Key</code> header. It works only with {tenant.name}'s users.</span>
+      <input aria-label="New API key" onFocus={(event) => event.target.select()} readOnly value={made.secret} />
+      <button className="button-secondary" onClick={() => void copy()} type="button"><Symbol>content_copy</Symbol>{copied ? 'Copied' : 'Copy key'}</button>
+    </div>}
+
+    <span className="field-label">Its own keys</span>
+    {keys === null ? <p className="op-muted">Loading…</p> : keys.length ? <table className="op-mini-table"><thead><tr><th scope="col">Name</th><th scope="col">Key</th><th scope="col">Last used</th><th aria-label="Actions" scope="col" /></tr></thead><tbody>
+      {keys.map((k) => <tr className={k.revokedAt ? 'op-revoked' : undefined} key={k.id}>
+        <td>{k.name}<small className="op-muted op-block">Made {day(k.createdAt)}{k.createdBy && ` by ${k.createdBy}`}</small></td>
+        <td><code>{k.prefix}…</code></td>
+        <td>{k.revokedAt ? <span className="op-muted">Revoked {day(k.revokedAt)}</span> : k.lastUsedAt ? day(k.lastUsedAt) : <span className="op-muted">Never</span>}</td>
+        <td className="op-num">{!k.revokedAt && <button className="button-secondary op-small-button" disabled={busy} onClick={() => revoke(k)} type="button">Revoke</button>}</td>
+      </tr>)}
+    </tbody></table> : <p className="op-muted">None yet: it uses the shared app key.</p>}
+
+    <form className="op-form op-inline-form" onSubmit={make}>
+      <div className="field-wrap"><Symbol>key</Symbol><input aria-label="New key name" maxLength={100} onChange={(event) => setName(event.target.value)} placeholder="What it's for, e.g. SAP integration" required value={name} /></div>
+      <button className="button-primary" disabled={busy} type="submit"><Symbol>add</Symbol>Make key</button>
+    </form>
+    {error && <p className="auth-error" role="alert">{error}</p>}
+    <div className="op-dialog-actions"><button className="button-secondary" onClick={onClose} type="button">Close</button></div>
+  </Dialog>
+}
+
 function StatusPill({ tenant }: { tenant: Tenant }) {
   if (tenant.status === 'suspended') return <span className="status-pill op-status op-suspended"><i />Suspended</span>
   if (!tenant.open) return <span className="status-pill op-status op-ended"><i />Contract ended</span>
@@ -333,7 +416,7 @@ function Billing({ operator, onSignOut }: { operator: Operator; onSignOut: () =>
   </div>
 }
 
-type Open = { kind: 'create' } | { kind: 'admin' | 'edit'; tenant: Tenant } | null
+type Open = { kind: 'create' } | { kind: 'admin' | 'edit' | 'keys'; tenant: Tenant } | null
 
 function Console({ operator, onSignOut }: { operator: Operator; onSignOut: () => void }) {
   const [tenants, setTenants] = useState<Tenant[] | null>(null)
@@ -401,7 +484,8 @@ function Console({ operator, onSignOut }: { operator: Operator; onSignOut: () =>
         {tenants === null ? <div className="roster-no-match"><span>Loading…</span></div>
           : shown.length ? <div className="roster-table-wrap"><table className="roster-table"><thead><tr><th scope="col">Organisation</th><th scope="col">Status</th><th scope="col">Users / seats</th><th scope="col">Admins</th><th scope="col">Contract end</th><th aria-label="Actions" scope="col" /></tr></thead><tbody>
             {shown.map((t) => <tr key={t.id}>
-              <td><span className="op-org"><strong>{t.name}</strong><small>{[t.region?.toUpperCase(), `Created ${day(t.createdAt)}`, t.createdBy && `by ${t.createdBy}`].filter(Boolean).join(' · ')}</small></span></td>
+              <td><span className="op-org"><strong>{t.name}</strong><small>{[t.region?.toUpperCase(), `Created ${day(t.createdAt)}`, t.createdBy && `by ${t.createdBy}`].filter(Boolean).join(' · ')}</small>
+                {(!t.sharedKey || t.ownKeys > 0) && <small className="op-key-note"><Symbol>key</Symbol>{t.sharedKey ? `${t.ownKeys} key${t.ownKeys === 1 ? '' : 's'} of its own` : 'Own keys only'}</small>}</span></td>
               <td><StatusPill tenant={t} /></td>
               <td className="op-num">{t.users} / {t.seats ?? '∞'}{t.pendingInvitations > 0 && <small>{t.pendingInvitations} invited</small>}</td>
               <td className="op-num">{t.admins}{t.admins === 0 && <small className="op-warn">{t.pendingInvitations ? 'Waiting to join' : 'None: send a link'}</small>}</td>
@@ -411,6 +495,7 @@ function Console({ operator, onSignOut }: { operator: Operator; onSignOut: () =>
                 {menu === t.id && <div className="row-action-menu op-menu">
                   <button onClick={() => { setMenu(null); setDialog({ kind: 'admin', tenant: t }) }} type="button"><span><Symbol>shield_person</Symbol>Admin invite link</span></button>
                   <button onClick={() => { setMenu(null); setDialog({ kind: 'edit', tenant: t }) }} type="button"><span><Symbol>tune</Symbol>Seats and contract</span></button>
+                  <button onClick={() => { setMenu(null); setDialog({ kind: 'keys', tenant: t }) }} type="button"><span><Symbol>key</Symbol>API keys</span></button>
                   <hr />
                   {t.status === 'active'
                     ? <button className="remove-action" onClick={() => setStatus(t, 'suspended')} type="button"><span><Symbol>block</Symbol>Suspend</span></button>
@@ -425,6 +510,7 @@ function Console({ operator, onSignOut }: { operator: Operator; onSignOut: () =>
     </main>
     {dialog?.kind === 'create' && <CreateDialog onClose={() => setDialog(null)} onCreated={(tenant) => { replace(tenant); setNotice(`${tenant.name} created.`) }} />}
     {dialog?.kind === 'admin' && <AdminDialog onClose={() => setDialog(null)} onInvited={() => void reload()} tenant={dialog.tenant} />}
+    {dialog?.kind === 'keys' && <KeysDialog onChanged={replace} onClose={() => setDialog(null)} tenant={dialog.tenant} />}
     {dialog?.kind === 'edit' && <EditDialog onClose={() => setDialog(null)} onSaved={(tenant) => { replace(tenant); setNotice(`${tenant.name} updated.`) }} tenant={dialog.tenant} />}
   </div>
 }

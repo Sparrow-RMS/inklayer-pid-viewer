@@ -59,6 +59,12 @@ don't open it, and an operator's session doesn't open the app). Operators can:
   (the older link for that email stops working).
 - change seats and the contract end date (empty means no limit / no end).
 - suspend an organisation (its users are signed out at once; nothing is deleted) and reactivate it.
+- manage an organisation's **API keys**. By default every organisation uses the shared app
+  key (`AGENT_API_KEYS`, carried by the viewer build). An operator can make keys of its own
+  (`inkl_...`, shown once, kept only as a hash; for its integrations or an app built just for
+  it), revoke them, and switch the shared key off for it once it has one: its users then
+  need one of its own keys, and the shared viewer stops working for them. A key of its own
+  works only with that organisation's users.
 
 Every operator action is recorded, with who did it, in `operator_events` in `accounts.sqlite3`.
 Operator accounts themselves are still made from the command line (below).
