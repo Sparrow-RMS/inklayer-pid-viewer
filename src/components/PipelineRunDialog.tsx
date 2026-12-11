@@ -21,7 +21,7 @@ const COMPANY = {
   name: 'Sparrow',
   tagline: 'Process safety, structured.',
   about: 'Add a two-line description of Sparrow here: who you are, who you serve and what you are building for process safety teams.',
-  url: '#',
+  url: 'https://infinity.sparrowrms.in/',
 }
 
 const SLIDES = [
@@ -160,7 +160,7 @@ export default function PipelineRunDialog({ run, onClose }: { run: PipelineRun; 
             })}
           </ol>
 
-          <div className="run-log-head"><span className={run.phase === 'running' ? 'live' : ''}><i />Agent stream</span><small>{run.lines.length} events</small></div>
+          <div className="run-log-head"><span className={run.phase === 'running' ? 'live' : ''}><i />Sparrow AI Stream</span><small>{run.lines.length} events</small></div>
           <div aria-live="polite" className="run-log" ref={logRef}>
             {run.lines.length === 0 && <div className="run-log-line kind-detail">Uploading the drawing and warming up the agent…</div>}
             {run.lines.map((line, i) => {
