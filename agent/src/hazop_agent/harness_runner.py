@@ -18,6 +18,8 @@ import asyncio
 import json
 import os
 import re
+import signal
+import subprocess
 import sys
 import time
 import uuid
@@ -38,6 +40,21 @@ _TASKS: set[asyncio.Task] = set()
 AGENT_ROOT = Path(__file__).resolve().parents[2]
 POLL_S = 1.0
 INTERRUPTED = 'interrupted: the server stopped during the run'
+
+
+def _kill_tree(proc):
+    """Kill the harness and everything it spawned (codex and its shells); a plain kill leaves the children running."""
+    try:
+        if os.name == 'nt':
+            subprocess.run(['taskkill', '/PID', str(proc.pid), '/T', '/F'], capture_output=True, timeout=10, check=False)
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)  # the harness leads its own group (start_new_session at spawn)
+    except Exception:  # noqa: BLE001  # reason: best effort; the plain kill below is the fallback
+        pass
+    try:
+        proc.kill()
+    except ProcessLookupError:
+        pass
 
 
 def _line(event):
@@ -259,7 +276,7 @@ async def _watch(st, proc):
     finally:
         try:
             if proc.returncode is None:
-                proc.kill()
+                _kill_tree(proc)
             if st['status'] == 'running':  # cancelled mid-run
                 st.update(status='failed', message=INTERRUPTED)
             _save(st)
@@ -301,13 +318,14 @@ async def run(request: Request, fileName: str = Query('document.pdf')):
               'elapsedS': 0, 'costUsd': 0, 'message': 'starting the harness', 'jobId': None, 'runDir': None, 'events': [], 'answer': '', 'proc': None}
         proc = await asyncio.create_subprocess_exec(*_command(pdf), stdout=asyncio.subprocess.PIPE,
                                                     stderr=asyncio.subprocess.STDOUT, cwd=AGENT_ROOT,
-                                                    env={**os.environ, 'OPENAI_LOG': 'info'})
+                                                    env={**os.environ, 'OPENAI_LOG': 'info'},
+                                                    start_new_session=os.name != 'nt')
         st['proc'] = proc
         _save(st)
         task = asyncio.create_task(_watch(st, proc))  # from here the watcher releases the lock
     except BaseException as err:
         if proc and proc.returncode is None:
-            proc.kill()
+            _kill_tree(proc)
         RUN_LOCK.release()
         if isinstance(err, (OSError, ValueError)):  # e.g. the command does not exist: the viewer offers the workflow
             return StreamingResponse(iter([_line({'type': 'started', 'runId': ''}),
@@ -397,7 +415,7 @@ async def cancel(run_id: str):
     if st['status'] != 'running' or not proc or proc.returncode is not None:  # finished, cancelled, or already exiting
         return {'status': st['status']}
     st['cancelRequested'] = True
-    proc.kill()
+    _kill_tree(proc)
     for _ in range(100):  # the watcher flushes the last events and sets the status
         if st['status'] != 'running':
             break

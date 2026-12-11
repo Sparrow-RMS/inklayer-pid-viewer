@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -499,6 +500,39 @@ def test_cancel_keeps_the_trace_ends_the_stream_and_imports_nothing(jobs_dir, cl
     assert client.post(f'/agent/harness/runs/{run_id}/cancel').json() == {'status': 'cancelled'}  # a second cancel is a no-op
     harness_runner.RUNS.clear()  # and a restart still reads it as cancelled
     assert client.get(f'/agent/harness/runs/{run_id}').json()['status'] == 'cancelled'
+
+
+def _alive(pid):
+    if os.name == 'nt':
+        out = subprocess.run(['tasklist', '/FI', f'PID eq {pid}', '/NH'], capture_output=True, text=True).stdout
+        return str(pid) in out.split()
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_cancel_kills_the_harness_children_too(jobs_dir, client, monkeypatch, tmp_path):
+    pid_file = tmp_path / 'child.pid'
+    monkeypatch.setenv('FAKE_HARNESS_CHILD_PID_FILE', str(pid_file))
+    run_id, t, out = start_hanging(client, monkeypatch)
+    child = None
+    try:
+        end = time.time() + 10
+        while time.time() < end and not (pid_file.exists() and pid_file.read_text()):
+            time.sleep(0.1)
+        child = int(pid_file.read_text())
+        assert _alive(child)
+        client.post(f'/agent/harness/runs/{run_id}/cancel')
+        t.join(20)
+        end = time.time() + 5
+        while time.time() < end and _alive(child):
+            time.sleep(0.1)
+        assert not _alive(child)
+    finally:
+        if child and _alive(child):
+            subprocess.run(['taskkill', '/PID', str(child), '/F'] if os.name == 'nt' else ['kill', '-9', str(child)], capture_output=True)
 
 
 def test_cancel_roles_unknown_and_finished_runs(jobs_dir, client):
