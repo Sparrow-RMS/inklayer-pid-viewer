@@ -86,9 +86,9 @@ function applyView(page: HTMLElement, container: HTMLElement, width: number, px:
 }
 
 /** Half a view of empty scroll room round the pages, so a region at the sheet's edge can still be centred. Only while zoomed: the plain viewer is left as inklayer lays it out. */
-function overscan(container: HTMLElement, on: boolean) {
-  const viewer = container.querySelector<HTMLElement>('.pdfViewer')
-  if (!viewer) return
+function overscan(container: HTMLElement | null | undefined, on: boolean) {
+  const viewer = container?.querySelector<HTMLElement>('.pdfViewer')
+  if (!container || !viewer) return
   // max-content width: a block's end padding is not scrollable overflow, but its own box is.
   Object.assign(viewer.style, on
     ? { padding: `${container.clientHeight / 2}px ${container.clientWidth / 2}px`, boxSizing: 'border-box', width: 'max-content', minWidth: '100%' }
@@ -171,14 +171,13 @@ export async function clearZoom({ animate = true }: ZoomOptions = {}) {
   region = null
   setActive(null)
   const viewer = findViewer(lastPage)
-  if (!viewer) return
+  if (!viewer) return overscan(document.querySelector('.pdfViewer')?.parentElement, false)
   const moved = moveTo(lastPage, fitSize(viewer.page, viewer.container).width, 0.5, 0.5, animate)
   const id = run
   await moved
-  if (id === run && !active) { // nothing took over meanwhile
-    overscan(viewer.container, false)
-    centre(viewer.page, viewer.container, 0.5, 0.5)
-  }
+  if (active) return // another zoom took over meanwhile and owns the padding
+  overscan(viewer.container, false) // also when the user wheeled or dragged during the move: no zoom, no padding
+  if (id === run) centre(viewer.page, viewer.container, 0.5, 0.5)
 }
 
 /** Clicking the active region again goes back to the whole sheet. */

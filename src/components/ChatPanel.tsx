@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { pickNodeColor } from '../lib/annotationFromNode'
-import { pulseZoomBox } from '../lib/drawingFocus'
-import type { HarnessBox } from '../lib/harnessApi'
+import type { ZoomRegion } from '../lib/viewportZoom'
 import { worksheetNodeId } from '../lib/hazopApi'
 import { DENIED, useRole } from '../lib/role'
 import Spinner from '../design/Spinner'
 import Icon from './Icon'
+import ReasoningCard, { type ReasoningRun } from './ReasoningCard'
 import './ChatPanel.css'
 
 export interface BBox {
@@ -151,10 +151,8 @@ export type ReviewedNode = ProposedNode & { status: NodeStatus; colorIndex: numb
 
 export type ChatMessage =
   | { id: string; role: 'user' | 'assistant'; kind: 'text'; text: string; /** Set for a worksheet comment: shown as this line, the full text folded under it. */ display?: string; /** A button under the message (admins only). */ action?: { label: string; onClick: () => void }; /** error: an alert with an icon; detail is the raw message, folded under `text`. */ tone?: 'error'; detail?: string }
-  /** One per harness run: a numbered list of the agent's headings (text folded under each); `summary` replaces the latest heading once `done`. */
-  | { id: string; role: 'assistant'; kind: 'thinking'; steps: { id: string; n: number; heading: string; text: string }[]; done: boolean; summary?: string }
-  /** One per harness run and region, updated in place as more zooms of that region arrive (`region` null: the drawing as a whole). */
-  | { id: string; role: 'assistant'; kind: 'zoom'; runId: string; region: string | null; zooms: { id: string; box: HarnessBox; dpi: number | null; image: string | null; label: string }[] }
+  /** One card per harness run: its steps and zoom points in order (see ReasoningCard). */
+  | ({ id: string; role: 'assistant'; kind: 'reasoning' } & ReasoningRun)
   | { id: string; role: 'assistant'; kind: 'nodes'; nodes: ReviewedNode[] }
 
 export interface ChatPanelProps {
@@ -163,6 +161,10 @@ export interface ChatPanelProps {
   /** One status line under the messages (a spinner and these words). */
   status?: string | null
   onSend: (message: string) => void
+  /** Stop button of a running harness run's card (admins only). */
+  onStopRun: (runId: string) => void
+  /** A zoom point chip was clicked. */
+  onZoomPoint: (zoom: ZoomRegion) => void
   onNodeStatusChange: (messageId: string, nodeIndex: number, node: ReviewedNode, status: NodeStatus) => void
   collapsed: boolean
   onToggleCollapsed: () => void
@@ -339,6 +341,8 @@ export default function ChatPanel({
   isSending,
   status = null,
   onSend,
+  onStopRun,
+  onZoomPoint,
   onNodeStatusChange,
   collapsed,
   onToggleCollapsed,
@@ -372,7 +376,7 @@ export default function ChatPanel({
     }
   }, [chatHidden, collapsed])
   useEffect(() => {
-    // Your own new message always comes into view, even after scrolling up to read an opened heading (its "Thinking…" bubble lands in the same render, so the last message isn't yours).
+    // Your own new message always comes into view, even after scrolling up to read an opened heading (its reasoning card lands in the same render, so the last message isn't yours).
     const mine = messages.findLast((m) => m.role === 'user')?.id
     const sentNow = mine !== lastUserId.current
     lastUserId.current = mine
@@ -428,39 +432,7 @@ export default function ChatPanel({
               </div>
             )
           }
-          if (m.kind === 'thinking') {
-            const latest = m.steps[m.steps.length - 1]?.heading
-            return (
-              <details key={m.id} className="chat-thinking">
-                <summary>
-                  {!m.done && <span className="chat-thinking-dot" aria-hidden="true" />}
-                  <span>{m.done ? m.summary : latest ? `Thinking · ${latest}` : 'Starting the harness run…'}</span>
-                </summary>
-                <ol>
-                  {m.steps.map((step) => (
-                    <li key={step.id}>
-                      <details>
-                        <summary>{`${step.n}. ${step.heading}`}</summary>
-                        <p>{step.text}</p>
-                      </details>
-                    </li>
-                  ))}
-                </ol>
-              </details>
-            )
-          }
-          if (m.kind === 'zoom') {
-            return (
-              <div key={m.id} className="chat-bubble chat-bubble-assistant chat-zoom">
-                <strong>{`Zoomed into ${m.region ?? 'the drawing'}`}</strong>
-                {m.zooms.map((z) => (
-                  <div key={z.id} className="chat-zoom-entry">
-                    <button type="button" className="ds-btn" onClick={() => pulseZoomBox(z.box, z.label)}>{`Zoom in: ${z.label}`}</button>
-                  </div>
-                ))}
-              </div>
-            )
-          }
+          if (m.kind === 'reasoning') return <ReasoningCard key={m.id} run={m} isAdmin={isAdmin} onStop={onStopRun} onZoom={onZoomPoint} />
           return (
             <div key={m.id} role={m.tone === 'error' ? 'alert' : undefined} className={`chat-bubble chat-bubble-${m.role}${m.tone === 'error' ? ' chat-bubble-error' : ''}${m.display ? ' chat-bubble-folded' : ''}`}>
               {m.display ? (

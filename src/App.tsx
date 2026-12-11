@@ -28,11 +28,13 @@ import { formatValidation, runPipeline } from './lib/runPipeline'
 import { openSavedDrawing, type SavedDrawing, type SavedNodes } from './lib/libraryApi'
 import { describeTool, getChatHistory, sendChat } from './lib/chatApi'
 import { DENIED, useRole } from './lib/role'
-import { getHarnessRun, matchJobs, runHarness } from './lib/harnessApi'
+import { cancelHarnessRun, getHarnessRun, getHarnessTrace, matchJobs, runHarness } from './lib/harnessApi'
+import { clearZoom, getActiveZoom, onUserNavigate, subscribeZoom, toggleZoom, zoomToRegion, type ZoomRegion } from './lib/viewportZoom'
+import { addReasoningItem, toReasoningItem, zoomKey, type ReasoningItem } from './components/ReasoningCard'
 import { addComment, confirmSavedAnswer, decideCard, estimate, getEntities, getReview, isSendableReviewItem, putAnswer, sendBatch, type AnswerScope, type Box, type ChangeLine, type Entity, type FocusItem, type NodeDrawingPreview, type ReviewState } from './lib/reviewApi'
 import { drawNodeRoutePreview, hideOriginalNodeRoutes } from './lib/drawNodeRoutePreview'
 import { entitiesInRect } from './lib/selection'
-import { clearFocus, droppedNote, flashNode, formatElapsed, markZoom, pulseZoomBox, recall, remember, reviewOutcomeCounts, setFocusOverlayCleanup, zoomViewerTo } from './lib/drawingFocus'
+import { clearFocus, droppedNote, flashNode, markZoom, recall, remember, reviewOutcomeCounts, setFocusOverlayCleanup, zoomViewerTo } from './lib/drawingFocus'
 
 // Room taken by PdfAnnotator's own header controls left of our toolbar.
 const TOOLBAR_LEADING_PX = 120
@@ -296,10 +298,12 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     restoreHarnessJob: (pdfId: string, isCancelled: () => boolean) => Promise<string>
     reattachHarness: (pdfId: string, isCancelled: () => boolean, busy: { on: boolean }) => Promise<void>
     matchSavedJob: (pdfId: string, openId: string, name: string, data: ArrayBuffer, isCancelled: () => boolean) => Promise<boolean>
-  }>({ restoreHarnessJob: async (id) => id, reattachHarness: async () => {}, matchSavedJob: async () => false })
+    followTrace: (runId: string, isCancelled: () => boolean) => Promise<void>
+  }>({ restoreHarnessJob: async (id) => id, reattachHarness: async () => {}, matchSavedJob: async () => false, followTrace: async () => {} })
   /** The saved-job check of the open file, while it is out: true when it opened a saved run. A paid run waits for it. */
   const pendingMatchRef = useRef<Promise<boolean> | null>(null)
   const [checkingRun, setCheckingRun] = useState(false) // a run is waiting for the saved-job check
+  const [loadingTrace, setLoadingTrace] = useState(false) // a run's reasoning card is being fetched
   const [opening, setOpening] = useState(false) // the open file's chat, counts and study package are still loading
   const [reviewTried, setReviewTried] = useState<string | null>(null) // the job whose review load has finished, either way
   const [exportError, setExportError] = useState<string | null>(null) // why Export PDF failed, shown as a toast until dismissed
@@ -325,7 +329,8 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     setPlant3dOpen(false)
     setNodes3dOpen(false)
     setManualItem(null) // comment and item ids repeat from job to job
-    setMessages((prev) => prev.filter((m) => !(m.kind === 'text' && m.action) && m.kind !== 'zoom')) // "Run Workflow instead" and zoom crops belong to the drawing they were made for
+    setMessages((prev) => prev.filter((m) => !(m.kind === 'text' && m.action) && m.kind !== 'reasoning')) // "Run Workflow instead" and the reasoning card belong to the drawing they were made for
+    void clearZoom() // the viewer keeps its zoom across drawings otherwise
   }, [])
 
   // The portal's breadcrumb asks for the upload page, same as the toolbar's "new file".
@@ -375,6 +380,8 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
       if (cancelled) return
       setStudyId(id)
       if (!fromLibrary) void openedRef.current.reattachHarness(pdfId, () => cancelled, reattach)
+      const traceRun = recall(`harnessTrace:${pdfId}`) // the last run of this file: its reasoning card comes back (from Recent only when it is that run's job)
+      if (traceRun && (!fromLibrary || recall(`harnessTraceJob:${pdfId}`) === id)) void openedRef.current.followTrace(traceRun, () => cancelled)
       try {
         const turns = await getChatHistory(id)
         if (cancelled) return
@@ -447,6 +454,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
   // out one hand-drawn shape (the selection rectangle).
   const syncCanvas = useCallback((dropId?: string) => {
     clearFocus()
+    void clearZoom({ animate: false }) // the remount below resets the viewer: a label for a zoom that is gone would lie
     const annotations = annotatorReadyRef.current
       ? annotatorApiRef.current?.getAnnotations() ?? humanAnnotations.current
       : humanAnnotations.current
@@ -460,8 +468,11 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     setAnnotatorKey((k) => k + 1)
   }, [findKeyForAnnotationId])
 
-  const toggleDrawingNodes = () => {
+  const toggleDrawingNodes = async () => {
     if (!annotatorReadyRef.current) return
+    // The zoom's padding and scale are not the user's view: drop them before reading the scroll and scale to restore.
+    if (getActiveZoom()) await clearZoom({ animate: false })
+    if (!annotatorReadyRef.current) return // a second click got in while the zoom was being cleared
     const viewer = drawingStage.current?.querySelector<HTMLElement>('.pdfViewer')
     const scroller = viewer?.parentElement
     if (viewer && scroller) {
@@ -830,6 +841,8 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     const pdfId = pdfIdRef.current
     if (pdfId) {
       remember(`harnessJob:${pdfId}`, null)
+      remember(`harnessTrace:${pdfId}`, null)
+      remember(`harnessTraceJob:${pdfId}`, null)
       remember(`workflowChosen:${pdfId}`, '1') // reopening must not swap in the saved harness job again (see matchSavedJob)
       setStudyId(pdfId)
     }
@@ -853,6 +866,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     async (pdfId: string, jobId: string, message: string, isCancelled: () => boolean = () => false) => {
       remember(`harnessRun:${pdfId}`, null) // keys are per PDF, so these hold even when another PDF is open
       remember(`harnessJob:${pdfId}`, jobId)
+      remember(`harnessTraceJob:${pdfId}`, jobId) // the job of the run in harnessTrace (a later run overwrites the trace id, not the job)
       remember(`workflowChosen:${pdfId}`, null)
       if (isCancelled()) return
       workflowRunsRef.current++ // a saved-job match still in flight must not paint over this newer job
@@ -865,6 +879,79 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     },
     [addAssistantText, paintHarnessJob],
   )
+
+  // Follow mode: the viewer goes to each new zoom of a live run until the user zooms, pans, clicks a chip or presses Fit sheet / Esc.
+  const followRef = useRef(false)
+  useEffect(() => {
+    const stop = () => { followRef.current = false }
+    let zoomed = getActiveZoom() !== null
+    const off = subscribeZoom(() => { // the zoom went away without us: Fit sheet or Esc
+      const now = getActiveZoom() !== null
+      if (zoomed && !now) stop()
+      zoomed = now
+    })
+    const offNavigate = onUserNavigate(stop)
+    return () => { off(); offNavigate() }
+  }, [])
+  /** When a run ends, fit the page again if the viewer was still following it. */
+  const endFollow = useCallback(() => { if (followRef.current && getActiveZoom()) void clearZoom() }, [])
+  const handleZoomPoint = useCallback((zoom: ZoomRegion) => {
+    followRef.current = false
+    void toggleZoom({ id: zoom.id, label: zoom.label, page: zoom.page, bbox: zoom.bbox })
+  }, [])
+
+  // The card of a recorded run, rebuilt from its trace; polled while it is still running.
+  const followTrace = useCallback(async (runId: string, isCancelled: () => boolean, messageId = `reasoning-${runId}`) => {
+    const status = { running: 'running', done: 'done', cancelled: 'stopped', failed: 'failed' } as const
+    let first = true
+    let failures = 0
+    let over = false // the run has ended: the next failure is the last
+    setLoadingTrace(true)
+    try {
+      for (;;) {
+        try {
+          const trace = await getHarnessTrace(runId)
+          if (isCancelled()) return
+          failures = 0
+          const run = {
+            runId,
+            items: trace.events.reduce<ReasoningItem[]>((items, e) => addReasoningItem(items, toReasoningItem(e)), []),
+            status: status[trace.status],
+            answer: trace.answer,
+            elapsedS: trace.elapsedS,
+            costUsd: trace.costUsd,
+          }
+          setMessages((prev) => prev.some((m) => m.id === messageId)
+            ? prev.map((m) => (m.id === messageId && m.kind === 'reasoning' ? { ...m, ...run } : m))
+            : [...prev, { id: messageId, role: 'assistant', kind: 'reasoning', ...run }])
+          if (first) setLoadingTrace(false)
+          first = false
+          if (trace.status !== 'running') return endFollow()
+        } catch (err) {
+          // /trace is 404 until the run has written its first event, and networks blip: "not yet" while the run goes on.
+          console.warn('[pid-viewer] could not load the reasoning of the run (yet)', err)
+          if (isCancelled()) return
+          const ran = await getHarnessRun(runId).catch(() => null)
+          if (isCancelled()) return
+          if (ran && ran.status !== 'running') {
+            if (over) { // the run is over and still no trace: end the card the stream left open
+              setMessages((prev) => prev.map((m) => (m.id === messageId && m.kind === 'reasoning' ? { ...m, status: status[ran.status], elapsedS: ran.elapsedS, costUsd: ran.costUsd } : m)))
+              return endFollow()
+            }
+            over = true
+          }
+          failures++
+        }
+        await new Promise((r) => setTimeout(r, failures ? Math.min(3000 * failures, 10_000) : 3000))
+        if (isCancelled()) return
+      }
+    } finally {
+      if (first) setLoadingTrace(false)
+    }
+  }, [endFollow])
+  const stopRun = useCallback((runId: string) => {
+    cancelHarnessRun(runId).catch((err: Error) => addAssistantError(`Couldn't stop the harness run: ${err.message}`))
+  }, [addAssistantError])
 
   const handleRunHarness = useCallback(async () => {
     if (!pdfData || isBusy) return
@@ -883,39 +970,40 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     const gone = () => pdfSessionRef.current !== session // another file was opened: the run goes on, just don't paint it
     const pdfId = await studyIdFor(fileName, pdfData)
     remember(`workflowChosen:${pdfId}`, null)
-    const thinkingId = makeMessageId() // one block for the whole run, updated in place
-    const setThinking = (update: (m: Extract<ChatMessage, { kind: 'thinking' }>) => Partial<Extract<ChatMessage, { kind: 'thinking' }>>) =>
-      setMessages((prev) => prev.map((m) => (m.id === thinkingId && m.kind === 'thinking' ? { ...m, ...update(m) } : m)))
-    setMessages((prev) => [...prev, { id: thinkingId, role: 'assistant', kind: 'thinking', steps: [], done: false }])
-    let steps = 0 // progress events: the summary's count
-    let headings = 0 // numbers the accordion's headings
-    let runId = ''
+    const reasoningId = makeMessageId() // one card for the whole run, updated in place
+    const setReasoning = (update: (m: Extract<ChatMessage, { kind: 'reasoning' }>) => Partial<Extract<ChatMessage, { kind: 'reasoning' }>>) =>
+      setMessages((prev) => prev.map((m) => (m.id === reasoningId && m.kind === 'reasoning' ? { ...m, ...update(m) } : m)))
+    followRef.current = true
+    setMessages((prev) => [...prev, { id: reasoningId, role: 'assistant', kind: 'reasoning', runId: '', items: [], status: 'running' }])
     let last = { elapsedS: 0, costUsd: 0 }
+    let answer = ''
     let ended = false
     let failed = false
+    let stopped = false
+    let startedRun = '' // zoom ids repeat from run to run: the run id qualifies them
+    let traced = false // the stream dropped: the trace poll owns the card's end state
     try {
       await runHarness(pdfData.slice(0), fileName, (event) => {
         if (event.type === 'started') {
-          runId = event.runId
+          startedRun = event.runId
           remember(`harnessRun:${pdfId}`, event.runId)
+          remember(`harnessTraceJob:${pdfId}`, null) // this run has no job yet
+          remember(`harnessTrace:${pdfId}`, event.runId) // kept after the run ends: reopening the file brings its card back
+          setReasoning(() => ({ runId: event.runId }))
         } else if (event.type === 'progress') {
-          steps++ // only counted: the agent's own headings (step events) are what the accordion lists
           last = { elapsedS: event.elapsedS, costUsd: event.costUsd }
-        } else if (event.type === 'step') {
+        } else if (event.type === 'step' || event.type === 'zoom') {
           if (gone()) return
-          const n = ++headings
-          setThinking((m) => ({ steps: [...m.steps, { id: event.id, n, heading: event.heading, text: event.text }].slice(-300) }))
-        } else if (event.type === 'zoom') {
-          if (gone()) return
-          pulseZoomBox(event.box, event.label, true) // the agent looked here: show it on the drawing, then back out
-          const zoom = { id: event.id, box: event.box, dpi: event.dpi, image: event.image, label: event.label }
-          const same = (m: ChatMessage) => m.kind === 'zoom' && m.runId === runId && m.region === event.region
-          setMessages((prev) => prev.some(same)
-            ? prev.map((m) => (m.kind === 'zoom' && same(m) ? { ...m, zooms: [...m.zooms.filter((z) => z.id !== zoom.id), zoom] } : m))
-            : [...prev, { id: makeMessageId(), role: 'assistant', kind: 'zoom', runId, region: event.region, zooms: [zoom] }])
+          const item = toReasoningItem(event)
+          setReasoning((m) => ({ items: addReasoningItem(m.items, item) }))
+          if (event.type === 'zoom' && followRef.current) void zoomToRegion({ id: zoomKey(startedRun, event.id), label: event.label, page: event.page, bbox: event.bbox })
         } else if (event.type === 'result') {
           ended = true
+          answer = event.answer ?? ''
           void harnessEnded(pdfId, event.jobId, event.message, gone)
+        } else if (event.type === 'cancelled') {
+          ended = stopped = true
+          remember(`harnessRun:${pdfId}`, null)
         } else if (event.type === 'error') {
           ended = true
           remember(`harnessRun:${pdfId}`, null)
@@ -927,10 +1015,14 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
         }
       })
       if (!ended && !gone()) {
-        if (!recall(`harnessRun:${pdfId}`)) // the stream dropped before `started`: there is no run id to poll
+        const runId = recall(`harnessRun:${pdfId}`)
+        if (!runId) { // the stream dropped before `started`: there is no run id to poll
+          failed = true
           addAssistantError('Lost the connection before the harness run reported in, so it can not be followed from here. It may still be running on the server: check the agent server, and wait before starting another run (a second run is paid again).')
-        else {
+        } else {
           addAssistantText('Lost the harness progress stream. Checking on the run…')
+          traced = true
+          void followTrace(runId, gone, reasoningId)
           await openedRef.current.reattachHarness(pdfId, gone, { on: false }) // via the ref: reattachHarness is defined below
         }
       }
@@ -941,10 +1033,13 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
         addAssistantError(status ? `The harness didn't start: ${(err as Error).message}` : `The harness isn't reachable: ${(err as Error).message}`)
       }
     } finally {
-      setThinking(() => ({ done: true, summary: `${failed ? 'Stopped after' : 'Worked for'} ${formatElapsed(last.elapsedS)}, $${last.costUsd.toFixed(2)} · ${steps} step${steps === 1 ? '' : 's'}` }))
+      if (!traced) {
+        setReasoning(() => ({ status: failed ? 'failed' : stopped ? 'stopped' : 'done', answer, elapsedS: last.elapsedS, costUsd: last.costUsd }))
+        if (!gone()) endFollow()
+      }
       if (!gone()) setIsBusy(false) // a newer drawing owns the busy flag now
     }
-  }, [pdfData, fileName, isBusy, addAssistantText, addAssistantError, harnessEnded])
+  }, [pdfData, fileName, isBusy, addAssistantText, addAssistantError, harnessEnded, followTrace, endFollow])
 
   const onRun = mode === 'harness' ? handleRunHarness : runWorkflow
 
@@ -1013,7 +1108,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
         if (run.status === 'done' && run.jobId) await harnessEnded(pdfId, run.jobId, run.message, isCancelled)
         else {
           remember(`harnessRun:${pdfId}`, null)
-          addAssistantText(run.message)
+          if (run.status !== 'cancelled') addAssistantText(run.message) // the card says Stopped
         }
       } catch (err) {
         addAssistantText(`Couldn't check the earlier harness run: ${(err as Error).message}`)
@@ -1025,8 +1120,9 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     [addAssistantText, harnessEnded],
   )
   useEffect(() => {
-    openedRef.current = { restoreHarnessJob, reattachHarness, matchSavedJob }
-  }, [restoreHarnessJob, reattachHarness, matchSavedJob])
+    // A page that has just opened shows its run's card without following it.
+    openedRef.current = { restoreHarnessJob, reattachHarness, matchSavedJob, followTrace: (runId, isCancelled) => { followRef.current = false; return followTrace(runId, isCancelled) } }
+  }, [restoreHarnessJob, reattachHarness, matchSavedJob, followTrace])
 
   // The open-questions review of a harness job. Tagged with its job so a
   // review still showing from the last job is never taken for this one's.
@@ -1596,9 +1692,11 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
         onToggleCollapsed={() => setChatCollapsed((c) => !c)}
         messages={messages}
         isSending={isBusy}
-        status={checkingRun ? 'Checking whether this file already has a run…' : opening ? 'Opening this drawing…' : null}
+        status={checkingRun ? 'Checking whether this file already has a run…' : opening ? 'Opening this drawing…' : loadingTrace ? 'Loading…' : null}
         reviewLoading={reviewLoading}
         onSendMessage={handleSend}
+        onStopRun={stopRun}
+        onZoomPoint={handleZoomPoint}
         onNodeStatusChange={handleNodeStatusChange}
         onOpenWorksheet={openWorksheet}
         worksheetCounts={worksheetCounts}

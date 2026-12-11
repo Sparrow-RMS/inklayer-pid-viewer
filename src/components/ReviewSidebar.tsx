@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { DENIED, useRole } from '../lib/role'
 import Spinner from '../design/Spinner'
 import { isSendableReviewItem, type Box, type Entity, type FocusDrawing, type ReviewItem, type ReviewState } from '../lib/reviewApi'
+import type { ZoomRegion } from '../lib/viewportZoom'
 import ChatPanel, { type ChatMessage, type NodeStatus, type ReviewedNode } from './ChatPanel'
 import ChangesTab from './ChangesTab'
 import Icon from './Icon'
@@ -35,6 +36,8 @@ export interface ReviewSidebarProps {
   /** The review of this job is still loading. */
   reviewLoading: boolean
   onSendMessage: (message: string) => void
+  onStopRun: (runId: string) => void
+  onZoomPoint: (zoom: ZoomRegion) => void
   onNodeStatusChange: (messageId: string, nodeIndex: number, node: ReviewedNode, status: NodeStatus) => void
   onOpenWorksheet: (node: ReviewedNode) => void
   worksheetCounts: Record<string, number>
@@ -131,6 +134,8 @@ export default function ReviewSidebar(props: ReviewSidebarProps) {
       isSending={props.isSending}
       status={props.status}
       onSend={props.onSendMessage}
+      onStopRun={props.onStopRun}
+      onZoomPoint={props.onZoomPoint}
       onNodeStatusChange={props.onNodeStatusChange}
       collapsed={props.collapsed}
       onToggleCollapsed={props.onToggleCollapsed}

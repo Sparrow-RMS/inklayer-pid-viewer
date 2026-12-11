@@ -102,3 +102,29 @@ test('reduced motion: the zoom lands at once, no animation', async ({ page }) =>
   expect(widths.end).toBeGreaterThan(widths.start * 1.2)
   await expectFilled(page, r)
 })
+
+const padding = (page: import('@playwright/test').Page) => page.evaluate(() => { const v = document.querySelector<HTMLElement>('.pdfViewer')!; return [v.style.padding, v.style.width] })
+
+test('a wheel during the way back to the fitted page still takes the zoom padding off', async ({ page }) => {
+  await zoomTo(page, REGIONS[1])
+  expect((await padding(page))[0]).not.toBe('')
+  await page.evaluate(async () => {
+    const back = window.__pidZoom.clearZoom() // animated: it takes 450 ms
+    document.querySelector('.pdfViewer')!.parentElement!.dispatchEvent(new WheelEvent('wheel', { deltaY: 10, bubbles: true })) // the user takes over
+    await back
+  })
+  await expect(label(page)).toHaveCount(0)
+  expect(await padding(page)).toEqual(['', ''])
+})
+
+test('Nodes toggled while zoomed leaves the fitted page where it was, not half a view off', async ({ page }) => {
+  const dock = page.getByRole('toolbar', { name: 'Drawing tools' })
+  await zoomTo(page, REGIONS[1])
+  await page.evaluate(() => window.__pidZoom.clearZoom())
+  await expect.poll(async () => (await padding(page))[0]).toBe('')
+  const fitted = (await geometry(page)).page
+  await zoomTo(page, REGIONS[1])
+  await dock.getByRole('button', { name: 'Nodes' }).click()
+  await expect(dock.getByRole('button', { name: 'Nodes' })).toBeEnabled() // the drawing is rebuilt and ready again
+  await expect.poll(async () => { const g = (await geometry(page).catch(() => null))?.page; return g ? Math.max(Math.abs(g.x - fitted.x), Math.abs(g.y - fitted.y), Math.abs(g.w - fitted.w)) : 1e9 }, { timeout: 10_000 }).toBeLessThan(25)
+})

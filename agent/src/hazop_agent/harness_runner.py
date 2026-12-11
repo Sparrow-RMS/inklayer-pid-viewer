@@ -276,7 +276,7 @@ async def _watch(st, proc):
     finally:
         try:
             if proc.returncode is None:
-                _kill_tree(proc)
+                await asyncio.to_thread(_kill_tree, proc)  # taskkill blocks: not on the event loop
             if st['status'] == 'running':  # cancelled mid-run
                 st.update(status='failed', message=INTERRUPTED)
             _save(st)
@@ -324,9 +324,11 @@ async def run(request: Request, fileName: str = Query('document.pdf')):
         _save(st)
         task = asyncio.create_task(_watch(st, proc))  # from here the watcher releases the lock
     except BaseException as err:
-        if proc and proc.returncode is None:
-            _kill_tree(proc)
-        RUN_LOCK.release()
+        try:
+            if proc and proc.returncode is None:
+                await asyncio.to_thread(_kill_tree, proc)
+        finally:
+            RUN_LOCK.release()
         if isinstance(err, (OSError, ValueError)):  # e.g. the command does not exist: the viewer offers the workflow
             return StreamingResponse(iter([_line({'type': 'started', 'runId': ''}),
                                            _line({'type': 'error', 'message': f'could not start the harness: {err}', 'offerWorkflow': True})]),
@@ -415,7 +417,7 @@ async def cancel(run_id: str):
     if st['status'] != 'running' or not proc or proc.returncode is not None:  # finished, cancelled, or already exiting
         return {'status': st['status']}
     st['cancelRequested'] = True
-    _kill_tree(proc)
+    await asyncio.to_thread(_kill_tree, proc)
     for _ in range(100):  # the watcher flushes the last events and sets the status
         if st['status'] != 'running':
             break

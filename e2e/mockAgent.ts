@@ -65,6 +65,12 @@ export async function mockAgent(page: Page, role: Role, threads: MockThread[] = 
   let seq = 0
   const review = { questions: [hQuestion], items: [{ ...hItem, status: itemStatus }], batches: [] as unknown[], cards: [{ ...hCard, status: cardStatus }], log: [], effectiveNodes: HNODES, nodeIds: {}, openCount: 1, answeredCount: 0, recordedCount: 0 }
   const invitations: { id: string; email: string; role: string; expiresAt: string; createdAt: string }[] = []
+  // The run's end, read from the scripted events (none of result, error, cancelled: still running) unless Stop was clicked.
+  const stopped = { on: false }
+  const runStatus = (): 'running' | 'done' | 'failed' | 'cancelled' => { // the server's words (harness_runner.py)
+    const types = (harnessEvents ?? []).map((e) => (e as { type: string }).type)
+    return types.includes('result') ? 'done' : types.includes('error') ? 'failed' : types.includes('cancelled') || stopped.on ? 'cancelled' : harnessEvents ? 'running' : 'done'
+  }
   await page.route('**/agent/**', (route) => {
     const request = route.request()
     const path = new URL(request.url()).pathname
@@ -109,8 +115,16 @@ export async function mockAgent(page: Page, role: Role, threads: MockThread[] = 
       return route.fulfill({ status: 200, contentType: 'application/x-ndjson', body: body.map((e) => JSON.stringify(e)).join('\n') + '\n' })
     }
     if (/^\/agent\/harness\/runs\/[^/]+\/files\/[\w.-]+\.png$/.test(path)) return route.fulfill({ status: 200, contentType: 'image/png', body: PIXEL })
-    if (/^\/agent\/harness\/runs\/[^/]+\/trace$/.test(path)) return json(route, { events: (harnessEvents ?? []).filter((e) => ['step', 'zoom'].includes((e as { type: string }).type)) })
-    if (path.startsWith('/agent/harness/runs/')) return json(route, { runId: 'run-1', status: harnessEvents && !harnessEvents.some((e) => ['result', 'error'].includes((e as { type: string }).type)) ? 'running' : 'done', startedAt: '2026-01-01T00:00:00Z', elapsedS: 1, costUsd: 0, message: 'Harness complete', jobId: HJOB })
+    if (/^\/agent\/harness\/runs\/[^/]+\/trace$/.test(path)) {
+      const events = (harnessEvents ?? []) as { type: string; answer?: string; elapsedS?: number; costUsd?: number }[]
+      const progress = events.filter((e) => e.type === 'progress').pop()
+      return json(route, { events: events.filter((e) => ['step', 'zoom'].includes(e.type)), status: runStatus(), answer: events.find((e) => e.type === 'result')?.answer ?? '', elapsedS: progress?.elapsedS ?? 0, costUsd: progress?.costUsd ?? 0 })
+    }
+    if (/^\/agent\/harness\/runs\/[^/]+\/cancel$/.test(path) && request.method() === 'POST') {
+      stopped.on = true
+      return json(route, { status: 'cancelled' })
+    }
+    if (path.startsWith('/agent/harness/runs/')) return json(route, { runId: 'run-1', status: runStatus(), startedAt: '2026-01-01T00:00:00Z', elapsedS: 1, costUsd: 0, message: { cancelled: 'cancelled', failed: 'the harness exited with code 1' }[runStatus() as string] ?? 'Harness complete', jobId: HJOB })
     if (harness && path.startsWith(`/agent/jobs/${HJOB}/`)) {
       const rest = path.slice(`/agent/jobs/${HJOB}`.length)
       const card = rest.match(/^\/review\/cards\/c1\/(accept|reject|undo|preview)$/)

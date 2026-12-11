@@ -8,6 +8,8 @@ export type HarnessBox = [number, number, number, number]
 export interface HarnessStep {
   type: 'step'
   id: string
+  /** Position in the run's timeline, shared by steps and zooms. */
+  order: number
   heading: string
   text: string
   source: 'reasoning' | 'text' | 'region'
@@ -21,7 +23,11 @@ export interface HarnessStep {
 export interface HarnessZoom {
   type: 'zoom'
   id: string
+  order: number
   box: HarnessBox
+  /** The same crop as [x, y, w, h] page fractions, with its 0-based page: what the viewer zooms to. */
+  bbox: HarnessBox
+  page: number
   dpi: number | null
   image: string | null
   label: string
@@ -35,14 +41,16 @@ export type HarnessEvent =
   | { type: 'progress'; message: string; elapsedS: number; costUsd: number }
   | HarnessStep
   | HarnessZoom
-  | { type: 'result'; jobId: string; message: string }
+  | { type: 'result'; jobId: string; message: string; /** The agent's final message. */ answer?: string }
+  /** The run was stopped (POST /harness/runs/{id}/cancel): the last event of the stream. */
+  | { type: 'cancelled'; runId: string }
   /** offerWorkflow: the viewer may offer the normal pipeline instead. */
   | { type: 'error'; message: string; offerWorkflow: boolean }
 
 /** The saved status (`_public` in harness_runner.py). */
 export interface HarnessRun {
   runId: string
-  status: 'running' | 'done' | 'failed'
+  status: 'running' | 'done' | 'failed' | 'cancelled'
   startedAt: string
   elapsedS: number
   costUsd: number
@@ -84,9 +92,26 @@ export async function getHarnessRun(runId: string): Promise<HarnessRun> {
 }
 
 /** The run's recorded steps and zooms again (`GET /harness/runs/{id}/trace`), for rebuilding a view after a reload. */
-export async function getHarnessTrace(runId: string): Promise<{ events: (HarnessStep | HarnessZoom)[] }> {
+export interface HarnessTrace {
+  events: (HarnessStep | HarnessZoom)[]
+  status: 'running' | 'done' | 'failed' | 'cancelled'
+  answer: string
+  elapsedS: number
+  costUsd: number
+}
+export async function getHarnessTrace(runId: string): Promise<HarnessTrace> {
   const response = await agentFetch(`${AGENT_URL}/harness/runs/${encodeURIComponent(runId)}/trace`)
   if (!response.ok) throw new Error(`Harness trace request failed (${response.status})`)
+  return await response.json()
+}
+
+/** Stops a running harness run (admin only); the run keeps its trace. */
+export async function cancelHarnessRun(runId: string): Promise<{ status: string }> {
+  const response = await agentFetch(`${AGENT_URL}/harness/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' })
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    throw new Error(body?.detail || `Stopping the harness run failed (${response.status})`)
+  }
   return await response.json()
 }
 
