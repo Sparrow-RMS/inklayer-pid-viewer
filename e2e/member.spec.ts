@@ -10,7 +10,7 @@ test('member: admin-only controls are disabled, worksheet stays editable, no tea
   await expect(page.getByRole('button', { name: 'Replace with new draft' })).toBeDisabled()
   await expect(page.getByRole('button', { name: 'Add deviation' })).toBeVisible()
   await expect(page.getByTitle('Click to edit').first()).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Export CSV' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Export Excel' })).toBeEnabled()
 
   await page.getByRole('button', { name: 'Close worksheet' }).click()
   await page.getByRole('button', { name: /^Team/ }).click()

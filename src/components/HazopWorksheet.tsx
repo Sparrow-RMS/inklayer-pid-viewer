@@ -16,7 +16,6 @@ import {
   riskOf,
   updateItem,
   worksheetNodeId,
-  worksheetToCsv,
   downloadWorksheetXlsx,
   type Cause,
   type Consequence,
@@ -27,6 +26,7 @@ import {
 import { DENIED, useRole } from '../lib/role'
 import type { ReviewedNode } from './ChatPanel'
 import { CommentsLayer, Pins, useThreads } from './WorksheetComments'
+import RecommendationAdder, { type RecommendationSuggestion } from './RecommendationAdder'
 import './HazopWorksheet.css'
 
 export interface HazopWorksheetProps {
@@ -47,6 +47,10 @@ export interface HazopWorksheetProps {
   onSendToAgent?: (message: string, display: string) => void
   /** The chat is mid-run, so "Send to Sparrow" is off. */
   agentBusy?: boolean
+  /** The drawing's nodes, to show a node chip on each suggested recommendation. */
+  allNodes?: ReviewedNode[]
+  /** Scroll to this item (a data-anchor like "recommendations:id") and tint it; a new `seq` repeats it. */
+  focus?: { anchor: string; seq: number } | null
 }
 
 const ReadOnlyContext = createContext(false)
@@ -160,7 +164,7 @@ function layout(deviations: Deviation[]): Row[] {
   return rows
 }
 
-export default function HazopWorksheet({ node, studyId, rightOffset, onClose, onRowsChanged, packageMissing, onOpenPackage, readOnly = false, onSendToAgent, agentBusy }: HazopWorksheetProps) {
+export default function HazopWorksheet({ node, studyId, rightOffset, onClose, onRowsChanged, packageMissing, onOpenPackage, readOnly = false, onSendToAgent, agentBusy, allNodes = [], focus = null }: HazopWorksheetProps) {
   const { isAdmin } = useRole()
   const nodeId = worksheetNodeId(node)
   const [deviations, setDeviations] = useState<Deviation[]>([])
@@ -169,6 +173,9 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
   const [busy, setBusy] = useState(false)
   const [generating, setGenerating] = useState(false)
   const [generated, setGenerated] = useState<GenerateResult | null>(null)
+  // The consequence whose "+ recommendation" box is open, and the drawing's other recommendations it suggests from.
+  const [adding, setAdding] = useState<string | null>(null)
+  const [drawingDeviations, setDrawingDeviations] = useState<Deviation[] | null>(null)
 
   const hazop = node.shapeType === 'hazop' ? node.hazop : undefined
   const rows = useMemo(() => layout(deviations), [deviations])
@@ -212,16 +219,55 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
     }
   }, [studyId, nodeId, commit])
 
+  // Every recommendation of the drawing, fetched the first time a "+ recommendation" box opens.
+  useEffect(() => {
+    if (!adding || drawingDeviations || !studyId) return
+    getWorksheet(studyId).then(setDrawingDeviations, () => setDrawingDeviations([]))
+  }, [adding, drawingDeviations, studyId])
+  const suggestionPool = useMemo<RecommendationSuggestion[] | null>(() => {
+    if (!adding || !drawingDeviations) return null
+    const here = deviations.flatMap((d) => d.causes.flatMap((c) => c.consequences)).find((q) => q.id === adding)
+    const taken = new Set((here?.recommendations ?? []).map((r) => r.text.trim().toLowerCase()))
+    const seen = new Set<string>()
+    // This node from the live copy (it may have unsaved-to-the-list edits), the rest from the drawing.
+    return [...deviations, ...drawingDeviations.filter((d) => d.nodeId !== nodeId)].flatMap((d) =>
+      d.causes.flatMap((c) =>
+        c.consequences.flatMap((q) =>
+          q.recommendations.flatMap((r) => {
+            const key = r.text.trim().toLowerCase()
+            if (!key || taken.has(key) || seen.has(key)) return []
+            seen.add(key)
+            return [{ text: r.text.trim(), owner: r.owner, status: r.status, node: allNodes.find((n) => worksheetNodeId(n) === d.nodeId) }]
+          }),
+        ),
+      ),
+    )
+  }, [adding, drawingDeviations, deviations, nodeId, allNodes])
+
+  // "Show in worksheet": once the rows are in, scroll to the item and tint it for 3 s.
+  useEffect(() => {
+    if (!focus || loading) return
+    const el = document.querySelector<HTMLElement>(`.hazop-table [data-anchor="${CSS.escape(focus.anchor)}"]`)
+    if (!el) return
+    el.scrollIntoView({ block: 'center' })
+    el.classList.add('ws-focus')
+    const timer = setTimeout(() => el.classList.remove('ws-focus'), 3000)
+    return () => {
+      clearTimeout(timer)
+      el.classList.remove('ws-focus')
+    }
+  }, [focus, loading])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !(document.activeElement instanceof HTMLTextAreaElement)) onClose()
+      if (e.key === 'Escape' && !(document.activeElement instanceof HTMLTextAreaElement || document.activeElement instanceof HTMLInputElement)) onClose()
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [onClose])
 
   /** Runs a change; the server returns the refreshed deviation(s), which replace the local copy. */
-  const change = async (action: () => Promise<Deviation | Deviation[] | undefined>, removedDeviation?: string) => {
+  const change = async (action: () => Promise<Deviation | Deviation[] | undefined>, removedDeviation?: string): Promise<boolean> => {
     setBusy(true)
     try {
       const result = await action()
@@ -232,8 +278,10 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
         commit(known ? deviations.map((d) => (d.id === result.id ? result : d)) : [...deviations, result])
       }
       setError(null)
+      return true
     } catch (err) {
       setError((err as Error).message)
+      return false
     } finally {
       setBusy(false)
     }
@@ -276,15 +324,6 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
 
   const addDeviation = () =>
     change(async () => (await createDeviations(studyId!, nodeId, node.label, [{ parameter: 'Flow', guideword: 'NO/LESS', deviation: '', causes: [] }]))[0])
-
-  const exportCsv = () => {
-    const url = URL.createObjectURL(new Blob([worksheetToCsv(node.label, ordered(deviations))], { type: 'text/csv' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${studyId ?? 'drawing'}-${nodeId.replace(/[^a-z0-9-]+/gi, '_')}-hazop.csv`
-    a.click()
-    URL.revokeObjectURL(url)
-  }
 
   const consequences = deviations.flatMap((d) => d.causes.flatMap((c) => c.consequences))
   const openRecs = consequences.flatMap((q) => q.recommendations).filter((r) => r.status !== 'closed').length
@@ -352,11 +391,8 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
               Replace with new draft
             </button>
           )}
-          <button onClick={exportCsv} disabled={deviations.length === 0}>
-            Export CSV
-          </button>
           <button onClick={() => studyId && downloadWorksheetXlsx(studyId).catch((e) => setError(e.message))} disabled={!studyId} title="Every node of this drawing, one sheet each">
-            Export XLSX
+            Export Excel
           </button>
           <span className="hazop-summary">
             {deviations.length} deviations · {consequences.length} consequences · {openRecs} open recommendations · {highRisk} high risk
@@ -571,11 +607,21 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, on
                               </div>
                             </div>
                           ))}
-                          {!readOnly && (
-                            <button className="ws-add" onClick={() => change(() => addRecommendation(cons.id))} disabled={busy}>
-                              + recommendation
-                            </button>
-                          )}
+                          {!readOnly &&
+                            (adding === cons.id ? (
+                              <RecommendationAdder
+                                pool={suggestionPool}
+                                disabled={busy}
+                                onAddNew={(text) => change(() => addRecommendation(cons.id, text)).then((ok) => ok && setAdding(null))}
+                                // A copy is a new action for this consequence: the owner comes along, the status starts open.
+                                onCopy={(s) => change(() => addRecommendation(cons.id, s.text, s.owner)).then((ok) => ok && setAdding(null))}
+                                onCancel={() => setAdding(null)}
+                              />
+                            ) : (
+                              <button className="ws-add" onClick={() => setAdding(cons.id)} disabled={busy}>
+                                + recommendation
+                              </button>
+                            ))}
                         </>
                       )}
                     </td>

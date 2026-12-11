@@ -1,0 +1,72 @@
+import { expect, test } from '@playwright/test'
+import { mockAgent, signInAndOpenDrawing } from './mockAgent'
+
+test('recommendations modal: chips, cause, Show in worksheet scrolls and tints, then fades', async ({ page }) => {
+  await mockAgent(page, 'admin')
+  await signInAndOpenDrawing(page)
+  await page.getByRole('button', { name: 'Recommendations' }).click()
+  const modal = page.getByRole('dialog', { name: 'Recommendations' })
+  await expect(modal.getByText('N1', { exact: true })).toBeVisible()
+  await expect(modal.getByText('Check SIL')).toBeVisible()
+  await expect(modal.getByText('Valve closed')).toBeVisible()
+  await expect(modal.getByText('Nodes no longer on the drawing')).toBeVisible()
+  await expect(modal.getByText('Install high level trip')).toBeVisible()
+  await expect(modal.getByRole('button', { name: 'Show in worksheet' })).toHaveCount(1) // none for the orphan node
+  const group = modal.getByRole('button', { name: /N1/ })
+  await group.click() // fold the node's group
+  await expect(group).toHaveAttribute('aria-expanded', 'false')
+  await expect(modal.getByText('Check SIL')).toBeHidden()
+  await group.click()
+  await expect(modal.getByText('Check SIL')).toBeVisible()
+  await modal.getByRole('combobox').selectOption('closed')
+  await expect(modal.getByText('No recommendations match this filter.')).toBeVisible()
+  await modal.getByRole('combobox').selectOption('all')
+
+  await modal.getByRole('button', { name: 'Show in worksheet' }).click()
+  await expect(modal).toHaveCount(0)
+  const rec = page.locator('[data-anchor="recommendations:r1"]')
+  await expect(rec).toHaveClass(/ws-focus/)
+  await expect(rec).not.toHaveClass(/ws-focus/, { timeout: 5000 })
+})
+
+test('worksheet: typing a recommendation suggests similar ones from the drawing, Enter copies text and owner', async ({ page }) => {
+  await mockAgent(page, 'admin')
+  await signInAndOpenDrawing(page)
+  await page.getByRole('button', { name: /HAZOP worksheet/ }).first().click()
+  await page.getByRole('button', { name: '+ recommendation' }).click()
+  await page.getByLabel('New recommendation').fill('instal hgh level')
+  const option = page.getByRole('option', { name: /Install high level trip/ })
+  await expect(option).toBeVisible()
+  await page.getByLabel('New recommendation').press('ArrowDown')
+  await page.getByLabel('New recommendation').press('Enter')
+  await expect(page.getByText('Install high level trip')).toBeVisible()
+  await expect(page.getByText('Meera')).toBeVisible()
+  await expect(page.getByLabel('New recommendation')).toHaveCount(0)
+})
+
+test('worksheet: Esc closes only the new-recommendation box, and Add as new keeps what was typed', async ({ page }) => {
+  await mockAgent(page, 'admin')
+  await signInAndOpenDrawing(page)
+  await page.getByRole('button', { name: /HAZOP worksheet/ }).first().click()
+  await page.getByRole('button', { name: '+ recommendation' }).click()
+  await page.getByLabel('New recommendation').press('Escape')
+  await expect(page.getByLabel('New recommendation')).toHaveCount(0)
+  await expect(page.getByRole('dialog', { name: /HAZOP worksheet/ })).toBeVisible()
+  await page.getByRole('button', { name: '+ recommendation' }).click()
+  await page.getByLabel('New recommendation').fill('Brand new action')
+  await page.getByRole('button', { name: 'Add as new' }).click()
+  await expect(page.getByText('Brand new action')).toBeVisible()
+})
+
+test('dark mode: matched words in a suggestion keep a dark fill (not the light one that hid them)', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await mockAgent(page, 'admin')
+  await signInAndOpenDrawing(page)
+  await page.getByRole('button', { name: /HAZOP worksheet/ }).first().click()
+  await page.getByRole('button', { name: '+ recommendation' }).click()
+  await page.getByLabel('New recommendation').fill('level')
+  const mark = page.locator('.ws-adder mark').first()
+  await expect(mark).toBeVisible()
+  await expect(mark).toHaveCSS('background-color', 'rgb(58, 44, 16)')
+  await page.screenshot({ path: 'test-results/dark.png' })
+})
