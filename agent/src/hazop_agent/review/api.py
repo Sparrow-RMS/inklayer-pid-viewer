@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from ..auth import current_user, require
+from ..auth import require, signed_in
 from ..locks import job_lock
 from ..pipeline import edits, jobs, llm
 from ..pipeline.pdf import load_pdf, render_region
@@ -27,7 +27,7 @@ def _known(job: str):
         raise HTTPException(404, f'no job {job}')
 
 
-router = APIRouter(prefix='/agent/jobs', dependencies=[Depends(current_user), Depends(_known)])
+router = APIRouter(prefix='/agent/jobs', dependencies=[Depends(signed_in), Depends(_known)])
 MEMBER = Depends(require('admin', 'member'))
 ADMIN = Depends(require('admin'))
 _TASKS: dict[tuple, asyncio.Task] = {}  # running passes; a dropped client must not cancel them
