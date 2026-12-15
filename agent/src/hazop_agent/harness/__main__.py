@@ -5,7 +5,7 @@ the interlock table and the HAZOP node breakdown in one run.
         [--minutes 10] [--max-usd 2] [--offline] [--packages opencv-python-headless,numpy]
 
 The agent gets Deep Agents' file tools (rooted at the run folder), a shell whose
-commands run inside Codex's Windows sandbox (harness/sandbox.py), its to-do list,
+commands run in a sandbox (harness/sandbox.py: Codex's Windows sandbox, or bubblewrap on Linux), its to-do list,
 and sub-agents. Variant B gets the drawing, its text layer and the legend; A also
 gets the drawn vector strokes and the pipeline's traced pipe network. Each run gets
 its own folder, <pdf dir>/runs/<variant>-<UTC stamp>/, which is both the agent's
@@ -27,6 +27,7 @@ LangGraph itself, and read back afterwards to confirm it arrived.
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -55,6 +56,15 @@ VARIANT_INPUTS = {
 SYSTEM = ('You are a meticulous P&ID reader working in a sandboxed folder. Follow /TASK.md exactly. Look at the drawing '
           'by rendering regions and reading the PNGs; do not rely on the text layer alone. Stop as soon as kit\\check.py '
           'passes, kit\\check_nodes.py reports no errors and every warning is answered. The time limit is a cap, not a target.')
+
+
+def for_platform(text):
+    """The prompts are written for Windows PowerShell and `kit\\x.py` paths; on Linux the shell is bash and paths use /."""
+    if os.name == 'nt':
+        return text
+    text = text.replace('**Windows PowerShell** command', '**bash** command')
+    text = text.replace('(not bash: no heredocs, no `&&`)', '(a plain bash shell: run one command at a time)')
+    return re.sub(r'\b(kit|scratch)\\', r'\1/', text)
 
 
 def main(argv=None):
@@ -113,11 +123,11 @@ def prepare(run_dir, pdf, variant, minutes, packages):
         # check_nodes.py runs the pipeline's checks in this (host) Python; the sandbox venv lacks the package.
         (run_dir / 'kit' / f.name).write_text(f.read_text(encoding='utf-8').replace('{host_python}', sys.executable), encoding='utf-8')
     task = (HERE / 'TASK.md').read_text(encoding='utf-8')
-    (run_dir / 'TASK.md').write_text(task.replace('{minutes}', f'{minutes:g}').replace('{variant_inputs}', VARIANT_INPUTS[variant]),
+    (run_dir / 'TASK.md').write_text(for_platform(task).replace('{minutes}', f'{minutes:g}').replace('{variant_inputs}', VARIANT_INPUTS[variant]),
                                      encoding='utf-8')
     # The region sub-agents' system prompt, kept in the run folder as the record of what they saw.
     region = (HERE / 'REGION.md').read_text(encoding='utf-8')
-    (run_dir / 'REGION.md').write_text(region.replace('{variant_inputs}', VARIANT_INPUTS[variant])
+    (run_dir / 'REGION.md').write_text(for_platform(region).replace('{variant_inputs}', VARIANT_INPUTS[variant])
                                        .replace('{legend}', LEGEND.read_text(encoding='utf-8')), encoding='utf-8')
     uv = os.environ.get('UV') or shutil.which('uv')
     subprocess.run([uv, 'venv', str(run_dir / '.venv'), '--python', sys.executable, '--quiet'], check=True)
@@ -145,7 +155,7 @@ def run_agent(run_dir, args):
               'description': 'Inventories one region of the drawing (give its name, box, neighbours and the shared '
                              'pipes it owns) and writes scratch/regions/<region>.json.'}
     agent = create_deep_agent(model=model, backend=SandboxedShell(run_dir, network=not args.offline),
-                              system_prompt=SYSTEM, name='pid-extractor', subagents=[region])
+                              system_prompt=for_platform(SYSTEM), name='pid-extractor', subagents=[region])
     run_id = uuid.uuid4()
     config = {'run_id': run_id, 'run_name': f'harness {args.variant} {run_dir.name}', 'recursion_limit': 1000,
               'tags': ['harness', f'variant-{args.variant}'],

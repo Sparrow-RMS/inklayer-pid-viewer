@@ -1,22 +1,30 @@
-"""Deep Agents shell backend that runs every command inside Codex's Windows sandbox.
+"""Deep Agents shell backend that runs every command in a sandbox.
 
 deepagents' LocalShellBackend runs the agent's commands on the host with no
-isolation. Here each command is first written to scratch/commands/NNN.ps1 (which
-also keeps every command as part of the run's record) and then run by
-`codex sandbox`: a restricted token that can write only inside the run folder,
-with network access only when the run allows it. The shell sees a minimal
-environment with no API keys.
+isolation. Here each command is first written to scratch/commands/NNN.ps1 or .sh (which
+also keeps every command as part of the run's record) and then run in a sandbox that can
+write only inside the run folder, with network access only when the run allows it. The
+shell sees a minimal environment with no API keys.
+
+    Windows: `codex sandbox` (a restricted token), running PowerShell.
+    Linux:   bubblewrap (`bwrap`), running bash. The command sees only a short list of
+             read-only host paths (system libraries, the Python that runs the harness and its
+             source) and the run folder. Other projects and agent/.env are not visible.
 
 Every image the agent reads is capped at MAX_IMAGE_PX on its long side before it
 reaches the model, whatever script made it: image tokens grow with pixel count.
 """
 import base64
 import os
+import shlex
 import shutil
+import sys
 from pathlib import Path
 
 import pymupdf
 from deepagents.backends import LocalShellBackend
+
+WINDOWS = os.name == 'nt'
 
 # Same cap as the pipeline's tile renderer (render_region target_px=1600).
 MAX_IMAGE_PX = 1600
@@ -38,6 +46,48 @@ def cap_image(b64, fmt, max_px=MAX_IMAGE_PX):
     return base64.b64encode(small.tobytes(fmt)).decode('ascii')
 
 
+# Linux: the host files a command may read, besides the run folder (which it may also write).
+_LINUX_RO = ('/usr', '/etc/alternatives', '/etc/ssl', '/etc/ca-certificates', '/etc/nsswitch.conf', '/etc/hosts',
+             '/etc/resolv.conf', '/etc/passwd', '/etc/group', '/etc/localtime')
+_LINUX_TOP = ('/bin', '/sbin', '/lib', '/lib32', '/lib64')  # symlinks into /usr on current distributions
+
+
+def host_python_paths():
+    """What kit/check.py needs to run this Python from inside the sandbox: the interpreter and its
+    environment, and the hazop_agent source. Not the agent folder itself, so agent/.env stays hidden."""
+    import hazop_agent
+    paths = {Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve(), Path(hazop_agent.__file__).resolve().parent.parent}
+    paths = {p for p in paths if not str(p).startswith('/usr/') and str(p) != '/usr'}
+    return sorted(p for p in paths if not any(q != p and q in p.parents for q in paths))
+
+
+def linux_env(root):
+    return {'PATH': f'{root}/.venv/bin:/usr/local/bin:/usr/bin:/bin', 'HOME': f'{root}/tmp', 'TMPDIR': f'{root}/tmp',
+            'TEMP': f'{root}/tmp', 'TMP': f'{root}/tmp', 'VIRTUAL_ENV': f'{root}/.venv', 'LANG': 'C.UTF-8',
+            'PYTHONIOENCODING': 'utf-8'}
+
+
+def bwrap_command(bwrap, root, script, env, network, host_paths=(), exists=os.path.exists, islink=os.path.islink, readlink=os.readlink):
+    """The bubblewrap command line that runs `script` (a bash file in the run folder) with only the run
+    folder writable, a fresh /tmp, its own process, IPC and host-name view, and no network unless allowed."""
+    root = str(root)
+    argv = [bwrap, '--die-with-parent', '--new-session', '--unshare-pid', '--unshare-ipc', '--unshare-uts']
+    if not network:
+        argv.append('--unshare-net')
+    for top in _LINUX_TOP:
+        if islink(top):
+            argv += ['--symlink', readlink(top), top]
+        elif exists(top):
+            argv += ['--ro-bind', top, top]
+    for path in (*_LINUX_RO, *map(str, host_paths)):
+        if exists(path) and not (path == '/etc/resolv.conf' and not network):
+            argv += ['--ro-bind', path, path]
+    argv += ['--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--bind', root, root, '--chdir', root, '--clearenv']
+    for key, value in env.items():
+        argv += ['--setenv', key, value]
+    return argv + ['/bin/bash', '--noprofile', '--norc', str(script)]
+
+
 class SandboxedShell(LocalShellBackend):
     def read(self, file_path, offset=0, limit=2000):
         result = super().read(file_path, offset, limit)
@@ -49,18 +99,24 @@ class SandboxedShell(LocalShellBackend):
 
     def __init__(self, root_dir, *, network, timeout=120):
         root = Path(root_dir).resolve()
-        self._codex = shutil.which('codex')
-        if not self._codex:
-            raise RuntimeError('codex CLI not found on PATH: it provides the Windows sandbox')
-        super().__init__(root_dir=root, virtual_mode=True, timeout=timeout, env=self._env(root))
-        self._root, self._network, self._count = root, network, 0
+        if WINDOWS:
+            self._codex = shutil.which('codex')
+            if not self._codex:
+                raise RuntimeError('codex CLI not found on PATH: it provides the Windows sandbox')
+        else:
+            self._bwrap = shutil.which('bwrap')
+            if not self._bwrap:
+                raise RuntimeError('bwrap not found on PATH: install bubblewrap (apt install bubblewrap), it provides the Linux sandbox')
+        (root / 'tmp').mkdir(exist_ok=True)
+        env = self._env(root) if WINDOWS else linux_env(root)
+        super().__init__(root_dir=root, virtual_mode=True, timeout=timeout, env=env)
+        self._root, self._network, self._count, self._env_vars = root, network, 0, env
 
     def _env(self, root):
         system = os.environ.get('SystemRoot', r'C:\Windows')
         path = [str(root / '.venv' / 'Scripts'), str(Path(self._codex).parent), str(Path(shutil.which('node') or '').parent),
                 rf'{system}\System32', system, rf'{system}\System32\WindowsPowerShell\v1.0']
         env = {k: os.environ[k] for k in PASS_THROUGH if k in os.environ}
-        (root / 'tmp').mkdir(exist_ok=True)
         return {**env, 'PATH': ';'.join(p for p in path if p and p != '.'), 'TEMP': str(root / 'tmp'), 'TMP': str(root / 'tmp'),
                 'VIRTUAL_ENV': str(root / '.venv'), 'PYTHONIOENCODING': 'utf-8'}
 
@@ -68,6 +124,12 @@ class SandboxedShell(LocalShellBackend):
         # The agent may ask for any timeout; cap it so one command can't outlast the run's time limit.
         timeout = min(timeout or self._default_timeout, self._default_timeout)
         self._count += 1
+        if not WINDOWS:
+            script = self._root / 'scratch' / 'commands' / f'{self._count:03d}.sh'
+            script.parent.mkdir(parents=True, exist_ok=True)
+            script.write_text(command + '\n', encoding='utf-8')
+            argv = bwrap_command(self._bwrap, self._root, script, self._env_vars, self._network, host_python_paths())
+            return super().execute(shlex.join(argv), timeout=timeout)
         script = self._root / 'scratch' / 'commands' / f'{self._count:03d}.ps1'
         script.parent.mkdir(parents=True, exist_ok=True)
         # BOM: Windows PowerShell 5.1 reads a script without one as the ANSI code page.
