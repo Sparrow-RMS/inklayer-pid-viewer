@@ -1,3 +1,4 @@
+import contextvars
 import json
 import threading
 import time
@@ -32,7 +33,7 @@ def test_readers_never_see_a_half_written_artifact(jobs_dir):
                 return
             i += 1
 
-    writer = threading.Thread(target=write)
+    writer = threading.Thread(target=contextvars.copy_context().run, args=(write,))  # the thread needs the test's organisation
     writer.start()
     try:
         end = time.time() + 1.5

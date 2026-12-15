@@ -1,0 +1,7 @@
+// Features that can be switched off. Kept in one place so changing one is a one-line change.
+
+/**
+ * Bots and MCP servers. Their store and secret key live in each organisation's own folder
+ * (worksheets.db_path, jobs_root), so the agent serves their routes for every organisation.
+ */
+export const BOTS_ENABLED = true

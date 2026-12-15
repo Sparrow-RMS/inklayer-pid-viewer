@@ -1,0 +1,84 @@
+/* The operator console (Operator.tsx). Builds on Portal.css: only what the console adds. */
+
+.operator-login { grid-template-columns: 1fr; background: var(--canvas); }
+.operator-login .login-form-side { background: transparent; }
+.operator-login .login-form-wrap { padding: 32px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); box-shadow: var(--shadow-md); }
+.operator-login-heading { margin-top: 24px; }
+.operator-login-heading h1 { font-size: 26px; }
+.operator-login-heading a { color: var(--accent-strong); }
+
+.op-header-right { display: flex; align-items: center; gap: 14px; margin-left: auto; }
+.op-header-right .button-secondary { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; font-size: 13px; }
+.op-who { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.25; }
+.op-who strong { font-size: 13px; }
+.op-who small { color: var(--muted); font-size: 11px; }
+
+.op-org { display: flex; flex-direction: column; gap: 3px; }
+.op-org small, .op-num small, .op-muted { color: var(--muted); font-size: 12px; }
+.op-num { font-variant-numeric: tabular-nums; }
+.op-num .op-warn { color: #b26b00; }
+.roster-table td.op-num small { display: block; margin-top: 3px; }
+
+.op-status i { animation: none; }
+.op-active i { background: var(--teal); box-shadow: 0 0 0 3px rgba(18,181,163,.18); }
+.op-suspended { color: #b4232a; }
+.op-suspended i { background: var(--danger); box-shadow: 0 0 0 3px rgba(229,72,77,.18); }
+.op-ended i { background: var(--amber); box-shadow: 0 0 0 3px rgba(245,158,11,.18); }
+.op-menu { width: 220px; }
+
+.op-form { display: flex; flex-direction: column; }
+.op-form label { margin: 12px 0 7px; color: var(--ink); font-size: 13px; font-weight: 600; }
+.op-form label small { color: var(--muted); font-weight: 400; }
+.op-field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.op-field-row > span { display: flex; flex-direction: column; min-width: 0; }
+.op-field-row input { min-width: 0; }
+.op-form .field-hint { margin-top: 8px; color: var(--muted); font-size: 12px; }
+.op-form .auth-error { margin-top: 12px; }
+.op-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+
+@media (max-width: 760px) {
+  .op-who { display: none; }
+  .op-field-row { grid-template-columns: 1fr; gap: 0; }
+  .operator-login .login-form-side { padding: 16px; }
+  .operator-login .login-form-wrap { padding: 24px 20px; }
+}
+
+.op-tabs { display: flex; align-items: center; gap: 4px; }
+.op-tabs a { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 9px; color: var(--ink-2); font-size: 13.5px; font-weight: 500; text-decoration: none; }
+.op-tabs a .material-symbol { font-size: 18px; color: var(--muted); }
+.op-tabs a:hover { color: var(--ink); background: var(--canvas); }
+.op-tabs a.active { color: var(--accent-strong); background: var(--accent-soft); }
+.op-tabs a.active .material-symbol { color: var(--accent-strong); }
+
+.op-billing-tools { position: relative; display: flex; align-items: center; gap: 10px; }
+.op-billing-tools .button-secondary { display: inline-flex; align-items: center; gap: 6px; }
+.op-month { background: var(--surface); }
+.op-month input { min-width: 150px; }
+.op-warning { display: flex; align-items: flex-start; gap: 8px; margin: 16px 0 0; padding: 10px 12px; border: 1px solid #f7d79b; border-radius: 12px; color: #7a4a00; background: var(--amber-soft); font-size: 13px; line-height: 1.45; }
+.op-warning .material-symbol { color: var(--amber); font-size: 18px; }
+
+.op-mini-table { width: 100%; margin-top: 4px; border-collapse: collapse; font-size: 13px; }
+.op-mini-table th { padding: 8px 6px; border-bottom: 1px solid var(--line); color: #8a90a2; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-align: left; text-transform: uppercase; }
+.op-mini-table td { padding: 8px 6px; border-bottom: 1px solid var(--line-soft); color: var(--ink); vertical-align: top; }
+.op-mini-table td.op-num small { display: block; }
+
+@media (max-width: 760px) {
+  .op-tabs a { padding: 0 8px; }
+  .op-tabs a .material-symbol { display: none; }
+  .op-billing-tools { width: 100%; }
+  .op-month { flex: 1; }
+}
+
+/* API keys dialog */
+.op-switch { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; }
+.op-switch input { margin-top: 3px; }
+.op-switch span { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.op-switch small { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.op-block { display: block; }
+.op-revoked td { color: var(--muted); }
+.op-revoked code { text-decoration: line-through; }
+.op-small-button { padding: 4px 10px; font-size: 12px; }
+.op-inline-form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.op-inline-form .field-wrap { flex: 1 1 220px; }
+.op-key-note { display: inline-flex; align-items: center; gap: 4px; color: #7a4a00; }
+.op-key-note .material-symbol { font-size: 14px; }

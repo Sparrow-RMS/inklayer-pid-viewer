@@ -54,6 +54,13 @@ export async function agentFetch(url: string, init: RequestInit = {}): Promise<R
   return response
 }
 
+/** Headers with the app's API key only, for a caller that sends its own token (the operator console, lib/operatorApi.ts). */
+export function withApiKey(headers?: HeadersInit): Headers {
+  const result = new Headers(headers)
+  if (API_KEY) result.set('X-API-Key', API_KEY)
+  return result
+}
+
 /** The error message an agent response carries, or a fallback. */
 export async function agentError(response: Response, fallback: string): Promise<string> {
   const body = await response.json().catch(() => null)

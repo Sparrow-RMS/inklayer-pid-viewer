@@ -206,3 +206,15 @@ def test_a_merge_moves_legacy_rows_with_no_uuid_with_the_node_id_and_undo_return
     edits.undo_last(JOB)  # back to the node they came from, as they were then (unattached)
     with sqlite3.connect(db_path()) as conn:
         assert conn.execute('SELECT node_id, node_uuid FROM hazop_deviations WHERE id = ?', (legacy,)).fetchone() == ('p0-node-2', None)
+
+
+def test_chat_uses_its_own_model_setting(monkeypatch):
+    from hazop_agent.pipeline import llm
+
+    for name in ('CHAT_MODEL', 'PIPELINE_MODEL', 'OPENAI_MODEL'):
+        monkeypatch.delenv(name, raising=False)
+    assert llm.chat_model_name() == 'gpt-6.1-terra'
+    monkeypatch.setenv('PIPELINE_MODEL', 'gpt-pipeline')  # the pipeline's setting doesn't move the chat
+    assert llm.chat_model_name() == 'gpt-6.1-terra'
+    monkeypatch.setenv('CHAT_MODEL', 'gpt-other')
+    assert llm.chat_model_name() == 'gpt-other'

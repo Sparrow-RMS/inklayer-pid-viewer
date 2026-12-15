@@ -3,7 +3,7 @@ import type { HazopCause, HazopConsequence, HazopDetails, HazopDeviation, Propos
 /**
  * Loader for the step1→2→3 pipeline's node output.
  *
- * `server/src/pipeline/step3/{cluster,consolidate}.js` write step3.json
+ * The agent's pipeline (agent/src/hazop_agent/pipeline/step3) writes step3.json
  * (fine-grained, one node per un-merged HAZOP scope) and
  * step3-consolidated.json (target-driven, e.g. "at most 9 nodes") — both are
  * this same shape, just with a different node breakdown. There is no live

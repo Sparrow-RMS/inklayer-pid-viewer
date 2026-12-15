@@ -7,7 +7,7 @@ import pytest
 from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 
-from hazop_agent import auth, cli, worksheets
+from hazop_agent import auth, cli
 from hazop_agent.server import app
 
 client = TestClient(app)
@@ -28,9 +28,17 @@ def sign_in(email='boss@example.com'):
     return {'Authorization': f"Bearer {r.json()['token']}"}
 
 
+OPERATOR = 'ops@sparrow.example'
+
+
+def make_org(name='Acme', admin='boss@example.com', **options):
+    auth.create_operator(OPERATOR, PASSWORD)  # creates, or resets: either way it exists
+    return auth.create_tenant(name, OPERATOR, admin, PASSWORD, **options)
+
+
 @pytest.fixture
 def admin():
-    auth.create_admin('boss@example.com', PASSWORD)
+    make_org()
     return sign_in()
 
 
@@ -57,8 +65,9 @@ def test_login_returns_a_token_that_current_user_accepts(admin):
 def test_me_reflects_the_database_on_every_call(admin):
     signup(invite(admin)['token'])
     member = sign_in('new@example.com')
-    assert client.get('/agent/auth/me', headers=member).json()['user'] == {
-        'id': mock_id(admin), 'email': 'new@example.com', 'name': 'New Person', 'role': 'member'}
+    me = client.get('/agent/auth/me', headers=member).json()['user']
+    assert me == {'id': mock_id(admin), 'email': 'new@example.com', 'name': 'New Person', 'role': 'member',
+                  'organisation': {'id': me['organisation']['id'], 'name': 'Acme'}}
     assert client.get('/agent/auth/me').status_code == 401
     client.patch(f"/agent/users/{mock_id(admin)}", json={'role': 'viewer'}, headers=admin)
     assert client.get('/agent/auth/me', headers=member).json()['user']['role'] == 'viewer'
@@ -123,7 +132,7 @@ def test_old_failures_are_pruned():
 
 def test_an_invitation_is_single_use(admin):
     token = invite(admin)['token']
-    assert check(token).json() == {'email': 'new@example.com', 'role': 'member'}
+    assert check(token).json() == {'email': 'new@example.com', 'role': 'member', 'organisation': 'Acme'}
     assert signup(token).status_code == 201
     assert signup(token, name='Someone else').status_code == 404
     assert check(token).status_code == 404
@@ -146,7 +155,7 @@ def test_signup_needs_a_long_enough_password_and_keeps_the_invite_if_refused(adm
 
 def test_an_expired_invitation_fails(admin):
     token = invite(admin)['token']
-    with sqlite3.connect(worksheets.db_path()) as conn:
+    with sqlite3.connect(auth.accounts_db_path()) as conn:
         conn.execute('UPDATE invitations SET expires_at = ?', ((datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(),))
     assert check(token).status_code == 404
     assert signup(token).status_code == 404
@@ -164,7 +173,7 @@ def test_a_revoked_invitation_fails_and_pending_ones_are_listed(admin):
 
 def test_only_the_token_hash_is_stored(admin):
     token = invite(admin)['token']
-    with sqlite3.connect(worksheets.db_path()) as conn:
+    with sqlite3.connect(auth.accounts_db_path()) as conn:
         (stored,) = conn.execute('SELECT token_hash FROM invitations').fetchone()
     assert stored != token and token not in stored
 
@@ -180,7 +189,7 @@ def test_two_invites_for_one_email_make_one_user(admin):
     assert signup(a).status_code == 201
     assert signup(b).status_code == 409
     # The refused signup did not spend its invite.
-    with sqlite3.connect(worksheets.db_path()) as conn:
+    with sqlite3.connect(auth.accounts_db_path()) as conn:
         assert conn.execute('SELECT COUNT(*) FROM invitations WHERE used_at IS NULL').fetchone()[0] == 1
 
 
@@ -197,7 +206,7 @@ def test_the_last_admin_cannot_be_removed_or_demoted(admin):
     assert client.delete(f"/agent/users/{me['id']}", headers=admin).status_code == 409
     assert client.get('/agent/users', headers=admin).json()[0]['role'] == 'admin'
     # With a second admin (only the CLI can make one) either may go.
-    auth.create_admin('second@example.com', PASSWORD)
+    auth.add_admin('Acme', 'second@example.com', PASSWORD)
     assert client.patch(f"/agent/users/{me['id']}", json={'role': 'viewer'}, headers=sign_in('second@example.com')).status_code == 200
 
 
@@ -227,21 +236,42 @@ def test_no_route_can_create_an_admin(admin):
     assert writers == {'login', 'signup', 'check_invitation', 'create_invitation', 'update_user'}
 
 
-def test_cli_creates_an_admin_and_resets_its_password(monkeypatch, capsys):
-    passwords = iter(['first-password-1'] * 2 + ['second-password-2'] * 2)
-    monkeypatch.setattr(cli.getpass, 'getpass', lambda prompt: next(passwords))
-    assert cli.main(['create-admin', '--email', 'Boss@Example.com']) == 0
-    assert 'created' in capsys.readouterr().out
-    assert cli.main(['create-admin', '--email', 'boss@example.com']) == 0
+def cli_passwords(monkeypatch, *passwords):
+    """Answers getpass with each password twice (typed, then repeated)."""
+    answers = iter([p for p in passwords for _ in range(2)])
+    monkeypatch.setattr(cli.getpass, 'getpass', lambda prompt: next(answers))
+
+
+def login_status(email, password):
+    return client.post('/agent/auth/login', json={'email': email, 'password': password}).status_code
+
+
+def test_cli_creates_operator_organisation_and_admins(monkeypatch, capsys):
+    cli_passwords(monkeypatch, 'operator-password', 'first-password-1', 'second-password-2', 'third-password-3')
+    assert cli.main(['create-operator', '--email', 'Ops@Sparrow.example']) == 0
+    assert cli.main(['create-tenant', '--name', 'Acme', '--admin-email', 'Boss@Example.com', '--operator', 'ops@sparrow.example', '--seats', '5']) == 0
+    assert login_status('boss@example.com', 'first-password-1') == 200
+    # add-admin resets an existing admin's password, or adds a new admin
+    assert cli.main(['add-admin', '--tenant', 'acme', '--email', 'boss@example.com']) == 0
     assert 'reset' in capsys.readouterr().out
-    assert client.post('/agent/auth/login', json={'email': 'boss@example.com', 'password': 'first-password-1'}).status_code == 401
-    assert client.post('/agent/auth/login', json={'email': 'boss@example.com', 'password': 'second-password-2'}).status_code == 200
+    assert login_status('boss@example.com', 'first-password-1') == 401
+    assert login_status('boss@example.com', 'second-password-2') == 200
+    assert cli.main(['add-admin', '--tenant', 'Acme', '--email', 'deputy@example.com']) == 0
+    assert login_status('deputy@example.com', 'third-password-3') == 200
+    assert cli.main(['list-tenants']) == 0
+    assert 'Acme' in capsys.readouterr().out
+    # an operator is not a user: it can't sign in to the client application
+    assert login_status('ops@sparrow.example', 'operator-password') == 401
 
 
-def test_cli_refuses_a_short_password_and_a_non_admin_email(admin, monkeypatch, capsys):
-    monkeypatch.setattr(cli.getpass, 'getpass', lambda prompt: 'short')
-    assert cli.main(['create-admin', '--email', 'x@example.com']) == 1
+def test_cli_refuses_bad_input(admin, monkeypatch, capsys):
+    cli_passwords(monkeypatch, 'short')
+    assert cli.main(['create-operator', '--email', 'x@sparrow.example']) == 1
+    cli_passwords(monkeypatch, PASSWORD, PASSWORD, PASSWORD, PASSWORD)
+    assert cli.main(['create-tenant', '--name', 'Beta', '--admin-email', 'b@beta.example', '--operator', 'nobody@sparrow.example']) == 1
+    assert 'not a platform operator' in capsys.readouterr().out
+    assert cli.main(['create-tenant', '--name', 'ACME', '--admin-email', 'b@beta.example', '--operator', OPERATOR]) == 1
+    assert 'already exists' in capsys.readouterr().out
     signup(invite(admin)['token'])
-    monkeypatch.setattr(cli.getpass, 'getpass', lambda prompt: PASSWORD)
-    assert cli.main(['create-admin', '--email', 'new@example.com']) == 1
+    assert cli.main(['add-admin', '--tenant', 'Acme', '--email', 'new@example.com']) == 1
     assert 'not an admin' in capsys.readouterr().out

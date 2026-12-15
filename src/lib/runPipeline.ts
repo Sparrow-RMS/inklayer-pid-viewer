@@ -1,7 +1,9 @@
 // Client for the LangGraph agent's HTTP endpoint (agent/src/hazop_agent/server.py,
-// `uv run hazop-agent serve`). Uploads the open PDF, runs step 1 → 2 → 3 (and
-// consolidation when maxNodes is set) in one request, and streams progress
-// back as newline-delimited JSON until the final nodes document arrives.
+// `uv run hazop-agent serve`). Uploads the open PDF; a fresh run waits its turn in the
+// agent's queue (run_queue.py), then runs step 1 → 2 → 3 (and consolidation when maxNodes
+// is set), streaming progress back as newline-delimited JSON until the final nodes
+// document arrives. The run belongs to the agent, not to this request: if the connection
+// drops, the stream is picked up again from /agent/runs/{runId}/events.
 
 import { agentError, agentFetch, agentUrl } from './agentClient'
 
@@ -21,7 +23,11 @@ export interface PageValidation {
 }
 
 export type PipelineEvent =
-  /** First event of every run: cached = this drawing's nodes are already on disk. */
+  /** A fresh run waits its turn; ahead = the organisation's own runs before it. */
+  | { type: 'queued'; runId: string; jobId: string; ahead: number }
+  /** Its turn came. */
+  | { type: 'started'; runId: string }
+  /** First event of the run itself: cached = this drawing's nodes are already on disk. */
   | { type: 'run'; jobId: string; cached: boolean }
   | { type: 'progress'; message: string }
   | { type: 'step'; step: string; status: 'computed' | 'replayed' | 'cached' }
@@ -37,6 +43,29 @@ export type PipelineEvent =
       validation: PageValidation[]
     }
   | { type: 'error'; message: string }
+
+const RECONNECTS = 5
+const RECONNECT_DELAY_MS = 2000
+
+/** Reads an NDJSON body, passing each event on; false if the connection broke before it ended. */
+async function readEvents(body: NonNullable<Response['body']>, onEvent: (event: PipelineEvent) => void): Promise<boolean> {
+  const reader = body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffered = ''
+  try {
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffered += value
+      const lines = buffered.split('\n')
+      buffered = lines.pop() ?? ''
+      for (const line of lines) if (line.trim()) onEvent(JSON.parse(line) as PipelineEvent)
+    }
+  } catch {
+    return false
+  }
+  if (buffered.trim()) onEvent(JSON.parse(buffered) as PipelineEvent)
+  return true
+}
 
 export async function runPipeline(
   pdf: ArrayBuffer,
@@ -56,17 +85,29 @@ export async function runPipeline(
     throw new Error(await agentError(response, 'Pipeline request failed'))
   }
 
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
-  let buffered = ''
-  for (;;) {
-    const { value, done } = await reader.read()
-    if (done) break
-    buffered += value
-    const lines = buffered.split('\n')
-    buffered = lines.pop() ?? ''
-    for (const line of lines) if (line.trim()) onEvent(JSON.parse(line) as PipelineEvent)
+  // Following the run again replays its events from the start: skip the ones already passed on.
+  let runId: string | null = null
+  let seen = 0
+  let ended = false
+  const track = (event: PipelineEvent) => {
+    if (event.type === 'queued') runId = event.runId
+    if (event.type === 'result' || event.type === 'error') ended = true
+    seen += 1
+    onEvent(event)
   }
-  if (buffered.trim()) onEvent(JSON.parse(buffered) as PipelineEvent)
+  await readEvents(response.body, track)
+
+  for (let attempt = 1; !ended && runId && attempt <= RECONNECTS; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, RECONNECT_DELAY_MS))
+    const again = await agentFetch(agentUrl(`/agent/runs/${encodeURIComponent(runId)}/events`)).catch(() => null)
+    if (!again?.ok || !again.body) continue
+    let replayed = 0
+    const before = seen
+    await readEvents(again.body, (event) => {
+      replayed += 1
+      if (replayed > before) track(event)
+    })
+  }
 }
 
 const SEVERITY_ORDER = ['error', 'warning', 'info'] as const

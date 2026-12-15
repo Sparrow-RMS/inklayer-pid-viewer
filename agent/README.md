@@ -38,13 +38,14 @@ spends money.
 ```bash
 uv sync
 cp .env.example .env            # then set OPENAI_API_KEY
-uv run hazop-agent run drawing.pdf
-uv run hazop-agent run <jobId> --max-nodes 9       # add or retarget consolidation
-uv run hazop-agent run <jobId> --replay            # re-apply deterministic rules, no model calls
-uv run hazop-agent run <jobId> --force-from step2  # redo step 2 and everything after it
+# Commands on drawings name the organisation (its name or id; `list-tenants` shows them).
+uv run hazop-agent run drawing.pdf --tenant "Sparrow (internal)"
+uv run hazop-agent run <jobId> --tenant Acme --max-nodes 9       # add or retarget consolidation
+uv run hazop-agent run <jobId> --tenant Acme --replay            # re-apply deterministic rules, no model calls
+uv run hazop-agent run <jobId> --tenant Acme --force-from step2  # redo step 2 and everything after it
+uv run hazop-agent list --tenant Acme
 uv run hazop-agent graph                           # Mermaid diagram
 uv run hazop-agent serve                           # HTTP endpoint for the viewer (AGENT_PORT, default 4002)
-uv run hazop-agent list
 uv run pytest
 ```
 
@@ -68,6 +69,31 @@ run finishes. The endpoint streams newline-delimited JSON; see
 `src/hazop_agent/server.py`. It uses the same job directory as the CLI, so
 opening the same drawing again reuses its cached steps.
 
+### The run queue
+
+A fresh run waits its turn in a queue (`src/hazop_agent/run_queue.py`) instead of being
+refused while another runs. The viewer shows "Queued" until it starts. Capacity, in `.env`:
+
+- `PIPELINE_CONCURRENCY` (default 2): runs at once, for everyone. Set it from your model
+  rate limits and the server's CPU.
+- `PIPELINE_PER_ORG` (default 1): runs at once for one organisation, so no client takes
+  every slot.
+
+When there is room, the next run comes from the organisation that started one least
+recently, so one client queueing ten drawings doesn't hold up another's single drawing.
+Two runs of the same drawing never run at once, and uploading a drawing that is already
+queued or running follows that run. A drawing already run replays its saved steps and
+skips the queue.
+
+A run belongs to the queue, not to the browser: it carries on if the tab closes, and the
+viewer reconnects if the connection drops (`GET /agent/runs/{id}/events`). `GET
+/agent/runs` lists the organisation's queued and running runs; an admin can take a queued
+one out with `DELETE /agent/runs/{id}`, which gives its run-limit slot back. A run that was
+running when the server stopped is queued again when it starts.
+
+The queue's progress logs are kept in this process, so it supports one agent process for
+now; running several behind nginx needs them shared first.
+
 ## Exposing the agent (API keys, other origins, API docs)
 
 The agent's HTTP API can be called by the viewer from another site and by
@@ -80,10 +106,19 @@ other systems. Settings in `.env` (see `.env.example`):
   sign-up and invitation checks **also needs a signed-in user**
   (`Authorization: Bearer <session token>` from `POST /agent/auth/login`).
   There is no service account, so a key alone no longer works for server-to-server calls.
+  These shared keys work for every organisation by default. An organisation can also be
+  given keys of its own in the operator console (`api_keys.py`), sent the same way; such a
+  key works only with that organisation's users, and an operator can switch the shared keys
+  off for that organisation so only its own keys work.
 - `AGENT_SESSION_SECRET`: signs the session tokens. Set it to a long random string,
   or everyone is signed out whenever the agent restarts.
-- First admin (and any password reset): `uv run hazop-agent create-admin --email you@x.com`.
-  Run it once after deploying; everyone else joins by invitation.
+- Organisations and their first admins are made by platform operators, in the operator
+  console (`operators.py`, routes under `/agent/operator`, its own token with `aud=operator`)
+  or from the CLI (`create-operator`, `create-tenant`, `add-admin`, `set-tenant-status`,
+  `list-tenants`; see `cli.py`). Operator accounts are made from the CLI only. Everyone else joins an organisation by invitation. The session token
+  carries the user's organisation (`tid`), and `auth.signed_in` sets it for the request
+  (`tenancy.py`); code that needs it calls `tenancy.current_tenant_id()`, which raises
+  when none is set.
 - `AGENT_CORS_ORIGINS`: browser origins allowed to call it from another site.
 
 Interactive API docs are at `/agent/docs` (OpenAPI: `/agent/openapi.json`).
@@ -107,9 +142,9 @@ switching never replays the other's cached answers. To check one against the
 other on a drawing, run it on both and compare:
 
 ```bash
-uv run hazop-agent run drawing.pdf                          # OpenAI
-uv run hazop-agent run <jobId> --provider anthropic         # Claude, same drawing
-uv run hazop-agent compare <jobId>                          # side by side
+uv run hazop-agent run drawing.pdf --tenant Acme                       # OpenAI
+uv run hazop-agent run <jobId> --tenant Acme --provider anthropic      # Claude, same drawing
+uv run hazop-agent compare <jobId> --tenant Acme                       # side by side
 ```
 
 `compare` lines the two node breakdowns up by tag and reports, per page, the
@@ -150,6 +185,12 @@ type text. It needs the pipeline to have run on the drawing first.
 
 ## Bots
 
+**Parked.** Bots and MCP servers are switched off during the multi-tenant rollout:
+`server.py` doesn't mount their routes and the viewer hides them (`src/lib/features.ts`),
+because their store and secret key are shared by every organisation. The code and its
+tests (`tests/test_bots.py`, on an app of its own) stay for when Bots are made per
+organisation. What follows describes them as they were.
+
 The members of a HAZOP team, made and changed in the viewer (**Bots** in the
 toolbar, or **Manage Bots** before a drawing is open). The standard team is
 there from the start: HAZOP Lead, Process Engineer, Operations, PSM Expert,
@@ -185,11 +226,17 @@ GET                /agent/mcp-servers/{id}/tools   connection test: what the ser
 
 ## Tracing
 
-Set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` in `.env` (optionally
-`LANGSMITH_PROJECT`) to send traces to LangSmith. Each graph run becomes one
-trace, with a run per step node and the OpenAI calls nested under it (the
-client in `pipeline/llm.py` is wrapped with `wrap_openai`). Traces include the
-rendered drawing images, so they can be large.
+Tracing is on whenever `LANGSMITH_API_KEY` is set in `.env` (optionally
+`LANGSMITH_PROJECT`); `LANGSMITH_TRACING=false` switches it off. Each graph run becomes one
+trace, with a run per step node and the model calls nested under it: OpenAI's through
+`wrap_openai`, Claude's (pipeline, 3D view) through `tracing.traced_claude` with their token use.
+Traces include the rendered drawing images, so they can be large.
+
+Every run is labelled with the organisation (`tracing.py`): metadata `tenant_id` and the tag
+`tenant:<id>`. In LangSmith, filter on either to see one organisation's runs and their token
+use and cost. Chat threads appear as `<organisation id>:<jobId>`. LangSmith is for watching,
+not billing (runs go missing when it is off or unreachable), and everyone in the LangSmith
+workspace sees every organisation's traces: keep that access to Sparrow's team.
 
 ## How each step node decides what to do
 
@@ -211,22 +258,13 @@ provided the scores were computed for the nodes step 3 has now.
 State carries references and summaries, never the artifacts themselves.
 `step1.json` is megabytes, and a checkpointer would copy it after every node.
 
-## Relation to the JS pipeline
+## Relation to the JS pipeline (retired)
 
-Both pipelines use the same job directory (`data/jobs/<jobId>/` at the repo root), the same
-content-hash job id, and the same step 1 and step 2 artifacts. The agent
-reuses a drawing's step 1 and 2 from either side.
-
-From step 3 on, the agent has moved on. It writes rules-based `step3.json`
-(`"step": "step3-nodes"`) with its raw cache in `step3-nodes-raw.json`, and
-adds `step1b-sheet.json`. A pairwise `step3.json` or consolidation left by
-the JS pipeline is never reused; it is rebuilt. The JS CLI can't read the
-new step 3.
-
-`tests/test_parity_js.py` still replays cached raw responses through both
-implementations for steps 1–2, the legacy pairwise clustering
-(`step3/cluster.py`, no longer in the graph), and the consolidation merge
-arithmetic. All must match exactly.
+The agent started as a port of the JS pipeline (`server/src/pipeline`), which was
+removed in phase 2 of the multi-tenant rollout: it wrote straight to the shared data
+directory and knew nothing of organisations. It is in the git history. Jobs it wrote
+keep the same content-hash job id and step 1 and step 2 artifacts, so the agent still
+reuses them; a pairwise `step3.json` or consolidation it left is rebuilt.
 
 The PDF layer uses PyMuPDF instead of pdfjs. On the real tank-farm sheet,
 text runs match pdfjs to about 1e-8 of the page, and all 6,737 stroked
@@ -256,7 +294,7 @@ step 3 builder prompts exist only here.
 Register a completed harness run as a pipeline study before generating a worksheet:
 
 ```powershell
-uv run hazop-agent import-harness <run-directory> <drawing.pdf> [--artifacts-dir <rebuilt-artifacts-directory>]
+uv run hazop-agent import-harness <run-directory> <drawing.pdf> --tenant <organisation> [--artifacts-dir <rebuilt-artifacts-directory>]
 ```
 
 The drawing must match the run's `input/drawing.pdf` byte for byte. Use the same

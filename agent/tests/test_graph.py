@@ -6,6 +6,7 @@ vector extraction, the red-markup scan, assembly, validation, artifacts on
 disk — without an API key.
 """
 import re
+from pathlib import Path
 
 import pymupdf
 import pytest
@@ -17,9 +18,9 @@ from hazop_agent.pipeline.step1 import extract
 from hazop_agent.pipeline.step2 import classify
 from hazop_agent.pipeline.step3 import build, consolidate
 
-from .conftest import FIXTURE_PDF, REPO_ROOT, copy_job
+from .conftest import FIXTURE_PDF, copy_job
 
-STRAY_CONSOLIDATE_RAW = REPO_ROOT / 'server' / 'step3-consolidate-raw.json'
+STRAY_CONSOLIDATE_RAW = Path(__file__).parent / 'fixtures' / 'step3-consolidate-raw.json'
 MODEL_MODULES = (extract, classify, sheet, build, consolidate)
 
 

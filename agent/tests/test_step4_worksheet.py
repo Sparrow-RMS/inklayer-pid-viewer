@@ -6,7 +6,7 @@ from hazop_agent.pipeline import jobs
 from hazop_agent.pipeline.step4 import generate as step4
 from hazop_agent.server import app
 
-from .conftest import FIXTURE_PDF
+from .conftest import FIXTURE_PDF, TEST_TENANT, add_test_user, user_as
 
 client = TestClient(app)
 JOB = 'pid-sample-8c299cdeb0b7'
@@ -389,7 +389,7 @@ async def test_the_draft_is_saved_even_if_the_client_goes_away(jobs_dir, monkeyp
 
     response = await worksheets.generate_node_worksheet(JOB, 'p0-node-1')
     body = response.body_iterator
-    task = worksheets._drafts[(JOB, 'p0-node-1')]
+    task = worksheets._drafts[(TEST_TENANT, JOB, 'p0-node-1')]
     await body.aclose()  # the browser went away before the draft was ready
     gate.set()
     await task
@@ -693,5 +693,6 @@ def test_the_cli_save_refuses_a_node_with_unattached_rows_before_the_model_call(
         raise AssertionError('the model must not be called')
     monkeypatch.setattr(step4, 'structured_call', never)
 
-    assert cli.main(['worksheet', JOB, 'p0-node-1', '--save']) == 1
+    add_test_user(user_as('admin'))
+    assert cli.main(['worksheet', JOB, 'p0-node-1', '--save', '--tenant', TEST_TENANT]) == 1
     assert 'not attached to it yet' in capsys.readouterr().out

@@ -18,6 +18,13 @@ preflights (OPTIONS) are answered by the CORS layer before any key check.
 
 A key handed to a browser app is readable by anyone who can load that app, so
 it identifies the app, not the person; keep the viewer behind your sign-in.
+
+Organisations can also have keys of their own (`inkl_...`, made in the operator
+console, api_keys.py), sent the same way in X-API-Key. One is accepted here like a
+shared key; once the user is known, auth checks that it belongs to the user's
+organisation, and whether that organisation still accepts the shared keys. With no
+AGENT_API_KEYS set (local dev) a request may still come without a key, unless the
+user's organisation has the shared key switched off.
 """
 import hmac
 import os
@@ -27,6 +34,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
+
+from . import api_keys as own_keys
 
 OPEN_PATHS = frozenset({'/agent/health', '/agent/docs', '/agent/docs/oauth2-redirect', '/agent/openapi.json'})
 
@@ -58,6 +67,19 @@ def key_is_valid(key, keys):
     return bool(key) and any([hmac.compare_digest(key.encode(), k.encode()) for k in keys])
 
 
+def identify(headers, keys):
+    """(kind, tenant id) for the key in these headers: ('shared', None), ('own', tid), or
+    (None, None) when there is none, or 'invalid' when an `inkl_` key is unknown or revoked."""
+    key = presented_key(headers)
+    if key and key_is_valid(key, keys):
+        return own_keys.SHARED, None
+    own = headers.get('x-api-key', '').strip()
+    if own and own_keys.looks_like_own(own):
+        tenant_id = own_keys.tenant_for(own)
+        return (own_keys.OWN, tenant_id) if tenant_id else ('invalid', None)
+    return None, None
+
+
 class ApiKeyMiddleware:
     """Plain ASGI, so the pipeline's long NDJSON streams pass through untouched."""
 
@@ -68,12 +90,15 @@ class ApiKeyMiddleware:
         if scope['type'] == 'http':
             keys = api_keys()
             path = scope['path']
-            if keys and path.startswith('/agent') and path not in OPEN_PATHS and scope['method'] != 'OPTIONS':
-                if not key_is_valid(presented_key(Headers(scope=scope)), keys):
+            if path.startswith('/agent') and path not in OPEN_PATHS and scope['method'] != 'OPTIONS':
+                kind, tenant_id = identify(Headers(scope=scope), keys)
+                if kind == 'invalid' or (keys and kind is None):
                     response = JSONResponse({'detail': 'missing or invalid API key'}, status_code=401,
                                             headers={'WWW-Authenticate': 'Bearer'})
                     await response(scope, receive, send)
                     return
+                # Read by api_keys.allows once the user (and so the organisation) is known.
+                scope.setdefault('state', {})['api_key'] = (kind, tenant_id)
         await self.app(scope, receive, send)
 
 
@@ -99,7 +124,7 @@ def install(app: FastAPI):
         schema.setdefault('components', {})['securitySchemes'] = {
             'bearer': {'type': 'http', 'scheme': 'bearer', 'bearerFormat': 'JWT',
                        'description': "The signed-in user's session token from POST /agent/auth/login"},
-            'apiKey': {'type': 'apiKey', 'in': 'header', 'name': 'X-API-Key', 'description': 'An AGENT_API_KEYS entry (the app key)'},
+            'apiKey': {'type': 'apiKey', 'in': 'header', 'name': 'X-API-Key', 'description': "An AGENT_API_KEYS entry (the shared app key), or an organisation's own inkl_ key"},
         }
         schema['security'] = [{'bearer': []}, {'apiKey': []}]
         app.openapi_schema = schema

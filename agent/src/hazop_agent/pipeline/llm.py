@@ -12,8 +12,10 @@ limits, 408/409/5xx, connection resets) are handled by the SDK's own
 `max_retries`, which backs off exponentially and honours Retry-After — the
 same policy the JS pipeline implements by hand.
 
-The client is wrapped for LangSmith, so each call shows up as a child run of
-the graph node that made it. Tracing is off unless LANGSMITH_TRACING=true.
+Every call is traced for LangSmith as a child run of the graph node that made it,
+labelled with the organisation it was made for (tracing.py): OpenAI's through the
+wrapped client, Claude's through tracing.traced_claude. Tracing is on when a
+LangSmith key is set, unless LANGSMITH_TRACING=false.
 """
 import asyncio
 import json
@@ -24,6 +26,8 @@ import jsonschema
 from anthropic import AsyncAnthropic, BadRequestError
 from langsmith.wrappers import wrap_openai
 from openai import AsyncOpenAI
+
+from .. import tracing, usage
 
 _client = None
 _anthropic_client = None
@@ -64,6 +68,11 @@ def get_client():
 
 def openai_model_name():
     return os.environ.get('PIPELINE_MODEL') or os.environ.get('OPENAI_MODEL') or 'gpt-5.6'
+
+
+def chat_model_name():
+    """The OpenAI model behind the chat about a drawing (chat.py), apart from the pipeline's."""
+    return os.environ.get('CHAT_MODEL') or 'gpt-6.1-terra'
 
 
 def anthropic_model_name():
@@ -125,7 +134,9 @@ def anthropic_max_tokens():
     return max(1024, value)
 
 
+@tracing.traced_claude
 async def _anthropic_message(*, system, messages, model, schema=None):
+    tracing.mark_claude(model)
     # Streamed: a whole-sheet extraction can run long, and a non-streaming call
     # with this max_tokens would trip the SDK's timeout guard.
     output_config = {'effort': os.environ.get('ANTHROPIC_PIPELINE_EFFORT') or 'high'}
@@ -142,6 +153,7 @@ async def _anthropic_message(*, system, messages, model, schema=None):
         fallbacks='default',
     ) as stream:
         message = await stream.get_final_message()
+    usage.record_claude(message, model)  # a refused or cut-off answer is paid for too
     if message.stop_reason == 'refusal':
         details = message.stop_details
         raise RuntimeError(f"Claude declined the request{f': {details.explanation}' if details and details.explanation else ''}")
@@ -192,15 +204,20 @@ def _add_usage(total, message):
 
 async def anthropic_structured_call(*, system, content, schema, schema_name, model=None, with_usage=False):
     """structured_call on Claude, whatever PIPELINE_PROVIDER says. With `with_usage`,
-    returns `(parsed, usage)`, the usage summed over the repair turn too."""
-    usage = {'input': 0, 'cached': 0, 'output': 0}
-    result = lambda value: (value, usage) if with_usage else value
-    model = model or anthropic_model_name()
+    returns `(parsed, tokens)`, the tokens summed over the repair turn too."""
+    with tracing.for_tenant():
+        return await _anthropic_structured_call(system=system, content=content, schema=schema, schema_name=schema_name,
+                                                model=model or anthropic_model_name(), with_usage=with_usage)
+
+
+async def _anthropic_structured_call(*, system, content, schema, schema_name, model, with_usage):
+    tokens = {'input': 0, 'cached': 0, 'output': 0}
+    result = lambda value: (value, tokens) if with_usage else value
     messages = [{'role': 'user', 'content': [_anthropic_part(p) for p in content]}]
     if schema_name not in _uncompilable_schemas:
         try:
             message = await _anthropic_message(system=system, messages=messages, model=model, schema=schema)
-            _add_usage(usage, message)
+            _add_usage(tokens, message)
             return result(json.loads(_answer_text(message)))
         except BadRequestError as err:
             # The API has no distinct error type for this; it is a 400 with this message.
@@ -212,7 +229,7 @@ async def anthropic_structured_call(*, system, content, schema, schema_name, mod
     # validated here, with one repair turn if it doesn't conform.
     system = f'{system}\n\n{SCHEMA_INSTRUCTIONS}{json.dumps(schema)}'
     message = await _anthropic_message(system=system, messages=messages, model=model)
-    _add_usage(usage, message)
+    _add_usage(tokens, message)
     value, problem = _parse_unconstrained(_answer_text(message), schema)
     if problem is None:
         return result(value)
@@ -221,7 +238,7 @@ async def anthropic_structured_call(*, system, content, schema, schema_name, mod
         {'role': 'user', 'content': f'Your answer does not conform to the schema: {problem}\n\nSend the whole corrected JSON object.'},
     ]
     message = await _anthropic_message(system=system, messages=messages, model=model)
-    _add_usage(usage, message)
+    _add_usage(tokens, message)
     value, problem = _parse_unconstrained(_answer_text(message), schema)
     if problem is not None:
         raise RuntimeError(f'Claude\'s {schema_name} answer did not conform to its schema after a repair turn: {problem}')
@@ -241,23 +258,25 @@ async def structured_call(*, system, content, schema, schema_name, model=None, w
     if provider() == 'anthropic':
         return await anthropic_structured_call(system=system, content=content, schema=schema, schema_name=schema_name,
                                                 model=model or model_name(), with_usage=with_usage)
-    response = await get_client().responses.create(
-        model=model or model_name(),
-        input=[
-            {'role': 'system', 'content': system},
-            {'role': 'user', 'content': content},
-        ],
-        text={'format': {'type': 'json_schema', 'name': schema_name, 'strict': True, 'schema': schema}},
-    )
+    with tracing.for_tenant():
+        response = await get_client().responses.create(
+            model=model or model_name(),
+            input=[
+                {'role': 'system', 'content': system},
+                {'role': 'user', 'content': content},
+            ],
+            text={'format': {'type': 'json_schema', 'name': schema_name, 'strict': True, 'schema': schema}},
+        )
+    usage.record_openai(response, model or model_name())
     parsed = json.loads(response.output_text)
     if not with_usage:
         return parsed
-    usage = getattr(response, 'usage', None)
-    details = getattr(usage, 'input_tokens_details', None)
+    u = getattr(response, 'usage', None)
+    details = getattr(u, 'input_tokens_details', None)
     return parsed, {
-        'input': getattr(usage, 'input_tokens', 0) or 0,
+        'input': getattr(u, 'input_tokens', 0) or 0,
         'cached': getattr(details, 'cached_tokens', 0) or 0,
-        'output': getattr(usage, 'output_tokens', 0) or 0,
+        'output': getattr(u, 'output_tokens', 0) or 0,
     }
 
 

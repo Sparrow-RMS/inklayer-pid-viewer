@@ -9,6 +9,7 @@ import HazopWorksheet from './components/HazopWorksheet'
 import RecommendationsModal from './components/RecommendationsModal'
 import StudyPackage from './components/StudyPackage'
 import BotsPanel from './components/BotsPanel'
+import { BOTS_ENABLED } from './lib/features'
 import Plant3DView from './components/Plant3DView'
 import UploadScreen from './components/UploadScreen'
 import ActionToast from './design/ActionToast'
@@ -167,11 +168,13 @@ function Toolbar(props: {
         <span className="viewer-toolbar-label">Study package</span>
         {props.packageProgress && <span className={`viewer-toolbar-pill${missing ? ' warn' : ''}`}>{props.packageProgress.provided}/{props.packageProgress.total}</span>}
       </button>
-      {/* The HAZOP team's members: built-in Bots, your own agents, and what each may use (agent/src/hazop_agent/bots/). */}
-      <button aria-label="Bots" onClick={props.onOpenBots} title="Make Bots, give them drawing tools and MCP servers, or connect your own agent">
-        <svg {...ICON}><rect x="2.5" y="5" width="11" height="8" rx="1.5" /><path d="M8 5V2.5M6 9v.5M10 9v.5" /></svg>
-        <span className="viewer-toolbar-label">Bots</span>
-      </button>
+      {/* The HAZOP team's members: built-in Bots, your own agents, and what each may use (agent/src/hazop_agent/bots/). Parked: lib/features.ts. */}
+      {BOTS_ENABLED && (
+        <button aria-label="Bots" onClick={props.onOpenBots} title="Make Bots, give them drawing tools and MCP servers, or connect your own agent">
+          <svg {...ICON}><rect x="2.5" y="5" width="11" height="8" rx="1.5" /><path d="M8 5V2.5M6 9v.5M10 9v.5" /></svg>
+          <span className="viewer-toolbar-label">Bots</span>
+        </button>
+      )}
       <div className="viewer-toolbar-menu">
         <button aria-label="3D" aria-haspopup="menu" aria-expanded={menu === '3d'} onClick={(e) => toggle('3d', e)}>
           <svg {...ICON}><path d="M8 1.5l5.5 3v7L8 14.5l-5.5-3v-7zM2.5 4.5L8 8l5.5-3.5M8 8v6.5" /></svg>
@@ -795,7 +798,13 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     try {
       const outcome: { result?: { document: unknown; source: string; report: string }; failure?: string } = {}
       await runPipeline(pdfData.slice(0), fileName, maxNodes, (event) => {
-        if (event.type === 'run') {
+        if (event.type === 'queued') {
+          setStatus(event.ahead
+            ? `Queued: ${event.ahead} of your organisation's run${event.ahead === 1 ? '' : 's'} ahead. It starts on its own; you can keep working.`
+            : 'Queued: waiting for a free slot. It starts on its own; you can keep working.')
+        } else if (event.type === 'started') {
+          setStatus('Starting the HAZOP pipeline…')
+        } else if (event.type === 'run') {
           if (!event.cached)
             setPipelineRun({ open: true, phase: 'running', startedAt: Date.now(), lines: [], steps: {}, consolidating: maxNodes !== null })
         } else if (event.type === 'progress') {
@@ -1567,9 +1576,9 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
           onOpenSaved={handleOpenSaved}
           openingSaved={openingSaved}
           openSavedError={openSavedError}
-          onManageBots={() => setBotsOpen(true)}
+          onManageBots={BOTS_ENABLED ? () => setBotsOpen(true) : undefined}
         />
-        {botsOpen && <BotsPanel studyId={null} rightOffset={0} onClose={() => setBotsOpen(false)} onNodesChanged={() => {}} />}
+        {BOTS_ENABLED && botsOpen && <BotsPanel studyId={null} rightOffset={0} onClose={() => setBotsOpen(false)} onNodesChanged={() => {}} />}
       </>
     )
 
@@ -1807,7 +1816,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
           onChanged={setStudyPackage}
         />
       )}
-      {botsOpen && (
+      {BOTS_ENABLED && botsOpen && (
         <BotsPanel
           studyId={studyId}
           rightOffset={chatCollapsed ? 0 : CHAT_WIDTH_PX}

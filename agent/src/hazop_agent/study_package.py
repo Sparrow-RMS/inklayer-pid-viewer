@@ -68,7 +68,7 @@ def _connect():
 
 
 def _documents_dir(study_id):
-    return jobs.jobs_root() / 'studies' / study_id / 'documents'
+    return jobs.study_dir(study_id) / 'documents'
 
 
 def _safe_name(name):

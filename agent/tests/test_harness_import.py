@@ -104,7 +104,9 @@ def test_cli_import_harness_without_pdf(jobs_dir, tmp_path, monkeypatch, capsys)
     from hazop_agent.harness import import_job
     seen = []
     monkeypatch.setattr(import_job, 'import_run', lambda *a: seen.append(a) or 'job-x')
-    assert cli.main(['import-harness', str(tmp_path)]) == 0
+    from .conftest import TEST_TENANT, add_test_user, user_as
+    add_test_user(user_as('admin'))
+    assert cli.main(['import-harness', str(tmp_path), '--tenant', TEST_TENANT]) == 0
     assert seen == [(str(tmp_path), None, None)]
     assert 'job-x' in capsys.readouterr().out
 

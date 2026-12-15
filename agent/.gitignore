@@ -11,4 +11,6 @@ wheels/
 
 # Secrets
 .env
+# Model prices for billing (MODEL_PRICES_FILE): may hold negotiated rates
+model-prices.json
 .pytest_cache/

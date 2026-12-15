@@ -34,28 +34,37 @@ old table is kept as hazop_rows_legacy.
 import asyncio
 import io
 import json
-import os
 import re
 import sqlite3
 import uuid
 from collections import Counter
 from contextlib import closing
-from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import locks
-from .auth import _SCHEMA as _USERS_SCHEMA
-from .auth import current_user, require
+from . import locks, tenancy, usage
+from .auth import require, signed_in
 from .pipeline import edits, jobs
 from .streaming import STREAM_HEADERS, json_when_done
 from .worksheet_xlsx import DEFAULT as DEFAULT_TEMPLATE
 from .worksheet_xlsx import build_xlsx, list_templates
 
 RecommendationStatus = Literal['open', 'in progress', 'closed']
+
+# Comment authors are user ids from the accounts database (auth.py), so these columns
+# have no foreign key: a removed user's comments keep the id and show as "Removed user".
+_COMMENT_COLUMNS = {
+    'comment_threads': """
+    id TEXT PRIMARY KEY, study_id TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'comment',
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')), resolved_by TEXT, resolved_at TEXT,
+    created_by TEXT, created_at TEXT NOT NULL""",
+    'comments': """
+    id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES comment_threads(id) ON DELETE CASCADE,
+    author_id TEXT, body TEXT NOT NULL, created_at TEXT NOT NULL, edited_at TEXT""",
+}
 
 _SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -98,21 +107,16 @@ CREATE TABLE IF NOT EXISTS hazop_notes (
     id TEXT PRIMARY KEY, deviation_id TEXT NOT NULL REFERENCES hazop_deviations(id) ON DELETE CASCADE,
     cause_id TEXT REFERENCES hazop_causes(id) ON DELETE CASCADE, kind TEXT NOT NULL, item TEXT NOT NULL DEFAULT '',
     blocks TEXT NOT NULL DEFAULT '', decides TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS comment_threads (
-    id TEXT PRIMARY KEY, study_id TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'comment',
-    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')), resolved_by TEXT, resolved_at TEXT,
-    created_by TEXT REFERENCES users(id) ON DELETE SET NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS comment_threads ({threads});
 CREATE INDEX IF NOT EXISTS comment_threads_study ON comment_threads (study_id);
-CREATE TABLE IF NOT EXISTS comments (
-    id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES comment_threads(id) ON DELETE CASCADE,
-    author_id TEXT REFERENCES users(id) ON DELETE SET NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, edited_at TEXT);
+CREATE TABLE IF NOT EXISTS comments ({comments});
 CREATE TABLE IF NOT EXISTS comment_anchors (
     id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES comment_threads(id) ON DELETE CASCADE,
     kind TEXT NOT NULL, item_id TEXT NOT NULL, field TEXT, quote TEXT, quote_start INTEGER, quote_end INTEGER);
 CREATE INDEX IF NOT EXISTS comment_anchors_item ON comment_anchors (kind, item_id);
 CREATE INDEX IF NOT EXISTS comment_anchors_thread ON comment_anchors (thread_id);
 CREATE INDEX IF NOT EXISTS comments_thread ON comments (thread_id);
-"""
+""".format(threads=_COMMENT_COLUMNS['comment_threads'], comments=_COMMENT_COLUMNS['comments'])
 
 # Columns added after the first release, per table. One migration adds whatever is missing (see _connect).
 # origin: model / person / NULL (legacy, unknown). edited: a person changed the row or something under it.
@@ -148,8 +152,13 @@ def parameter_of(text):
 
 
 def db_path():
-    # Read at call time, like jobs_root(), so tests can redirect it.
-    return Path(os.environ.get('HAZOP_DB') or jobs.jobs_root() / 'hazop.sqlite3')
+    """The current organisation's worksheet database (jobs.jobs_root())."""
+    return jobs.jobs_root() / 'hazop.sqlite3'
+
+
+def db_path_for(tenant_id):
+    """One organisation's worksheet database, for work that names it (tests, maintenance)."""
+    return jobs.tenant_root(tenant_id) / 'hazop.sqlite3'
 
 
 def _connect():
@@ -158,7 +167,8 @@ def _connect():
     conn = sqlite3.connect(path)
     try:
         conn.row_factory = sqlite3.Row
-        conn.executescript(_USERS_SCHEMA + _SCHEMA)  # comments reference users
+        conn.executescript(_SCHEMA)
+        _drop_user_foreign_keys(conn)  # outside a transaction; leaves foreign keys ON
         if _worksheet_migration_pending(conn):
             with conn:
                 conn.execute('BEGIN IMMEDIATE')
@@ -190,6 +200,37 @@ def _table_columns(conn, table):
 
 def _worksheet_migration_pending(conn):
     return any(not set(columns) <= _table_columns(conn, table) for table, columns in _COLUMNS.items()) or _has_flat_rows(conn)
+
+
+def _drop_user_foreign_keys(conn):
+    """One-time rebuild of the comment tables made when users lived in this database:
+    their author columns referenced users(id), and users now live in the accounts
+    database (auth.py). Rows, ids and order are kept. The old users table is left
+    alone, as a backup of the accounts moved out of it."""
+    def stale():
+        return [t for t in _COMMENT_COLUMNS
+                if any(fk['table'] == 'users' for fk in conn.execute(f'PRAGMA foreign_key_list({t})'))]
+    if not stale():
+        return
+    conn.execute('PRAGMA foreign_keys = OFF')  # only takes effect outside a transaction
+    conn.execute('BEGIN IMMEDIATE')
+    try:
+        for table in stale():  # checked again under the lock: another connection may have just done it
+            columns = [c['name'] for c in conn.execute(f'PRAGMA table_info({table})')]
+            conn.execute(f'CREATE TABLE {table}_rebuilt ({_COMMENT_COLUMNS[table]})')
+            conn.execute(f"INSERT INTO {table}_rebuilt ({','.join(columns)}) SELECT {','.join(columns)} FROM {table} ORDER BY rowid")
+            conn.execute(f'DROP TABLE {table}')
+            conn.execute(f'ALTER TABLE {table}_rebuilt RENAME TO {table}')
+        conn.execute('CREATE INDEX IF NOT EXISTS comment_threads_study ON comment_threads (study_id)')
+        conn.execute('CREATE INDEX IF NOT EXISTS comments_thread ON comments (thread_id)')
+        if conn.execute('PRAGMA foreign_key_check').fetchall():
+            raise RuntimeError('rebuilding the comment tables broke a foreign key; nothing was changed')
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        conn.execute('PRAGMA foreign_keys = ON')
 
 
 def _migrate_flat_rows(conn):
@@ -544,7 +585,7 @@ class AttachIn(BaseModel):
 
 
 @router.post('/studies/{study_id}/nodes/{node_id}/attach-legacy')
-def attach_legacy_rows(study_id: str, node_id: str, body: AttachIn, user=Depends(current_user)):
+def attach_legacy_rows(study_id: str, node_id: str, body: AttachIn, user=Depends(signed_in)):
     """A person confirms that these rows with no node identity belong to this node: they take its UUID."""
     ids = list(dict.fromkeys(body.deviationIds))
     with closing(_connect()) as conn, conn:
@@ -665,8 +706,9 @@ def _generation_nodes(study_id, node_id):
     return []
 
 
-# Drafts in progress, by (study, node uuid or id): a second click or a retry waits for the
-# draft already running instead of paying for another.
+# Drafts in progress, by (organisation, study, node uuid or id): a second click or a retry waits for
+# the draft already running instead of paying for another. The organisation is part of the
+# key because two organisations can have the same study id (the same drawing).
 _drafts = {}
 
 
@@ -707,7 +749,7 @@ async def generate_node_worksheet(study_id: str, node_id: str, body: GenerateIn 
     if requested_uuid and requested_uuid != initial_node.get('nodeUuid'):
         raise HTTPException(409, 'This node identity is no longer current. Reload before generating.')
     refuse_waiting_rows(study_id, node_id, initial_node)
-    key = (study_id, initial_node.get('nodeUuid') or node_id)
+    key = (tenancy.current_tenant_id(), study_id, initial_node.get('nodeUuid') or node_id)
     task = _drafts.get(key)
     if task is None:
         task = _drafts[key] = asyncio.create_task(_draft_locked(key, study_id, node_id, requested_uuid, initial_node))
@@ -716,7 +758,8 @@ async def generate_node_worksheet(study_id: str, node_id: str, body: GenerateIn 
 
 
 async def _draft_locked(key, study_id, node_id, requested_uuid, initial_node):
-    async with locks.node_lock(*key):  # also covers a Generate that is not on this route
+    usage.begin('worksheet', study_id)  # its own task
+    async with locks.node_lock((key[0], study_id), key[2]):  # also covers a Generate that is not on this route
         return await _generate_locked(study_id, node_id, requested_uuid, initial_node)
 
 
@@ -982,7 +1025,7 @@ def _decide(proposal_id, action, user):
 
 
 for _action in _DECISIONS:
-    def _decision(proposal_id: str, user=Depends(current_user), action=_action):
+    def _decision(proposal_id: str, user=Depends(signed_in), action=_action):
         return _decide(proposal_id, action, user)
 
     router.add_api_route(f'/proposals/{{proposal_id}}/{_action}', _decision, methods=['POST'])
