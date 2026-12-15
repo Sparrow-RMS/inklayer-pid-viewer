@@ -633,3 +633,12 @@ def test_trace_route_returns_the_ownership_fields(jobs_dir, client):
     ev = client.get('/agent/harness/runs/abc123abc123/trace').json()['events']
     assert ev == feed_all(ownership_trace())
     assert {'seq', 'agentKey', 'parentId'} <= ev[1].keys() and ev[0]['regionName'] == 'loading'
+
+
+def test_a_stdout_line_over_64kb_does_not_kill_the_run(jobs_dir, client, monkeypatch):
+    # LangSmith warnings can be megabytes on one line; the default 64 KB stream limit raised ValueError.
+    monkeypatch.setenv('HARNESS_COMMAND', f'{sys.executable} {SYNTH.parent / "long_line_harness.py"}')
+    run_id = events(post(client))[0]['runId']
+    wait_status(client, run_id, 'failed')  # stub makes no job, so it ends failed, but through the normal path
+    log = next((jobs_dir / 'harness-runs').glob(f'*/{run_id}.stdout.log')).read_text(encoding='utf-8')
+    assert 'tail-line' in log  # the reader got past the long line

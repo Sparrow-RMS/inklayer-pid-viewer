@@ -40,6 +40,7 @@ router = APIRouter()
 RUNS: dict[str, dict] = {}
 _TASKS: set[asyncio.Task] = set()
 AGENT_ROOT = Path(__file__).resolve().parents[2]
+STDOUT_LINE_LIMIT = 16 * 1024 * 1024
 POLL_S = 1.0
 INTERRUPTED = 'interrupted: the server stopped during the run'
 
@@ -351,6 +352,7 @@ async def run(request: Request, fileName: str = Query('document.pdf')):
               'elapsedS': 0, 'costUsd': 0, 'message': 'starting the harness', 'jobId': None, 'runDir': None, 'events': [], 'answer': '', 'proc': None}
         proc = await asyncio.create_subprocess_exec(*_command(pdf), stdout=asyncio.subprocess.PIPE,
                                                     stderr=asyncio.subprocess.STDOUT, cwd=AGENT_ROOT,
+                                                    limit=STDOUT_LINE_LIMIT,  # default 64 KB; LangSmith warnings can be far longer
                                                     env={**os.environ, 'OPENAI_LOG': 'info'},
                                                     start_new_session=os.name != 'nt')
         st['proc'] = proc
