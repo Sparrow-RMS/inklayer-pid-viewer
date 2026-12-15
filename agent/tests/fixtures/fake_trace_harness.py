@@ -13,6 +13,9 @@ run = Path(sys.argv[1]).parent / 'runs' / 'B-synthetic'
 (run / 'scratch').mkdir()
 (run / 'scratch' / 'a.png').write_bytes(b'\x89PNG\r\n\x1a\n' + b'0' * 20)
 print(f'run folder: {run}', flush=True)
+if os.environ.get('FAKE_HARNESS_SANDBOX'):
+    print('e2b sandbox: sbx-test', flush=True)
+    print(f"ledger: {os.environ.get('HARNESS_LEDGER')}", flush=True)
 
 
 def line(t, node, data, ns=()):

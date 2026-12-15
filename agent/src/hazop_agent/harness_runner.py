@@ -16,6 +16,7 @@ A watcher task, not tied to the request, owns RUN_LOCK from start to exit, so a 
 browser tab never leaves a half-watched run or a stuck lock.
 """
 import asyncio
+import contextlib
 import json
 import os
 import re
@@ -233,6 +234,22 @@ def _usage_cost(line, model, total):
     return total.get('cost', 0.0)
 
 
+def _ledger():
+    return jobs.jobs_root() / 'harness-runs' / 'e2b-ledger.jsonl'  # every E2B run of this organisation; the harness appends its own line
+
+
+async def _kill_run(st, proc):
+    """Kill the harness, and its E2B VM too: a harness killed mid-run never gets to close it, nor to write its ledger line."""
+    await asyncio.to_thread(_kill_tree, proc)  # taskkill blocks: not on the event loop
+    if st.get('sandboxId'):
+        from .harness import e2b_shell  # only E2B runs need the SDK
+        await asyncio.to_thread(e2b_shell.kill_sandbox, st['sandboxId'])
+        seconds = round(time.time() - st.get('sandboxT0', time.time()), 1)  # from the harness's `e2b sandbox:` line: a little short
+        e2b_shell.ledger_append(_ledger(), {'ts': jobs.now_iso(), 'run': Path(st['runDir']).name if st.get('runDir') else None, 'runId': None,
+                                            'appRunId': st['runId'], 'sandboxId': st['sandboxId'], 'sandboxSeconds': seconds,
+                                            'e2bUsd': e2b_shell.e2b_usd(seconds), 'modelUsd': st['costUsd'], 'estimated': True})
+
+
 def _command(pdf):
     if os.environ.get('HARNESS_COMMAND'):
         return os.environ['HARNESS_COMMAND'].split() + [str(pdf)] + _flags()
@@ -255,9 +272,18 @@ def _save(st):
     _status_path(st).write_text(json.dumps({k: v for k, v in st.items() if k not in ('proc', 'events')}), encoding='utf-8')
 
 
+def _timing_cost(st):
+    """The `timing` and `cost` run.json holds, once the harness has written it; additive keys for the status and trace routes."""
+    try:
+        rec = json.loads((Path(st['runDir']) / 'run.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError, TypeError, KeyError):
+        return {}
+    return {k: rec[k] for k in ('timing', 'cost') if k in rec}
+
+
 def _public(st):
     return {'runId': st['runId'], 'status': st['status'], 'startedAt': st['startedAt'], 'elapsedS': st['elapsedS'],
-            'costUsd': st['costUsd'], 'message': st['message'], 'jobId': st.get('jobId')}
+            'costUsd': st['costUsd'], 'message': st['message'], 'jobId': st.get('jobId'), **_timing_cost(st)}
 
 
 async def _watch(st, proc):
@@ -267,7 +293,9 @@ async def _watch(st, proc):
 
     async def read_stdout():
         # Keep every line: the OpenAI client's retry and 429 messages only appear here.
-        with open(_status_path(st).with_suffix('').with_suffix('.stdout.log'), 'a', encoding='utf-8') as log:
+        # Also kept in the run folder (trace/stdout.log), so the record of a failed or cancelled run holds what the harness printed.
+        with open(_status_path(st).with_suffix('').with_suffix('.stdout.log'), 'a', encoding='utf-8') as log, contextlib.ExitStack() as stack:
+            mirror = None
             async for raw in proc.stdout:
                 text = raw.decode('utf-8', 'replace').strip()
                 log.write(text + '\n')
@@ -275,6 +303,19 @@ async def _watch(st, proc):
                 if text.startswith('run folder:'):
                     run_dir[0] = Path(text.split(':', 1)[1].strip())
                     st['runDir'] = str(run_dir[0])
+                elif text.startswith('e2b sandbox:'):
+                    st.update(sandboxId=text.split(':', 1)[1].strip(), sandboxT0=time.time())
+                if run_dir[0] and mirror is None:
+                    try:
+                        (run_dir[0] / 'trace').mkdir(parents=True, exist_ok=True)
+                        mirror = stack.enter_context(open(run_dir[0] / 'trace' / 'stdout.log', 'a', encoding='utf-8'))
+                        mirror.write(text + '\n')  # the `run folder:` line itself
+                        mirror.flush()
+                    except OSError:
+                        mirror = False
+                elif mirror:
+                    mirror.write(text + '\n')
+                    mirror.flush()
 
     def tail():
         nonlocal offset
@@ -310,7 +351,7 @@ async def _watch(st, proc):
     finally:
         try:
             if proc.returncode is None:
-                await asyncio.to_thread(_kill_tree, proc)  # taskkill blocks: not on the event loop
+                await _kill_run(st, proc)
             if st['status'] == 'running':  # cancelled mid-run
                 st.update(status='failed', message=INTERRUPTED)
             _save(st)
@@ -353,7 +394,7 @@ async def run(request: Request, fileName: str = Query('document.pdf')):
         proc = await asyncio.create_subprocess_exec(*_command(pdf), stdout=asyncio.subprocess.PIPE,
                                                     stderr=asyncio.subprocess.STDOUT, cwd=AGENT_ROOT,
                                                     limit=STDOUT_LINE_LIMIT,  # default 64 KB; LangSmith warnings can be far longer
-                                                    env={**os.environ, 'OPENAI_LOG': 'info'},
+                                                    env={**os.environ, 'OPENAI_LOG': 'info', 'HARNESS_LEDGER': str(_ledger())},
                                                     start_new_session=os.name != 'nt')
         st['proc'] = proc
         _save(st)
@@ -442,7 +483,7 @@ def trace(run_id: str):
         raise HTTPException(404, 'no trace')
     st, parser = _load(run_id), TraceEvents()
     events = [e for ln in f.read_text(encoding='utf-8', errors='replace').splitlines() for e in parser.feed(ln)]
-    return {'events': events, 'status': st['status'], 'answer': parser.answer, 'elapsedS': st['elapsedS'], 'costUsd': st['costUsd']}
+    return {'events': events, 'status': st['status'], 'answer': parser.answer, 'elapsedS': st['elapsedS'], 'costUsd': st['costUsd'], **_timing_cost(st)}
 
 
 @router.post('/agent/harness/runs/{run_id}/cancel')  # admin only: the router's writes_need('admin')
@@ -452,7 +493,7 @@ async def cancel(run_id: str):
     if st['status'] != 'running' or not proc or proc.returncode is not None:  # finished, cancelled, or already exiting
         return {'status': st['status']}
     st['cancelRequested'] = True
-    await asyncio.to_thread(_kill_tree, proc)
+    await _kill_run(st, proc)
     for _ in range(100):  # the watcher flushes the last events and sets the status
         if st['status'] != 'running':
             break

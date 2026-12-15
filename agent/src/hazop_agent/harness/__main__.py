@@ -5,7 +5,8 @@ the interlock table and the HAZOP node breakdown in one run.
         [--minutes 10] [--max-usd 2] [--offline] [--packages opencv-python-headless,numpy]
 
 The agent gets Deep Agents' file tools (rooted at the run folder), a shell whose
-commands run in a sandbox (harness/sandbox.py: Codex's Windows sandbox, or bubblewrap on Linux), its to-do list,
+commands run in a sandbox (harness/sandbox.py: Codex's Windows sandbox, or bubblewrap on Linux; or, with
+HARNESS_SANDBOX=e2b, an E2B cloud VM: harness/e2b_shell.py), its to-do list,
 and sub-agents. Variant B gets the drawing, its text layer and the legend; A also
 gets the drawn vector strokes and the pipeline's traced pipe network. Each run gets
 its own folder, <pdf dir>/runs/<variant>-<UTC stamp>/, which is both the agent's
@@ -41,6 +42,8 @@ from ..pipeline import network
 from ..pipeline.pdf import extract_text_items, extract_vector_segments, load_pdf, page_geometry
 from ..pipeline.sheet.revisions import cloud_regions, red_text_ids, scan_page
 from .check_nodes import build_nodes, load_step1
+from .e2b_shell import E2B_BASIS, E2B_CREDIT_USD, E2BShell, ledger_append, ledger_spent
+from .langsmith_hide import hide_images_in_langsmith
 from .prices import PRICES
 
 HERE = Path(__file__).parent
@@ -58,12 +61,20 @@ SYSTEM = ('You are a meticulous P&ID reader working in a sandboxed folder. Follo
           'passes, kit\\check_nodes.py reports no errors and every warning is answered. The time limit is a cap, not a target.')
 
 
-def for_platform(text):
-    """The prompts are written for Windows PowerShell and `kit\\x.py` paths; on Linux the shell is bash and paths use /."""
-    if os.name == 'nt':
+# In an E2B VM the shell's `/` is the VM's root, not the run folder (the file tools' `/`), and the shell starts in the run folder.
+E2B_PATHS = ('File tools take paths like `/scratch/x`, but shell commands, and the scripts you write, run inside the run folder: '
+             'use relative paths there (`scratch/x`, `kit/render.py`, `input/page.json`), never a leading slash.')
+
+
+def for_platform(text, bash=None, e2b=False):
+    """The prompts are written for Windows PowerShell and `kit\\x.py` paths; with bash (the default on Linux, and in an E2B VM) paths use /."""
+    if bash is None:
+        bash = e2b or os.name != 'nt'
+    if not bash:
         return text
     text = text.replace('**Windows PowerShell** command', '**bash** command')
-    text = text.replace('(not bash: no heredocs, no `&&`)', '(a plain bash shell: run one command at a time)')
+    shell_note = '(a plain bash shell: run one command at a time)'
+    text = text.replace('(not bash: no heredocs, no `&&`)', f'{shell_note} {E2B_PATHS}' if e2b else shell_note)
     return re.sub(r'\b(kit|scratch)\\', r'\1/', text)
 
 
@@ -81,28 +92,73 @@ def main(argv=None):
     cli._load_env()
     if not os.environ.get('OPENAI_API_KEY'):
         sys.exit('OPENAI_API_KEY is not set (agent/.env)')
+    mode = os.environ.get('HARNESS_SANDBOX') or 'local'
+    if mode not in ('local', 'e2b'):
+        sys.exit(f'HARNESS_SANDBOX must be local or e2b, not {mode!r}')
+    e2b = mode == 'e2b'
+    if e2b and args.minutes > 50:  # the free tier caps a VM's life at 1 hour, and setup and a margin take 10 minutes of it
+        sys.exit(f'--minutes {args.minutes:g} is too long for an E2B sandbox: at most 50')
+    if e2b and args.offline and not os.environ.get('HARNESS_E2B_TEMPLATE'):
+        sys.exit('--offline with E2B needs HARNESS_E2B_TEMPLATE, a template that already has pymupdf: pymupdf cannot be installed offline')
 
+    began = time.time()
     run_dir = args.pdf.resolve().parent / 'runs' / f"{args.variant}-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
     packages = BASE_PACKAGES + [p.strip() for p in args.packages.split(',') if p.strip()]
     print(f'run folder: {run_dir}', flush=True)
-    prepare(run_dir, args.pdf, args.variant, args.minutes, packages)
-    before = freeze(run_dir)
+    prepare(run_dir, args.pdf, args.variant, args.minutes, packages, e2b)
+    shell = None
+    if e2b:
+        shell = E2BShell(run_dir, network=not args.offline, minutes=args.minutes, packages=packages)  # prints `e2b sandbox: <id>`
+    record, ledger = {}, os.environ.get('HARNESS_LEDGER')  # the app names the credit ledger; a run from the command line has none
+    try:
+        before = shell.freeze() if shell else freeze(run_dir)
+        started = time.time()
+        record = run_agent(run_dir, args, shell)
+        record['wallSeconds'] = round(time.time() - started, 1)
+        after = shell.freeze() if shell else freeze(run_dir)
+    finally:
+        if shell:
+            shell.close()  # the last pull into run_dir, then the VM is killed; before the timeline and assembly read run_dir
+            if ledger:  # in finally: a run that failed also used the VM
+                used = shell.summary()
+                ledger_append(ledger, {'ts': _iso(time.time()), 'run': run_dir.name, 'runId': record.get('runId'), 'sandboxId': shell.id,
+                                       'sandboxSeconds': used['sandboxSeconds'], 'e2bUsd': used['e2bUsd'], 'modelUsd': record.get('costUsd') or 0})
 
-    started = time.time()
-    record = run_agent(run_dir, args)
-    record['wallSeconds'] = round(time.time() - started, 1)
-
-    added = sorted(set(freeze(run_dir)) - set(before))
+    added = sorted(set(after) - set(before))
     (run_dir / 'trace' / 'packages.txt').write_text('\n'.join(added) + '\n', encoding='utf-8')
     write_timeline(run_dir)
+    record['timing'], record['cost'] = timing_and_cost(record, shell, began, started, time.time(), ledger)
+    record['sandbox'] = ({'kind': 'e2b', 'id': shell.id, 'finalPull': 'ok' if shell.final_pull_ok else 'failed',
+                          'freeze': 'failed' if shell.freeze_failed else 'ok'} if shell else {'kind': 'local'})
     record.update(settings={k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()},
                   prices=PRICES[args.model], basePackages=packages, installedPackages=added, output=assemble(run_dir, args))
     record['langsmith'] = check_langsmith(record.get('runId'))
     (run_dir / 'run.json').write_text(json.dumps(record, indent=2), encoding='utf-8')
-    print(json.dumps({k: record.get(k) for k in ('stopReason', 'error', 'wallSeconds', 'usage', 'costUsd', 'output', 'langsmith')}, indent=2))
+    print(json.dumps({k: record.get(k) for k in ('stopReason', 'error', 'wallSeconds', 'usage', 'costUsd', 'timing', 'cost', 'output', 'langsmith')}, indent=2))
 
 
-def prepare(run_dir, pdf, variant, minutes, packages):
+def _iso(t):
+    return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec='seconds')
+
+
+def timing_and_cost(record, shell, began, agent_started, ended, ledger=None):
+    """run.json's `timing` and `cost`. The E2B part is an estimate (see e2b_shell.E2B_BASIS); a local run costs the model only."""
+    box = shell.summary() if shell else {}
+    timing = {'startedAt': _iso(began), 'endedAt': _iso(ended), 'wallSeconds': round(ended - began, 1), 'setupSeconds': round(agent_started - began, 1),
+              'agentSeconds': record.get('wallSeconds'), **{k: box.get(k) for k in ('sandboxSeconds', 'sandboxSetupSeconds', 'e2bCallsMs', 'commands', 'fileToolCalls', 'pulls')}}
+    model, e2b = record.get('costUsd') or 0, box.get('e2bUsd', 0)
+    cost = {'modelUsd': model, 'e2bUsd': e2b, 'totalUsd': round(model + e2b, 4), 'e2bBasis': E2B_BASIS, 'e2bSpentUsdTotal': None, 'e2bCreditRemainingEstimateUsd': None}
+    if shell and ledger:  # the ledger holds every E2B run of this organisation, this one included
+        cost['e2bSpentUsdTotal'] = ledger_spent(ledger)
+        cost['e2bCreditRemainingEstimateUsd'] = round(E2B_CREDIT_USD - cost['e2bSpentUsdTotal'], 4)  # an estimate: the dashboard has the real balance
+    return timing, cost
+
+
+# In an E2B run the agent's kit/check*.py are not run in the VM (it has no pipeline code); the shell runs them on the host.
+E2B_STUB = 'import sys\nprint("run `python kit/{name}` as a command on its own (no pipes or &&)")\nsys.exit(2)\n'
+
+
+def prepare(run_dir, pdf, variant, minutes, packages, e2b=False):
     for sub in ('input', 'kit', 'scratch', 'output', 'trace'):
         (run_dir / sub).mkdir(parents=True, exist_ok=True)
     shutil.copy(pdf, run_dir / 'input' / 'drawing.pdf')
@@ -121,14 +177,17 @@ def prepare(run_dir, pdf, variant, minutes, packages):
         _dump(run_dir / 'input' / 'network.json', network.trace_page(page, 0, [], text_items))
     for f in (HERE / 'kit').glob('*.py'):
         # check_nodes.py runs the pipeline's checks in this (host) Python; the sandbox venv lacks the package.
-        (run_dir / 'kit' / f.name).write_text(f.read_text(encoding='utf-8').replace('{host_python}', sys.executable), encoding='utf-8')
+        text = E2B_STUB.format(name=f.name) if e2b and f.name in ('check.py', 'check_nodes.py') else f.read_text(encoding='utf-8').replace('{host_python}', sys.executable)
+        (run_dir / 'kit' / f.name).write_text(text, encoding='utf-8')
     task = (HERE / 'TASK.md').read_text(encoding='utf-8')
-    (run_dir / 'TASK.md').write_text(for_platform(task).replace('{minutes}', f'{minutes:g}').replace('{variant_inputs}', VARIANT_INPUTS[variant]),
+    (run_dir / 'TASK.md').write_text(for_platform(task, e2b=e2b).replace('{minutes}', f'{minutes:g}').replace('{variant_inputs}', VARIANT_INPUTS[variant]),
                                      encoding='utf-8')
     # The region sub-agents' system prompt, kept in the run folder as the record of what they saw.
     region = (HERE / 'REGION.md').read_text(encoding='utf-8')
-    (run_dir / 'REGION.md').write_text(for_platform(region).replace('{variant_inputs}', VARIANT_INPUTS[variant])
+    (run_dir / 'REGION.md').write_text(for_platform(region, e2b=e2b).replace('{variant_inputs}', VARIANT_INPUTS[variant])
                                        .replace('{legend}', LEGEND.read_text(encoding='utf-8')), encoding='utf-8')
+    if e2b:  # the VM makes its own venv
+        return
     uv = os.environ.get('UV') or shutil.which('uv')
     subprocess.run([uv, 'venv', str(run_dir / '.venv'), '--python', sys.executable, '--quiet'], check=True)
     subprocess.run([uv, 'pip', 'install', '--python', str(run_dir / '.venv'), '--quiet', *packages], check=True)
@@ -140,10 +199,13 @@ def freeze(run_dir):
     return [line for line in out.stdout.splitlines() if line.strip()]
 
 
-def run_agent(run_dir, args):
-    """Streams the agent, writing every update to trace/events.jsonl, and stops it at the time or cost limit."""
+def run_agent(run_dir, args, shell=None):
+    """Streams the agent, writing every update to trace/events.jsonl, and stops it at the time or cost limit.
+    `shell` is the E2B shell when the run uses one; otherwise the commands run in the local sandbox."""
     from deepagents import create_deep_agent
     from langchain_openai import ChatOpenAI
+
+    hide_images_in_langsmith()  # only if tracing is on: LangSmith refuses a trace over 20 MB, and the PNGs the agent reads are most of it
 
     from .sandbox import SandboxedShell
 
@@ -154,8 +216,8 @@ def run_agent(run_dir, args):
     region = {'name': 'region', 'system_prompt': (run_dir / 'REGION.md').read_text(encoding='utf-8'),
               'description': 'Inventories one region of the drawing (give its name, box, neighbours and the shared '
                              'pipes it owns) and writes scratch/regions/<region>.json.'}
-    agent = create_deep_agent(model=model, backend=SandboxedShell(run_dir, network=not args.offline),
-                              system_prompt=for_platform(SYSTEM), name='pid-extractor', subagents=[region])
+    agent = create_deep_agent(model=model, backend=shell or SandboxedShell(run_dir, network=not args.offline),
+                              system_prompt=for_platform(SYSTEM + (' ' + E2B_PATHS if shell else ''), e2b=bool(shell)), name='pid-extractor', subagents=[region])
     run_id = uuid.uuid4()
     config = {'run_id': run_id, 'run_name': f'harness {args.variant} {run_dir.name}', 'recursion_limit': 1000,
               'tags': ['harness', f'variant-{args.variant}'],

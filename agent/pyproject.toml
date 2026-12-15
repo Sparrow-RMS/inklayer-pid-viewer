@@ -27,6 +27,7 @@ dependencies = [
     "pymupdf>=1.28.2",
     "python-dotenv>=1.2.3",
     "uvicorn>=0.54.0",
+    "e2b>=2.68.0",
 ]
 
 [project.scripts]
