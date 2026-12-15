@@ -15,10 +15,10 @@ improved the scored result and cost time and money.
 
 ## What you have
 Your file tools (`ls`, `read_file`, `write_file`, `edit_file`, `glob`, `grep`) see this folder as `/`.
-`execute` runs a **Windows PowerShell** command in this folder (not bash: no heredocs, no `&&`),
-inside a sandbox that can only write here, with a 2 minute limit per command; `python` there is
-this folder's own environment. For anything longer than one line, write a script to `/scratch/`
-with `write_file` and run it. Use `write_todos` to keep your plan.
+`execute` runs a **bash** command in this folder, inside a sandbox that can only write here, with a
+2 minute limit per command; `python` there is this folder's own environment. File tools take paths like `/scratch/x`, but shell commands, and the scripts you write, run inside the run folder: use relative paths there (`scratch/x`, `kit/render.py`, `input/page.json`), never a leading slash.
+For anything longer than one line, write a script to `/scratch/` with `write_file` and run it.
+Use `write_todos` to keep your plan.
 
 - `/input/drawing.pdf`: the drawing. Page size and rotation are in `/input/page.json`.
 - `/input/text_items.json`: every text run in the PDF's text layer, each with an `id`, its text
@@ -29,8 +29,8 @@ with `write_file` and run it. Use `write_todos` to keep your plan.
   or no tags: then read every tag from the renders and leave `textAnchorIds` empty.
 - `/input/legend.md`: the symbol and abbreviation legend from this project.
 {variant_inputs}
-- `kit\render.py`: renders part of the page to a PNG; then `read_file` the PNG to look at it:
-  `python kit\render.py X0 Y0 X1 Y1 --dpi 200 --out scratch\name.png` (page fractions).
+- `kit/render.py`: renders part of the page to a PNG; then `read_file` the PNG to look at it:
+  `python kit/render.py X0 Y0 X1 Y1 --dpi 200 --out scratch/name.png` (page fractions).
   Zoom in wherever symbols are small; tags are only a few points tall. Every image reaches you
   at most 1600 px on its long side, so for small text render a smaller box, not a higher dpi.
 - `/input/node_rules.md`: the HAZOP node-creation rules. Every node decision follows them.
@@ -39,14 +39,14 @@ with `write_file` and run it. Use `write_todos` to keep your plan.
   number of red strokes anywhere on the page (`redSegments`; logos and title blocks can be red, so
   render where they are before reading them as scope). No red text and no clouds, with the red
   strokes outside the process area, means the sheet has no new scope (rule R6 then makes no node).
-- `kit\texts.py`: lists the text items inside a box: `python kit\texts.py X0 Y0 X1 Y1`.
+- `kit/texts.py`: lists the text items inside a box: `python kit/texts.py X0 Y0 X1 Y1`.
 - `/REGION.md`: the instructions every `region` sub-agent gets, including **what counts as an
   item** and the **entity shape**. They apply to `output/entities.json` too; read it once.
-- `kit\check.py`: checks `output/entities.json` and lists problems: `python kit\check.py`.
-- `kit\check_nodes.py`: checks `output/interlocks.json` and `output/nodes.json` with the
+- `kit/check.py`: checks `output/entities.json` and lists problems: `python kit/check.py`.
+- `kit/check_nodes.py`: checks `output/interlocks.json` and `output/nodes.json` with the
   pipeline's own Step 7 checks (coverage, interlock assignment, loops kept whole, relief with its
   equipment, R6, size) and prints exact facts computed from your entities (control loops, relief
-  devices, off-page connectors, duplicate trains): `python kit\check_nodes.py`. It reads
+  devices, off-page connectors, duplicate trains): `python kit/check_nodes.py`. It reads
   `output/entities.json` too, so run it after that file exists.
 - You may install packages with `python -m pip install <pkg>` if they help (OpenCV, numpy,
   shapely, ...). pymupdf is installed.
@@ -101,7 +101,7 @@ symbols drawn on the sheet whose action is written nowhere are not rows: list th
 
 ## Output: `output/nodes.json`
 One node per operation, made by `/input/node_rules.md` (Steps 0-6; Step 7 is what
-`kit\check_nodes.py` runs). `entityIds` are your own ids from `output/entities.json`: every
+`kit/check_nodes.py` runs). `entityIds` are your own ids from `output/entities.json`: every
 equipment item, valve, line and connector belongs to exactly one node (or to `outOfScope`, with
 the note that supports it), instruments and interlock symbols too. `processIds` is always `[]`.
 ```json
@@ -214,7 +214,7 @@ only when those fields still apply to the full merged target list.
    - Merge the regions' questions into `output/questions.json`, one per gap per data block or
      source document, keeping each question's `purpose` and `effect` and applying the rules in
      the `output/questions.json` section.
-4. Check the inventory: run `kit\check.py`. It fails until every line has a route and
+4. Check the inventory: run `kit/check.py`. It fails until every line has a route and
    connections. Fix what it reports from what you see on the drawing. Never make up routes or
    connections to satisfy it: your answer is scored against a hand-checked key of the real pipes,
    so invented connections count against you, and a line you could not trace is better left with
@@ -224,7 +224,7 @@ only when those fields still apply to the full merged target list.
    split one that holds two, move boundaries to positive isolation points (R4), give the transfer
    node its suction (R2), and assign every interlock to the node where its final action happens
    (G2), using `output/interlocks.json`. Write `output/nodes.json`.
-6. Check the nodes: run `kit\check_nodes.py`. Fix every ERROR from the drawing, not by moving
+6. Check the nodes: run `kit/check_nodes.py`. Fix every ERROR from the drawing, not by moving
    items to silence it. Answer every warning in the node's `justification` or in `notes`. If a
    fix changes an entity (a missed item, a wrong connection), fix `output/entities.json` too and
    re-run both checks.

@@ -1,1 +1,1 @@
-"""Agentic step 1 extraction run by Codex CLI; see __main__.py."""
+"""Agentic step 1 extraction run by a Deep Agent in an E2B VM; see __main__.py."""

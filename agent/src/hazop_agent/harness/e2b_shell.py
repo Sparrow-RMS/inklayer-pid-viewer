@@ -7,7 +7,10 @@ and at close with what changed under scratch/ and output/ (the viewer serves scr
 kit/check.py and kit/check_nodes.py need the pipeline's code, which the VM does not have, so a command that
 is exactly `python kit/check.py` (or check_nodes.py) runs on the host against the pulled copy. Everything
 else runs in the VM, whose network is on or off for the whole life of the VM (it cannot change after create).
-Every command is first written to scratch/commands/NNN.sh on the host, as in sandbox.py.
+Every command is first written to scratch/commands/NNN.sh on the host: part of the run's record.
+
+Every image the agent reads is capped at MAX_IMAGE_PX on its long side before it reaches the model, whatever script made it:
+image tokens grow with pixel count.
 """
 import base64
 import itertools
@@ -23,14 +26,20 @@ from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pymupdf
 from deepagents.backends.protocol import (BackendProtocol, ExecuteResponse, FileData, FileDownloadResponse, FileUploadResponse,
                                           ReadResult)
 from deepagents.backends.sandbox import BaseSandbox
 from e2b import CommandExitException, NotFoundException, SandboxNotRunningException, SandboxUnreachableException, Sandbox, TimeoutException
 
-from .sandbox import IMAGE_FORMATS, cap_image, linux_env
 
 WORK = '/home/user/run'
+# What a command sees in the VM: the run's venv first on PATH, and a scratch HOME and TMPDIR inside the run folder. Nothing secret.
+VM_ENV = {'PATH': f'{WORK}/.venv/bin:/usr/local/bin:/usr/bin:/bin', 'HOME': f'{WORK}/tmp', 'TMPDIR': f'{WORK}/tmp', 'TEMP': f'{WORK}/tmp',
+          'TMP': f'{WORK}/tmp', 'VIRTUAL_ENV': f'{WORK}/.venv', 'LANG': 'C.UTF-8', 'PYTHONIOENCODING': 'utf-8'}
+# Same cap as the pipeline's tile renderer (render_region target_px=1600).
+MAX_IMAGE_PX = 1600
+IMAGE_FORMATS = {'.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg'}
 SHELL = ['/bin/bash', '-c']  # the SDK default is a login shell, whose /etc/profile resets PATH and hides the venv
 MAX_TIMEOUT = 120
 MAX_OUTPUT_BYTES = 100000
@@ -50,6 +59,16 @@ CHECK_MODULES = {'check': 'check_entities', 'check_nodes': 'check_nodes'}
 # folder's top level becomes relative. Not /tmp/.deepagents_edit_*, and not anything under WORK or /usr (the token is `/home..`, `/usr..`).
 RUN_PATH = re.compile(r'(?<![^\s\'"=])/(?!tmp/\.deepagents_edit_)(?=(?:scratch|kit|input|output|tmp|TASK\.md|REGION\.md)(?:/|[\s\'";|&)]|$))')
 EDIT_TMP = '/tmp/.deepagents_edit_'  # BaseSandbox's large-edit temp files: its replace script names them literally
+
+
+def cap_image(b64, fmt, max_px=MAX_IMAGE_PX):
+    """A base64 image scaled down so its long side is at most max_px; unchanged if already that small."""
+    pix = pymupdf.Pixmap(base64.b64decode(b64))
+    scale = max_px / max(pix.width, pix.height)
+    if scale >= 1:
+        return b64
+    small = pymupdf.Pixmap(pix, round(pix.width * scale), round(pix.height * scale), None)
+    return base64.b64encode(small.tobytes(fmt)).decode('ascii')
 
 
 def _output(stdout, stderr, code):
@@ -140,7 +159,7 @@ class E2BShell(BaseSandbox):
         self._seen, self._pull_lock, self._count, self._closed = {}, threading.Lock(), itertools.count(1), False
         self.final_pull_ok, self.freeze_failed, self.skipped, self._pulled = False, False, 0, 0  # `skipped`: VM files not copied to run_dir
         self._local = threading.local()
-        self._env = linux_env(WORK)
+        self._env = VM_ENV
         self._log = SandboxLog(self._run_dir / 'trace' / 'sandbox.jsonl')
         self.cpu, self.memory_mb, self._t_created, self._t_setup, self._t_killed = DEFAULT_CPU, DEFAULT_MEMORY_MB, time.monotonic(), None, None
         template = os.environ.get('HARNESS_E2B_TEMPLATE') or None
@@ -256,9 +275,11 @@ class E2BShell(BaseSandbox):
 
     def _pull_files(self):
         """What the VM lists is untrusted (the agent names its files), so a name that could land outside run_dir, or a file
-        the host cannot store, is skipped, never raised: only a dead VM may end the run. A file deleted in the VM stays
-        in run_dir (shortcut: deletes are not mirrored; the record keeps what the agent once made). Returns how many were copied."""
+        the host cannot store, is skipped. Deleted result files are removed locally so validation and import see the
+        current output. Scratch files are retained as a record. Returns how many files were copied."""
         copied = 0
+        result_paths = {'output/entities.json', 'output/interlocks.json', 'output/nodes.json', 'output/questions.json'}
+        missing_results = result_paths.copy()
         listing = self._box.commands.run("find scratch output -type f -printf '%T@ %s %p\\0'", cwd=WORK, envs=self._env, shell=SHELL,
                                          timeout=60).stdout
         for entry in listing.split('\0'):  # NUL cannot be in a file name; a newline can
@@ -267,6 +288,7 @@ class E2BShell(BaseSandbox):
                 size = int(size)
             except ValueError:
                 continue
+            missing_results.discard(path)
             if self._seen.get(path) == (stamp, size):
                 continue
             target = self._target(path)
@@ -277,6 +299,8 @@ class E2BShell(BaseSandbox):
             try:
                 data = self._box.files.read(f'{WORK}/{path}', format='bytes')
             except NotFoundException:  # deleted since the listing
+                if path in result_paths:
+                    missing_results.add(path)
                 continue
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -292,6 +316,9 @@ class E2BShell(BaseSandbox):
                 self._pulled += len(data)
                 copied += 1
             self._seen[path] = (stamp, size)
+        for path in missing_results.intersection(self._seen):
+            (self._run_dir / path).unlink(missing_ok=True)
+            del self._seen[path]
         return copied
 
     def _target(self, path):

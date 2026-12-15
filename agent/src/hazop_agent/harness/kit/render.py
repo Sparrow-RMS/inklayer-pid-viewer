@@ -14,7 +14,7 @@ for name in ('x0', 'y0', 'x1', 'y1'):
 ap.add_argument('--dpi', type=int, default=200)
 ap.add_argument('--out', required=True)
 a = ap.parse_args()
-MAX_PX = 1600  # images reach the model at most this size on the long side (harness/sandbox.py)
+MAX_PX = 1600  # images reach the model at most this size on the long side (harness/e2b_shell.py)
 
 page = pymupdf.open('input/drawing.pdf')[0]
 r = page.rect

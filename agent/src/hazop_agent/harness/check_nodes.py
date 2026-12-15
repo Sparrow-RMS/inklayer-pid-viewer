@@ -10,7 +10,7 @@ The agent writes three files:
 
 They are assembled by the pipeline's own free halves (sheet `assemble_page`,
 step 3 `assemble_page`), so the findings are exactly the pipeline's Step 7
-checks. The agent's sandbox runs this through kit/check_nodes.py, and the
+checks. The agent's shell runs this on the host through kit/check_nodes.py, and the
 harness runs it again at the end to write the artifacts.
 """
 import json

@@ -7,17 +7,16 @@ straight away. Do not `ls` the folder or read `/TASK.md`; they will not tell you
 
 ## Your tools
 Your file tools (`read_file`, `write_file`, `edit_file`, `glob`, `grep`) see the run folder as `/`.
-`execute` runs a **Windows PowerShell** command there (not bash: no heredocs, no `&&`), inside a
-sandbox that can only write in the run folder, with a 2 minute limit per command; `python` there
-is the folder's own environment (pymupdf installed). For anything longer than one line, write a
-script to `/scratch/` with `write_file` and run it.
+`execute` runs a **bash** command there, inside a sandbox that can only write in the run folder, with a
+2 minute limit per command; `python` there is the folder's own environment (pymupdf installed). File tools take paths like `/scratch/x`, but shell commands, and the scripts you write, run inside the run folder: use relative paths there (`scratch/x`, `kit/render.py`, `input/page.json`), never a leading slash.
+For anything longer than one line, write a script to `/scratch/` with `write_file` and run it.
 
-- `python kit\texts.py X0 Y0 X1 Y1`: every text item whose centre is inside the box, one per line:
+- `python kit/texts.py X0 Y0 X1 Y1`: every text item whose centre is inside the box, one per line:
   `id`, text, box (page fractions, 0-1, top-left origin). These ids are how you pin an item to
   its printed tag (`textAnchorIds`). The text layer gives tags, not symbols or pipes. Some PDFs
   draw their lettering as strokes, so the text layer may hold few or no tags: then read every
   tag from the renders and leave `textAnchorIds` empty.
-- `python kit\render.py X0 Y0 X1 Y1 --dpi 200 --out scratch\<region>-<name>.png`: renders part of
+- `python kit/render.py X0 Y0 X1 Y1 --dpi 200 --out scratch/<region>-<name>.png`: renders part of
   the page; then `read_file` the PNG to look at it. Tags are only a few points tall, so zoom in
   wherever symbols are small. Every image reaches you at most 1600 px on its long side (larger
   ones are scaled down), so to read small text render a smaller box, not a higher dpi.
@@ -25,11 +24,11 @@ script to `/scratch/` with `write_file` and run it.
 
 Work in few turns: each model turn takes 10-25 s and the slowest region holds up the whole run.
 Issue independent tool calls together in one message (several renders, then several
-`read_file`s of the PNGs at once). A good start: `kit\texts.py` for your box and one overview
+`read_file`s of the PNGs at once). A good start: `kit/texts.py` for your box and one overview
 render in the same message, then a grid of zoomed renders read together.
 
 ## What to do
-1. Inventory every item in your box: tags from `kit\texts.py`, symbols (untagged valves,
+1. Inventory every item in your box: tags from `kit/texts.py`, symbols (untagged valves,
    fittings, interlock diamonds) from the renders.
 2. Follow each pipe in your region end to end and fill `connectsTo` and `routes`. At the region
    edge, name what the pipe continues to if you can see it, else add the note "continues beyond

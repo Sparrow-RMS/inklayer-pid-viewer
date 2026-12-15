@@ -33,7 +33,7 @@ with open(run / 'trace' / 'events.jsonl', 'w', encoding='utf-8') as out:
         out.write(ln)
         out.flush()
         time.sleep(0.3 if i < 2 else 0)  # let the watcher poll between lines
-if os.environ.get('FAKE_HARNESS_CHILD_PID_FILE'):  # a grandchild, like codex's shells: it must die with the harness
+if os.environ.get('FAKE_HARNESS_CHILD_PID_FILE'):  # a grandchild process: it must die with the harness
     import subprocess
     subprocess.Popen([sys.executable, '-c', 'import os,sys,time; open(sys.argv[1],"w").write(str(os.getpid())); time.sleep(120)',
                       os.environ['FAKE_HARNESS_CHILD_PID_FILE']])

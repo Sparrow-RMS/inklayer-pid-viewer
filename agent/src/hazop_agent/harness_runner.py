@@ -47,7 +47,7 @@ INTERRUPTED = 'interrupted: the server stopped during the run'
 
 
 def _kill_tree(proc):
-    """Kill the harness and everything it spawned (codex and its shells); a plain kill leaves the children running."""
+    """Kill the harness and everything it spawned (the agent's shell commands run in the cloud, but the harness may have helper processes); a plain kill leaves the children running."""
     try:
         if os.name == 'nt':
             subprocess.run(['taskkill', '/PID', str(proc.pid), '/T', '/F'], capture_output=True, timeout=10, check=False)

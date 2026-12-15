@@ -189,7 +189,19 @@ def test_download_and_upload_files(shell):
     assert shell.download_files(['/scratch/none'])[0].error == 'file_not_found'
 
 
-def test_png_reads_are_capped_like_the_local_backend(shell):
+def test_large_images_are_capped_on_the_long_side_keeping_their_shape():
+    b64 = lambda w, h: base64.b64encode(png(w, h)).decode('ascii')
+    size = lambda b64: (lambda p: (p.width, p.height))(pymupdf.Pixmap(base64.b64decode(b64)))
+    assert size(e2b_shell.cap_image(b64(3200, 1000), 'png')) == (e2b_shell.MAX_IMAGE_PX, 500)
+    assert size(e2b_shell.cap_image(b64(900, 2400), 'png')) == (600, e2b_shell.MAX_IMAGE_PX)
+
+
+def test_images_within_the_cap_are_passed_through_unchanged():
+    small = base64.b64encode(png(1600, 1200)).decode('ascii')
+    assert e2b_shell.cap_image(small, 'png') is small
+
+
+def test_png_reads_are_capped(shell):
     shell._box.put(f'{WORK}/scratch/big.png', png(3200, 1000))
     data = shell.read('/scratch/big.png').file_data
     pix = pymupdf.Pixmap(base64.b64decode(data['content']))
@@ -261,6 +273,25 @@ def test_pull_downloads_only_changed_files_under_scratch_and_output(shell, run_d
     box.put(f'{WORK}/scratch/a.png', b'two!')
     shell.execute('true')
     assert box.reads == [f'{WORK}/scratch/a.png'] and (run_dir / 'scratch' / 'a.png').read_bytes() == b'two!'
+
+
+def test_pull_mirrors_deleted_results_but_retains_scratch(shell, run_dir):
+    box = shell._box
+    box.put(f'{WORK}/output/nodes.json', b'{}')
+    box.put(f'{WORK}/scratch/notes.txt', b'notes')
+    shell.execute('true')
+    nodes = run_dir / 'output' / 'nodes.json'
+    assert nodes.is_file()
+
+    del box.vm[f'{WORK}/output/nodes.json']
+    del box.vm[f'{WORK}/scratch/notes.txt']
+    shell.execute('true')
+    assert not nodes.exists()
+    assert (run_dir / 'scratch' / 'notes.txt').read_bytes() == b'notes'
+
+    box.put(f'{WORK}/output/nodes.json', b'{"nodes":[]}')
+    shell.execute('true')
+    assert nodes.read_bytes() == b'{"nodes":[]}'
 
 
 def test_check_commands_run_on_the_host_after_a_pull(shell, run_dir, monkeypatch):
@@ -360,22 +391,23 @@ def test_kill_sandbox_is_best_effort(monkeypatch):
 
 # --- the harness: prompts, kit stubs, guards ----------------------------------------------------------
 
-def test_bash_prompts_on_a_windows_host(monkeypatch):
-    task = (harness_main.HERE / 'TASK.md').read_text(encoding='utf-8')
-    monkeypatch.setattr(harness_main.os, 'name', 'nt')
-    assert harness_main.for_platform(task) == task  # the local Windows sandbox runs PowerShell
-    vm = harness_main.for_platform(task + ' ' + harness_main.SYSTEM, bash=True)
-    assert 'PowerShell' not in vm and 'kit\\' not in vm and 'scratch\\' not in vm and 'kit/check.py' in vm
+def test_prompts_are_written_for_bash_and_say_how_to_write_paths():
+    for name in ('TASK.md', 'REGION.md'):
+        text = (harness_main.HERE / name).read_text(encoding='utf-8')
+        assert text.count(harness_main.E2B_PATHS) == 1 and 'never a leading slash' in text
+        assert 'PowerShell' not in text and 'kit\\' not in text and 'scratch\\' not in text and '**bash** command' in text
+    system = harness_main.SYSTEM
+    assert harness_main.E2B_PATHS in system and 'kit/check.py' in system and 'kit\\' not in system
 
 
-def test_prepare_for_e2b_writes_kit_stubs_and_no_host_venv(tmp_path, monkeypatch):
+def test_prepare_writes_kit_stubs_and_no_host_venv(tmp_path, monkeypatch):
     doc = pymupdf.open()
     doc.new_page(width=842, height=595)
     pdf = tmp_path / 'blank.pdf'
     doc.save(pdf)
-    monkeypatch.setattr(harness_main.subprocess, 'run', lambda *a, **k: pytest.fail('built a host venv'))
+    monkeypatch.setattr(subprocess, 'run', lambda *a, **k: pytest.fail('built a host venv'))
     run = tmp_path / 'run'
-    harness_main.prepare(run, pdf, 'B', 10, ['pymupdf'], e2b=True)
+    harness_main.prepare(run, pdf, 'B', 10)
     monkeypatch.undo()
     for name in ('check.py', 'check_nodes.py'):
         stub = subprocess.run([sys.executable, str(run / 'kit' / name)], capture_output=True, text=True)
@@ -388,18 +420,20 @@ def test_prepare_for_e2b_writes_kit_stubs_and_no_host_venv(tmp_path, monkeypatch
 def test_guards_stop_before_anything_is_created(tmp_path, monkeypatch):
     monkeypatch.setattr(harness_main.cli, '_load_env', lambda: None)
     monkeypatch.setenv('OPENAI_API_KEY', 'sk-test')
+    monkeypatch.setenv('E2B_API_KEY', 'e2b_fake_key_0123456789')
     monkeypatch.delenv('HARNESS_E2B_TEMPLATE', raising=False)
     pdf = tmp_path / 'd.pdf'
     pdf.write_bytes(b'%PDF')
 
-    def run(*flags, sandbox='e2b'):
-        monkeypatch.setenv('HARNESS_SANDBOX', sandbox)
+    def run(*flags):
         with pytest.raises(SystemExit) as stop:
             harness_main.main([str(pdf), '--variant', 'B', *flags])
         return str(stop.value)
     assert 'at most 50' in run('--minutes', '51')
     assert 'HARNESS_E2B_TEMPLATE' in run('--offline')
-    assert 'local or e2b' in run(sandbox='docker')
+    monkeypatch.delenv('E2B_API_KEY')
+    message = run()
+    assert 'E2B_API_KEY is not set' in message and 'e2b_fake_key' not in message
     assert not (tmp_path / 'runs').exists()
 
 
@@ -643,12 +677,8 @@ def test_ledger_adds_up_and_survives_damage(tmp_path):
     e2b_shell.ledger_append(tmp_path / 'afile' / 'x' / 'l.jsonl', {})  # a path that cannot be made: no error
 
 
-def test_timing_and_cost_for_local_and_e2b_runs(shell, tmp_path):
+def test_timing_and_cost(shell, tmp_path):
     record = {'costUsd': 0.4, 'wallSeconds': 30.0}
-    timing, cost = harness_main.timing_and_cost(record, None, 1000.0, 1010.0, 1050.0)
-    assert (timing['startedAt'], timing['wallSeconds'], timing['setupSeconds'], timing['agentSeconds'], timing['sandboxSeconds'], timing['commands']) == (
-        '1970-01-01T00:16:40+00:00', 50.0, 10.0, 30.0, None, None)
-    assert (cost['modelUsd'], cost['e2bUsd'], cost['totalUsd'], cost['e2bSpentUsdTotal']) == (0.4, 0, 0.4, None)
     shell._box.on_run = lambda cmd: (time.sleep(0.03), ('', '', 0))[1]
     shell.execute('true')
     shell.close()
@@ -664,7 +694,7 @@ def test_timing_and_cost_for_local_and_e2b_runs(shell, tmp_path):
 def run_main(tmp_path, monkeypatch, fake, agent):
     """The harness's main() with the model, the PDF work and the assembly stubbed out, on the fake VM."""
     fake_key, ledger = 'e2b_fake_key_0123456789', tmp_path / 'harness-runs' / 'e2b-ledger.jsonl'
-    for name, value in (('OPENAI_API_KEY', 'sk-fake-openai-0123456789'), ('E2B_API_KEY', fake_key), ('HARNESS_SANDBOX', 'e2b'), ('HARNESS_LEDGER', str(ledger))):
+    for name, value in (('OPENAI_API_KEY', 'sk-fake-openai-0123456789'), ('E2B_API_KEY', fake_key), ('HARNESS_LEDGER', str(ledger))):
         monkeypatch.setenv(name, value)
     pdf = tmp_path / 'd.pdf'
     pdf.write_bytes(b'%PDF')
@@ -751,21 +781,7 @@ def test_file_tool_commands_are_never_rewritten(shell):
     assert not [c for c in shell._box.calls if 'path_rewrite' in c['cmd']]
 
 
-def test_prompts_say_how_to_write_paths_only_for_an_e2b_run(monkeypatch):
-    task = (harness_main.HERE / 'TASK.md').read_text(encoding='utf-8')
-    region = (harness_main.HERE / 'REGION.md').read_text(encoding='utf-8')
-    for text in (task, region):
-        monkeypatch.setattr(harness_main.os, 'name', 'nt')
-        assert harness_main.E2B_PATHS not in harness_main.for_platform(text, bash=True)  # a local Linux run is not changed
-        assert harness_main.for_platform(text) == text  # nor Windows
-        vm = harness_main.for_platform(text, e2b=True)  # even on a Windows host
-        assert harness_main.E2B_PATHS in vm and 'never a leading slash' in vm and 'PowerShell' not in vm
-        assert vm.count(harness_main.E2B_PATHS) == 1
-        monkeypatch.setattr(harness_main.os, 'name', 'posix')
-        assert harness_main.E2B_PATHS not in harness_main.for_platform(text)
-
-
-def test_the_system_prompt_and_langsmith_setup_of_an_e2b_run(tmp_path, monkeypatch, shell, run_dir):
+def test_the_system_prompt_and_langsmith_setup_of_a_run(tmp_path, monkeypatch, shell, run_dir):
     import deepagents
     import langchain_openai
     seen, hid = {}, []
