@@ -245,3 +245,4 @@
   .run-main { padding: 18px; }
   .run-stages { grid-template-columns: 1fr; }
 }
+.run-spinner { width: 20px; height: 20px; border: 3px solid rgba(255, 255, 255, 0.4); border-top-color: #fff; border-radius: 50%; animation: run-spin 0.8s linear infinite; }

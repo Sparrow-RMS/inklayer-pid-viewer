@@ -1,12 +1,16 @@
 """Step 4: drafting one node's worksheet (the model call is replaced)."""
+import logging
+
 import pytest
 from fastapi.testclient import TestClient
 
+from hazop_agent.errors import AUTH
 from hazop_agent.pipeline import jobs
 from hazop_agent.pipeline.step4 import generate as step4
 from hazop_agent.server import app
 
 from .conftest import FIXTURE_PDF, TEST_TENANT, add_test_user, user_as
+from .test_public_errors import assert_clean, assert_logged, provider_down
 
 client = TestClient(app)
 JOB = 'pid-sample-8c299cdeb0b7'
@@ -344,19 +348,22 @@ async def test_a_second_request_for_the_node_waits_for_the_first_draft(jobs_dir,
     assert a == b and a['added'] == 2  # both get the same draft, added once
 
 
-async def test_a_draft_failure_comes_in_the_body(jobs_dir, monkeypatch):
+async def test_a_draft_failure_comes_in_the_body_as_public_text(jobs_dir, monkeypatch, caplog):
     import httpx
 
     make_job()
 
     async def broken(**kwargs):
-        raise RuntimeError('model overloaded')
+        raise provider_down()
     monkeypatch.setattr(step4, 'structured_call', broken)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as http:
-        response = await http.post(f'{API}/studies/{JOB}/nodes/p0-node-1/generate')
+    with caplog.at_level(logging.WARNING):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as http:
+            response = await http.post(f'{API}/studies/{JOB}/nodes/p0-node-1/generate')
 
     assert response.status_code == 200
-    assert response.json() == {'error': {'status': 502, 'detail': 'RuntimeError: model overloaded'}}
+    assert response.json() == {'error': {'status': 502, 'detail': AUTH}}
+    assert_clean(response.text)
+    assert_logged(caplog)
 
 
 async def test_a_409_while_saving_the_draft_comes_in_the_body(jobs_dir, monkeypatch):

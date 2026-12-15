@@ -11,6 +11,7 @@ member processes' already-real geometry.
 """
 from ..dsu import DisjointSet
 from ..geometry import clamp_bbox, sort_key_top_left, union_bboxes
+from ...errors import public_error
 from ..jobs import now_iso
 from ..llm import map_limit, structured_call, text_part
 from .candidates import generate_candidate_pairs
@@ -75,8 +76,8 @@ async def collect_page(page, step1_page, opts=None):
             verdicts.extend(parsed.get('verdicts') or [])
             on_progress({'phase': 'chunk-done', 'pageIndex': page_index, 'chunk': idx, 'verdicts': len(parsed.get('verdicts') or [])})
         except Exception as err:  # noqa: BLE001 — a failed chunk leaves its pairs unanswered, i.e. separate
-            error = str(err)
-            on_progress({'phase': 'chunk-failed', 'pageIndex': page_index, 'chunk': idx, 'error': str(err)})
+            error = public_error(err, f'page {page_index} chunk {idx}')
+            on_progress({'phase': 'chunk-failed', 'pageIndex': page_index, 'chunk': idx, 'error': error})
 
     await map_limit(chunked(pairs, max_pairs_per_call), concurrency, worker)
     return {'pageIndex': page_index, 'processes': page['processes'], 'pairs': pairs, 'verdicts': verdicts, 'error': error}

@@ -14,6 +14,10 @@ export interface PipelineRun {
   steps: Record<string, string>
   error?: string
   consolidating: boolean
+  /** Followed after a reload, from the upload screen: no drawing is open to paint on. */
+  followed?: boolean
+  /** Waiting its turn: the organisation's runs ahead. Unset once it starts. */
+  queued?: number
 }
 
 // TODO(company): replace with Sparrow's real copy, logo and link.
@@ -123,18 +127,20 @@ export default function PipelineRunDialog({ run, onClose }: { run: PipelineRun; 
         <div className="run-main">
           <header className="run-header">
             <span className={`run-status-icon phase-${run.phase}`}>
-              <Icon name={run.phase === 'done' ? 'check' : run.phase === 'failed' ? 'error' : 'auto_awesome'} />
+              {run.phase === 'running' && run.queued !== undefined ? <span aria-label="Queued" className="run-spinner" /> : <Icon name={run.phase === 'done' ? 'check' : run.phase === 'failed' ? 'error' : 'auto_awesome'} />}
             </span>
             <div>
               <h2 id="run-title">
-                {run.phase === 'done' ? 'Your HAZOP nodes are ready' : run.phase === 'failed' ? 'The pipeline stopped' : 'Analysing your P&ID'}
+                {run.phase === 'done' ? 'Your HAZOP nodes are ready' : run.phase === 'failed' ? 'The pipeline stopped' : run.queued !== undefined ? 'Waiting for a free slot' : 'Analysing your P&ID'}
               </h2>
               <p>
                 {run.phase === 'done'
-                  ? 'They are painted on the drawing and listed in the assistant.'
+                  ? run.followed ? 'Open the drawing from Your analysed drawings.' : 'They are painted on the drawing and listed in the assistant.'
                   : run.phase === 'failed'
                     ? run.error
-                    : 'First runs take a few minutes. You can close this; the run keeps going.'}
+                    : run.queued !== undefined
+                      ? `Queued: ${run.queued ? `${run.queued} of your organisation's run${run.queued === 1 ? '' : 's'} ahead` : 'waiting for a free slot'}. It starts on its own; you can close this.`
+                      : 'First runs take a few minutes. You can close this; the run keeps going.'}
               </p>
             </div>
             <button aria-label="Close" className="run-close" onClick={onClose} type="button"><Icon name="close" /></button>
@@ -162,7 +168,7 @@ export default function PipelineRunDialog({ run, onClose }: { run: PipelineRun; 
 
           <div className="run-log-head"><span className={run.phase === 'running' ? 'live' : ''}><i />Agent stream</span><small>{run.lines.length} events</small></div>
           <div aria-live="polite" className="run-log" ref={logRef}>
-            {run.lines.length === 0 && <div className="run-log-line kind-detail">Uploading the drawing and warming up the agent…</div>}
+            {run.lines.length === 0 && <div className="run-log-line kind-detail">{run.followed ? 'Waiting for the agent…' : 'Uploading the drawing and warming up the agent…'}</div>}
             {run.lines.map((line, i) => {
               const { tag, text, kind } = splitLine(line)
               return (
@@ -179,7 +185,7 @@ export default function PipelineRunDialog({ run, onClose }: { run: PipelineRun; 
           {run.phase !== 'running' && (
             <footer className="run-actions">
               <button className={run.phase === 'done' ? 'run-primary' : 'run-secondary'} onClick={onClose} type="button">
-                {run.phase === 'done' ? <>View nodes<Icon name="arrow_forward" /></> : 'Close'}
+                {run.phase === 'done' && !run.followed ? <>View nodes<Icon name="arrow_forward" /></> : 'Close'}
               </button>
             </footer>
           )}

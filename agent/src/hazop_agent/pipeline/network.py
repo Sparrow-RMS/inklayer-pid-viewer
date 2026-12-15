@@ -33,6 +33,7 @@ import re
 from collections import defaultdict
 from itertools import combinations
 
+from ..errors import public_error
 from .dsu import DisjointSet
 from .pdf import _normalizer
 
@@ -993,8 +994,7 @@ def trace_document(doc, step1_result):
         try:
             pages.append(trace_page(doc[i], i, page['entities'], page['textItems']))
         except Exception as err:  # noqa: BLE001 — one odd drawing must not cost the whole run
-            log.warning('network trace of page %d failed; continuing without it', i, exc_info=True)
-            failed.append({'pageIndex': i, 'error': f'{type(err).__name__}: {err}'})
+            failed.append({'pageIndex': i, 'error': public_error(err, f'network trace of page {i} (continuing without it)')})
     return {
         'step': 'network',
         'fileName': step1_result['fileName'],

@@ -78,6 +78,17 @@
 .recent-message, .recent-status { margin: 0; }
 .recent-status:not(:empty) { margin-top: var(--ds-s2); }
 
+.recent-dismiss {
+  margin-left: var(--ds-s2);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .recent-error {
   margin: var(--ds-s2) 0 0;
   color: var(--ds-rejected-t);

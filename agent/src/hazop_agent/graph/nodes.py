@@ -21,6 +21,7 @@ from pathlib import Path
 
 from langgraph.config import get_stream_writer
 
+from ..errors import scrub
 from ..pipeline import documents as study_docs
 from ..pipeline import jobs, llm, network
 from ..pipeline.pdf import load_pdf
@@ -80,7 +81,7 @@ async def _run_step(state: HazopState, *, step, artifact, compute, replay, summa
         step in DOCUMENT_STEPS and state.get('documents_changed', False))
     raw_ok = jobs.has_artifact(job_id, raw_artifact) and (can_replay is None or can_replay())
     have = jobs.has_artifact(job_id, artifact)
-    previous = jobs.read_artifact(job_id, artifact) if have else None
+    previous = scrub(jobs.read_artifact(job_id, artifact)) if have else None  # saved before errors were hidden: raw text goes out of here
 
     # A result that fails the step's own check (step 1 with no entities, step 3
     # with no nodes) is never kept, and one already kept is recomputed: a failed
@@ -91,7 +92,7 @@ async def _run_step(state: HazopState, *, step, artifact, compute, replay, summa
     result = None
     if not stale and raw_ok and (state.get('replay') or not have or can_replay is not None):
         started = time.monotonic()
-        replayed = replay(jobs.read_artifact(job_id, raw_artifact))
+        replayed = scrub(replay(jobs.read_artifact(job_id, raw_artifact)))
         replayed['durationMs'] = round((time.monotonic() - started) * 1000)
         if usable(replayed):
             changed = previous is None or _stable(previous) != _stable(replayed)
@@ -221,7 +222,7 @@ async def extract(state: HazopState):
         issues = []
         for page in result['pages']:
             for failed in page['diagnostics']['failedTiles']:
-                issues.append({'page': page['pageIndex'], 'problem': f"tile {failed['tile']} failed: {failed['error']}"})
+                issues.append({'page': page['pageIndex'], 'problem': f"part of the page could not be read: {failed['error']}"})
             if (page.get('drawingMeta') or {}).get('error'):
                 issues.append({'page': page['pageIndex'], 'problem': f"page metadata pass failed: {page['drawingMeta']['error']}"})
         failure = None if result['totals']['entities'] else 'step1 extracted no entities — nothing to classify'
@@ -255,7 +256,7 @@ async def trace(state: HazopState):
     job_id = state['job_id']
     artifact = 'step1-network'
     stale = _forced(state, 'network') or state.get('upstream_changed', False)
-    previous = jobs.read_artifact(job_id, artifact) if jobs.has_artifact(job_id, artifact) else None
+    previous = scrub(jobs.read_artifact(job_id, artifact)) if jobs.has_artifact(job_id, artifact) else None
     if previous is not None and not stale:
         result, changed, status = previous, False, 'cached'
     else:

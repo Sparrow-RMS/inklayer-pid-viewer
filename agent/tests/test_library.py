@@ -48,6 +48,16 @@ def test_a_harness_run_is_listed_with_its_source(jobs_dir):
     assert [d['source'] for d in client.get('/agent/jobs').json()] == ['harness']
 
 
+def test_a_hidden_folder_such_as_the_run_queue_does_not_break_the_list(jobs_dir):
+    make_job('old-aaaaaaaaaaaa', 'Old.pdf', [node('p0-node-1', 'N1 Tank')], '2026-10-01T00:00:00Z')
+    (jobs.jobs_root() / '.queue').mkdir()
+
+    response = client.get('/agent/jobs')
+
+    assert response.status_code == 200
+    assert [d['fileName'] for d in response.json()] == ['Old.pdf']
+
+
 def test_reopening_returns_the_pdf_and_the_nodes_as_last_edited(jobs_dir):
     make_job('plant-aaaaaaaaaaaa', 'Plant.pdf', [node('p0-node-1', 'N1 Tank'), node('p0-node-2', 'N2 Pump')], '2026-10-20T00:00:00Z')
     edits.rename_node('plant-aaaaaaaaaaaa', 'p0-node-1', 'Storage tank')

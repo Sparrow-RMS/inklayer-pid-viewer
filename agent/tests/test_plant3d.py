@@ -1,15 +1,18 @@
 """The 3D plant view endpoint, with Claude's stream faked."""
 import asyncio
 import json
+import logging
 from types import SimpleNamespace as NS
 
 import pytest
 from fastapi.testclient import TestClient
 
 from hazop_agent import plant3d
+from hazop_agent.errors import AUTH
 from hazop_agent.server import app
 
 from .conftest import FIXTURE_PDF, TEST_TENANT
+from .test_public_errors import assert_clean, assert_logged, provider_down
 
 client = TestClient(app)
 JOB_ID = 'pid-sample-8c299cdeb0b7'
@@ -81,6 +84,32 @@ def test_force_regenerates(jobs_dir, fake_claude):
     post()
     client.post('/agent/plant3d', params={'fileName': 'pid-sample.pdf', 'force': True}, content=FIXTURE_PDF.read_bytes())
     assert len(calls) == 2
+
+
+def test_a_failing_provider_is_reported_as_public_text(jobs_dir, monkeypatch, caplog):
+    def broken():
+        raise provider_down()
+    monkeypatch.setattr(plant3d, '_get_client', broken)
+
+    with caplog.at_level(logging.WARNING):
+        response = post()
+
+    assert events(response)[-1] == {'type': 'error', 'message': AUTH}
+    assert_clean(response.text)
+    assert_logged(caplog)
+
+
+def test_an_error_before_the_call_is_reported_as_public_text(jobs_dir, monkeypatch, caplog):
+    def broken(*args, **kwargs):
+        raise provider_down()
+    monkeypatch.setattr(plant3d.jobs, 'ensure_job', broken)  # in _write_page, outside its own try: _run's except reports it
+
+    with caplog.at_level(logging.WARNING):
+        response = post()
+
+    assert events(response)[-1] == {'type': 'error', 'message': AUTH}
+    assert_clean(response.text)
+    assert_logged(caplog)
 
 
 def test_an_answer_without_html_is_an_error_and_nothing_is_cached(jobs_dir, fake_claude):

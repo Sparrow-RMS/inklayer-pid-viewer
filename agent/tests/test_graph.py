@@ -11,6 +11,7 @@ from pathlib import Path
 import pymupdf
 import pytest
 
+from hazop_agent.errors import UNREACHABLE
 from hazop_agent.graph.builder import build_graph
 from hazop_agent.pipeline import jobs
 from hazop_agent.pipeline.sheet import extract as sheet
@@ -305,7 +306,7 @@ async def test_failed_model_calls_are_reported_as_issues_not_crashes(jobs_dir, m
     # step 1 completes with its failures surfaced as issues; the run stops
     # once step 2 has nothing to build nodes from.
     problems = [i['problem'] for i in state['issues'] if i['step'] == 'step1']
-    assert any('failed: model unavailable' in p for p in problems)
+    assert any(f'could not be read: {UNREACHABLE}' in p for p in problems)  # public text: the original is logged
     assert any('metadata pass failed' in p for p in problems)
     assert state['failure'] == 'step2 produced no processes — nothing to cluster'
 

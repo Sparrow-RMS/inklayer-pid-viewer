@@ -57,6 +57,7 @@ The run result's document has the reviewer's saved edits applied (pipeline/edits
 """
 import asyncio
 import json
+import logging
 import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -70,6 +71,7 @@ from .auth import require, signed_in, writes_need
 from .auth import router as auth_router
 from .bots.routes import router as bots_router
 from .comments import router as comments_router
+from .errors import OTHER, public_error
 from .graph.builder import graph
 from .harness_runner import router as harness_router
 from .library import router as library_router
@@ -83,7 +85,7 @@ from .streaming import STREAM_HEADERS, with_heartbeat
 from .study_package import router as study_package_router
 from .worksheets import router as worksheets_router
 
-
+log = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -226,9 +228,15 @@ async def pipeline_events(pdf_path, max_nodes):
     yield {'type': 'run', 'jobId': thread_id, 'cached': jobs.has_artifact(thread_id, run_queue.artifact_for(max_nodes))}
 
     final = {}
+    failed_steps, last_error = set(), None
     try:
         async for mode, chunk in graph.astream(payload, config=config, stream_mode=['custom', 'updates', 'values']):
             if mode == 'custom':
+                if chunk.get('phase', '').endswith('failed'):  # one line per step, not one per tile
+                    last_error = chunk.get('error') or last_error
+                    if chunk.get('step') in failed_steps:
+                        continue
+                    failed_steps.add(chunk.get('step'))
                 message = describe_progress(chunk)
                 if message:
                     yield {'type': 'progress', 'message': message}
@@ -239,11 +247,13 @@ async def pipeline_events(pdf_path, max_nodes):
             else:
                 final = chunk
     except Exception as err:  # noqa: BLE001 — reported to the viewer instead of a dropped stream
-        yield {'type': 'error', 'message': f'{type(err).__name__}: {err}'}
+        yield {'type': 'error', 'message': public_error(err, 'pipeline run')}
         return
 
     if final.get('failure'):
-        yield {'type': 'error', 'message': final['failure'], 'issues': final.get('issues', [])}
+        # What failed went to the log (public_error, above, for the model calls); the customer gets the cause if a model call had one.
+        log.warning('pipeline run stopped: %s', final['failure'])
+        yield {'type': 'error', 'message': last_error or OTHER}
         return
     document = final.get('consolidated') if max_nodes else None
     base = 'step3-consolidated' if document is not None else 'step3'
@@ -287,7 +297,7 @@ async def chat(body: dict):
             async for event in chat_agent.chat(thread_id, message, display):
                 yield _line(event)
         except Exception as err:  # noqa: BLE001 — reported to the viewer instead of a dropped stream
-            yield _line({'type': 'error', 'message': f'{type(err).__name__}: {err}'})
+            yield _line({'type': 'error', 'message': public_error(err, 'chat')})
 
     return StreamingResponse(with_heartbeat(stream()), media_type='application/x-ndjson', headers=STREAM_HEADERS)
 

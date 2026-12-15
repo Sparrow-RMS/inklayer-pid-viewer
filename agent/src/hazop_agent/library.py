@@ -73,7 +73,7 @@ async def list_drawings():
     if not root.exists():
         return []
     counts = _worksheet_counts()
-    found = [_summary(d.name, counts) for d in root.iterdir() if d.is_dir() and d.name != 'studies']
+    found = [_summary(d.name, counts) for d in root.iterdir() if d.is_dir() and d.name != 'studies' and jobs._SAFE_ID.fullmatch(d.name)]
     return sorted((f for f in found if f), key=lambda f: f['updatedAt'] or '', reverse=True)
 
 

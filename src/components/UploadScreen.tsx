@@ -1,5 +1,6 @@
 import { useRef, useState, type DragEvent } from 'react'
 import type { SavedDrawing } from '../lib/libraryApi'
+import type { ActiveRun } from '../lib/runPipeline'
 import { DENIED, useRole } from '../lib/role'
 import Icon from './Icon'
 import RecentDrawings from './RecentDrawings'
@@ -11,13 +12,16 @@ export interface UploadScreenProps {
   onOpenSaved?: (drawing: SavedDrawing) => void
   openingSaved?: string | null
   openSavedError?: string | null
+  /** Follows a drawing that is still being analysed; refreshKey changes when such a run ends. */
+  onFollowRun?: (run: ActiveRun) => void
+  refreshKey?: number
   /** Opens the Bots panel: the HAZOP team, which needs no drawing to set up. */
   onManageBots?: () => void
 }
 
 // Shown in place of the viewer until a PDF is opened: a new upload, or one of
 // the drawings already analysed.
-export default function UploadScreen({ onFile, onOpenSaved, openingSaved = null, openSavedError = null, onManageBots }: UploadScreenProps) {
+export default function UploadScreen({ onFile, onOpenSaved, openingSaved = null, openSavedError = null, onFollowRun, refreshKey = 0, onManageBots }: UploadScreenProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
   const { isAdmin } = useRole()
@@ -67,7 +71,7 @@ export default function UploadScreen({ onFile, onOpenSaved, openingSaved = null,
             />
           </section>
 
-          {onOpenSaved && <RecentDrawings onOpen={onOpenSaved} opening={openingSaved} openError={openSavedError} />}
+          {onOpenSaved && <RecentDrawings onOpen={onOpenSaved} opening={openingSaved} openError={openSavedError} onFollow={onFollowRun ?? (() => {})} refreshKey={refreshKey} />}
 
           {onManageBots && (
             <button className="ds-link" onClick={onManageBots} type="button">Set up Bots</button>

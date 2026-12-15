@@ -124,6 +124,15 @@ def _step_options(args):
     }
 
 
+FAILED_STEPS = {
+    'step1': 'Step 1: some parts of the drawing could not be read',
+    'step2': 'Step 2: some parts of the drawing could not be classified',
+    'sheet': 'The C&E table could not be read',
+    'step3': 'Step 3: some nodes could not be built',
+    'consolidate': 'Some nodes could not be merged',
+}
+
+
 def describe_progress(event):
     """One human-readable line for a step's progress event, or None to skip it.
     Shared with the HTTP server, which streams the same lines to the viewer."""
@@ -152,8 +161,8 @@ def describe_progress(event):
         return f"[consolidate] page {event['pageIndex']}: {event['nodes']} nodes -> scoring {event['pairs']} pairs"
     if phase == 'consolidate-skip':
         return f"[consolidate] page {event['pageIndex']}: already <= {event['targetMaxNodes']} nodes"
-    if phase.endswith('failed'):
-        return f"  ! {step} {phase} {event.get('tile', '')} — {event.get('error')}"
+    if phase.endswith('failed'):  # the viewer reads this too: a customer-facing line, the detail is in the log
+        return f"  ! {FAILED_STEPS.get(step, 'Part of the run could not be completed')}. {event.get('error')}"
     return None
 
 

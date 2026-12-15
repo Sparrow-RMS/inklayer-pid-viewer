@@ -11,6 +11,7 @@ per page); `assemble_page` is the free, pure half (id validation, geometry
 derivation, coverage diagnostics).
 """
 from ..geometry import clamp_bbox, drawn_bbox
+from ...errors import public_error
 from ..jobs import now_iso
 from ..llm import image_part, structured_call, text_part
 from ..documents import format_documents
@@ -79,8 +80,9 @@ async def collect_page(page, step1_page, opts):
         )
         on_progress({'phase': 'page-done', 'pageIndex': page_index, 'processes': len(parsed['processes'])})
     except Exception as err:  # noqa: BLE001 — a failed page is recorded, not fatal
-        on_progress({'phase': 'page-failed', 'pageIndex': page_index, 'error': str(err)})
-        parsed = {'processes': [], 'pageNotes': '', 'error': str(err)}
+        error = public_error(err, f'page {page_index} classification')
+        on_progress({'phase': 'page-failed', 'pageIndex': page_index, 'error': error})
+        parsed = {'processes': [], 'pageNotes': '', 'error': error}
 
     return {'pageIndex': page_index, 'step1Page': step1_page, 'classifiable': classifiable, 'raw': parsed}
 

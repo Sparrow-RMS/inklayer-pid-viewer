@@ -20,6 +20,7 @@ import json
 
 from ..dsu import DisjointSet
 from ..geometry import clamp_bbox, sort_key_top_left, union_bboxes
+from ...errors import public_error
 from ..jobs import now_iso
 from ..llm import map_limit, structured_call, text_part
 from .cluster import chunked, dedupe_routes
@@ -84,8 +85,8 @@ async def collect_page(page, entity_by_id, opts=None):
             scores.extend(parsed.get('scores') or [])
             on_progress({'phase': 'consolidate-chunk-done', 'pageIndex': page_index, 'chunk': idx, 'scores': len(parsed.get('scores') or [])})
         except Exception as err:  # noqa: BLE001
-            error = str(err)
-            on_progress({'phase': 'consolidate-chunk-failed', 'pageIndex': page_index, 'chunk': idx, 'error': str(err)})
+            error = public_error(err, f'page {page_index} consolidation chunk {idx}')
+            on_progress({'phase': 'consolidate-chunk-failed', 'pageIndex': page_index, 'chunk': idx, 'error': error})
 
     await map_limit(chunked(pairs, max_pairs_per_call), concurrency, worker)
     return {'pageIndex': page_index, 'nodes': nodes, 'pairs': pairs, 'scores': scores, 'error': error}

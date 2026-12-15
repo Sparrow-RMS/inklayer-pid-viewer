@@ -41,3 +41,16 @@ test('signing out in another tab signs this one out', async ({ page }) => {
   await other.evaluate(() => { localStorage.clear() })
   await expect(page).toHaveURL(/\/login/)
 })
+
+test('signing out tells the agent to end the session, with the token it had', async ({ page }) => {
+  const { calls } = await mockAgent(page, 'admin')
+  await signIn(page)
+  await expect(page.getByRole('heading', { name: 'Team' })).toBeVisible()
+  const logout = page.waitForRequest('**/agent/auth/logout')
+  await page.locator('.profile-button').click()
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  expect((await logout).headers().authorization).toBe('Bearer token-admin')
+  await expect(page).toHaveURL(/\/login/)
+  expect(await stored(page)).toBeNull()
+  expect(calls).toContain('POST /agent/auth/logout')
+})

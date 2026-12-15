@@ -11,6 +11,7 @@ import {
   type StudyPackage as Package,
 } from '../lib/studyApi'
 import { openAgentFile } from '../lib/agentClient'
+import { agentFailure } from '../lib/agentFailure'
 import { DENIED, useRole } from '../lib/role'
 import Spinner from '../design/Spinner'
 import './StudyPackage.css'
@@ -139,7 +140,7 @@ export default function StudyPackage({ studyId, fileName, rightOffset, onClose, 
         onChanged(fresh)
         setError(null)
       })
-      .catch((err: Error) => !cancelled && setError(`${err.message}. Is the agent server running (\`uv run hazop-agent serve\` in agent/)?`))
+      .catch((err: Error) => !cancelled && setError(agentFailure(err)))
     return () => {
       cancelled = true
     }

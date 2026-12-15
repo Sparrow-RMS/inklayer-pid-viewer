@@ -29,6 +29,7 @@ import {
   type Proposal,
 } from '../lib/hazopApi'
 import type { GenerateState } from '../lib/useWorksheetGeneration'
+import { agentFailure } from '../lib/agentFailure'
 import { DENIED, useRole } from '../lib/role'
 import Spinner from '../design/Spinner'
 import type { ReviewedNode } from './ChatPanel'
@@ -276,7 +277,7 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, es
         commit(loaded)
         setError(null)
       } catch (err) {
-        if (!cancelled) setError(`${(err as Error).message}. Is the agent server running (\`uv run hazop-agent serve\` in agent/)?`)
+        if (!cancelled) setError(agentFailure(err))
       } finally {
         if (!cancelled) setLoading(false)
       }

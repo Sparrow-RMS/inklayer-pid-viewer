@@ -5,7 +5,8 @@ worksheets, only the organisations' accounts.
 
     POST  /agent/operator/login                            {email, password} -> {token, operator}   (open)
     GET   /agent/operator/me                               -> {operator}
-    GET   /agent/operator/tenants                          every organisation, with users, seats and status
+    GET   /agent/operator/tenants?q=                       every organisation (or those whose name or region contains q), with users, seats and status
+    POST  /agent/operator/logout                           ends this session: this token, and earlier ones of this operator, stop working
     POST  /agent/operator/tenants                          {name, adminEmail, seats?, region?, contractEnd?, runLimit?}
                                                            -> {tenant, invitation}: the first admin's invite link, shown once
     PATCH /agent/operator/tenants/{id}                     {status?, seats?, contractEnd?, runLimit?, sharedKey?} (null clears seats, contractEnd or runLimit)
@@ -51,7 +52,7 @@ router = APIRouter(prefix='/agent/operator')
 
 def make_token(operator):
     now = datetime.now(timezone.utc)
-    claims = {'sub': operator['id'], 'aud': AUDIENCE, 'iat': now, 'exp': now + timedelta(hours=SESSION_HOURS)}
+    claims = {'sub': operator['id'], 'aud': AUDIENCE, 'iat': now.timestamp(), 'exp': now + timedelta(hours=SESSION_HOURS)}
     return jwt.encode(claims, auth._secret(), algorithm='HS256')
 
 
@@ -74,7 +75,8 @@ def current_operator(request: Request):
         raise auth._unauthorized('invalid or expired operator session') from None
     with closing(auth._connect()) as conn:
         row = conn.execute('SELECT id, email, name FROM platform_operators WHERE id = ?', (claims['sub'],)).fetchone()
-    if row is None:
+        revoked = auth.session_revoked(conn, claims['sub'], claims)
+    if row is None or revoked:
         raise auth._unauthorized('invalid or expired operator session')
     return dict(row)
 
@@ -162,15 +164,22 @@ def login(body: LoginIn, request: Request):
     return {'token': make_token(operator), 'operator': _public(operator)}
 
 
+@router.post('/logout', status_code=204)
+def logout(request: Request, operator=Depends(current_operator)):
+    auth.revoke_sessions(operator['id'], auth.presented_iat(request))
+
+
 @router.get('/me')
 def me(operator=Depends(current_operator)):
     return {'operator': operator}
 
 
 @router.get('/tenants')
-def list_tenants(operator=Depends(current_operator)):
+def list_tenants(q: str = '', operator=Depends(current_operator)):
+    like = '%' + q.strip().replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
     with closing(auth._connect()) as conn:
-        rows = conn.execute(_TENANTS + 'ORDER BY t.name', _tenant_params()).fetchall()
+        rows = conn.execute(_TENANTS + "WHERE t.name LIKE ? ESCAPE '\\' OR t.region LIKE ? ESCAPE '\\' ORDER BY t.name",
+                            (*_tenant_params(), like, like)).fetchall()
     return [_tenant_out(r) for r in rows]
 
 

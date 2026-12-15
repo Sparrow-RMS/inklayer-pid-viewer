@@ -427,17 +427,34 @@ type Open = { kind: 'create' } | { kind: 'admin' | 'edit' | 'keys'; tenant: Tena
 function Console({ operator, onSignOut }: { operator: Operator; onSignOut: () => void }) {
   const [tenants, setTenants] = useState<Tenant[] | null>(null)
   const [query, setQuery] = useState('')
+  const [found, setFound] = useState<{ q: string; list: Tenant[] } | null>(null) // the agent's answer for a search (empty if it failed)
+  const [refresh, setRefresh] = useState(0) // bumped when data changed, so the current search is asked again
   const [dialog, setDialog] = useState<Open>(null)
   const [menu, setMenu] = useState<string | null>(null)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
 
-  const reload = () => listTenants().then(setTenants, (err) => setError(message(err)))
-  useEffect(() => { void reload() }, [])
+  const load = () => listTenants().then(setTenants, (err) => setError(message(err)))
+  const reload = () => { setRefresh((n) => n + 1); return load() }
+  useEffect(() => { void load() }, [])
+  const q = query.trim()
+  useEffect(() => {
+    if (!q) return
+    let stale = false
+    const timer = setTimeout(() => listTenants(q).then((list) => { if (!stale) setFound({ q, list }) }, (err) => {
+      if (stale) return
+      setError(message(err))
+      setFound({ q, list: [] }) // answered, with nothing: ends Loading…, and the error shows
+    }), 250)
+    return () => { stale = true; clearTimeout(timer) }
+  }, [q, refresh])
 
-  const replace = (tenant: Tenant) => setTenants((current) => (current ?? []).some((t) => t.id === tenant.id)
-    ? (current ?? []).map((t) => (t.id === tenant.id ? tenant : t))
-    : [...(current ?? []), tenant].sort((a, b) => a.name.localeCompare(b.name)))
+  const replace = (tenant: Tenant) => {
+    setTenants((current) => (current ?? []).some((t) => t.id === tenant.id)
+      ? (current ?? []).map((t) => (t.id === tenant.id ? tenant : t))
+      : [...(current ?? []), tenant].sort((a, b) => a.name.localeCompare(b.name)))
+    setRefresh((n) => n + 1)
+  }
 
   const setStatus = (tenant: Tenant, status: 'active' | 'suspended') => {
     setMenu(null)
@@ -452,7 +469,8 @@ function Console({ operator, onSignOut }: { operator: Operator; onSignOut: () =>
   }
 
   const all = tenants ?? []
-  const shown = all.filter((t) => `${t.name} ${t.region ?? ''}`.toLowerCase().includes(query.toLowerCase()))
+  const searching = q !== '' && found?.q !== q // a search the agent hasn't answered yet
+  const shown = q ? (found?.list ?? []) : all
   const stats = [
     { label: 'Organisations', value: all.length, icon: 'domain', tone: 'indigo' },
     { label: 'Active', value: all.filter((t) => t.open).length, icon: 'check_circle', tone: 'teal' },
@@ -487,7 +505,7 @@ function Console({ operator, onSignOut }: { operator: Operator; onSignOut: () =>
         <div className="roster-tools">
           <label className="roster-search"><Symbol>search</Symbol><input aria-label="Search organisations" onChange={(event) => setQuery(event.target.value)} placeholder="Search by name or region" value={query} /></label>
         </div>
-        {tenants === null ? <div className="roster-no-match"><span>Loading…</span></div>
+        {tenants === null || searching ? <div className="roster-no-match"><span>Loading…</span></div>
           : shown.length ? <div className="roster-table-wrap"><table className="roster-table"><thead><tr><th scope="col">Organisation</th><th scope="col">Status</th><th scope="col">Users / seats</th><th scope="col">HAZOP runs</th><th scope="col">Admins</th><th scope="col">Contract end</th><th aria-label="Actions" scope="col" /></tr></thead><tbody>
             {shown.map((t) => <tr key={t.id}>
               <td><span className="op-org"><strong>{t.name}</strong><small>{[t.region?.toUpperCase(), `Created ${day(t.createdAt)}`, t.createdBy && `by ${t.createdBy}`].filter(Boolean).join(' · ')}</small>

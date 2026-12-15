@@ -14,6 +14,7 @@ of its entities' real geometry, as in step 2.
 rebuilds nodes and the validation report from the cached responses.
 """
 from ..geometry import clamp_bbox, drawn_bbox
+from ...errors import public_error
 from ..jobs import now_iso
 from ..llm import image_part, structured_call, text_part
 from ..documents import format_documents
@@ -125,7 +126,7 @@ async def collect_page(pdf_page, page, step1_page, sheet_page, opts=None):
             ]))
             on_progress({'phase': 'nodes-repaired', 'pageIndex': page_index, 'nodes': len(responses[-1]['nodes'])})
     except Exception as err:  # noqa: BLE001 — a failed page is recorded, not fatal
-        error = str(err)
+        error = public_error(err, f'page {page_index} node build')
         on_progress({'phase': 'page-failed', 'pageIndex': page_index, 'error': error})
 
     return {'pageIndex': page_index, 'processes': page['processes'], 'responses': responses,

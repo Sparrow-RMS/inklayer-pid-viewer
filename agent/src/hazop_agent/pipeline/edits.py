@@ -22,6 +22,7 @@ import sqlite3
 import uuid
 from contextlib import closing
 
+from ..errors import scrub
 from . import jobs
 from .step3.consolidate import _build_consolidated_node, overlay_level_setpoints
 
@@ -141,7 +142,7 @@ def apply_saved_edits(job_id, base, document):
 def current_document(job_id, base=None):
     """The node breakdown as the viewer shows it: the base with the edits applied."""
     base = base or view_base(job_id)
-    document = jobs.read_effective(job_id, base)
+    document = scrub(jobs.read_effective(job_id, base))  # an old run's raw model errors never go out
     if base == 'step3-consolidated' and jobs.has_artifact(job_id, 'step3'):
         from ..node_identity import resolve_reduced_node_uuids
         document = resolve_reduced_node_uuids(

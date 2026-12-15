@@ -25,10 +25,11 @@ import { useWorksheetGeneration } from './lib/useWorksheetGeneration'
 import { renderPdfPagesToImages } from './lib/renderPdfPages'
 import { nodeToAnnotation, hazopNodeToAnnotations, pickNodeColor, type Annotation, type PageDimensions } from './lib/annotationFromNode'
 import { pipelineNodesToProposedNodes, isPipelineNodeFile } from './lib/pipelineNodes'
-import { formatValidation, runPipeline } from './lib/runPipeline'
+import { followRun, formatValidation, runPipeline, type ActiveRun } from './lib/runPipeline'
 import { openSavedDrawing, type SavedDrawing, type SavedNodes } from './lib/libraryApi'
 import { describeTool, getChatHistory, sendChat } from './lib/chatApi'
 import { DENIED, useRole } from './lib/role'
+import { agentFailure } from './lib/agentFailure'
 import { cancelHarnessRun, getHarnessRun, getHarnessTrace, matchJobs, runHarness } from './lib/harnessApi'
 import { clearZoom, getActiveZoom, onUserNavigate, subscribeZoom, toggleZoom, zoomToRegion, type ZoomRegion } from './lib/viewportZoom'
 import { addReasoningItem, toReasoningItem, zoomKey, type ReasoningItem } from './lib/reasoningTimeline'
@@ -222,6 +223,10 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
   const [isBusy, setIsBusy] = useState(false)
   // The progress dialog for a fresh (uncached) pipeline run; null for cached runs.
   const [pipelineRun, setPipelineRun] = useState<PipelineRun | null>(null)
+  // The one writer of pipelineRun: a run this viewer started, or one followed after a reload (abort = its stream).
+  // A writer that is no longer this one is ignored, so two runs never mix in one dialog.
+  const runOwner = useRef<{ runId: string | null; abort?: AbortController } | null>(null)
+  useEffect(() => () => runOwner.current?.abort?.abort(), [])
   const [pageDims, setPageDims] = useState<Record<number, PageDimensions>>({})
   // Empty by default: the node rules already target 4–5 nodes per sheet. A
   // number here asks for the rules' "reduced option" (fewer, merged nodes).
@@ -542,6 +547,12 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
   const savedStudyId = useRef<string | null>(null)
 
   const handleFile = useCallback((file: File, jobId?: string) => {
+    // A followed run belongs to the upload screen: its dialog doesn't carry over to this drawing.
+    if (runOwner.current?.abort) {
+      runOwner.current.abort.abort()
+      runOwner.current = null
+      setPipelineRun(null)
+    }
     file.arrayBuffer().then((buf) => {
       savedStudyId.current = typeof jobId === 'string' ? jobId : null
       resetWorksheets()
@@ -732,7 +743,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
         if (!replied) reply('(no reply)')
       } catch (err) {
         if ((err as { status?: number }).status === 422) reply(`The assistant didn't accept that message: ${(err as Error).message}`)
-        else reply(`The assistant isn't reachable: ${(err as Error).message}. Is the agent server running (\`uv run hazop-agent serve\` in agent/)?`)
+        else reply(`The assistant couldn't answer. ${agentFailure(err)}`)
       } finally {
         setIsBusy(false)
       }
@@ -791,21 +802,26 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     const setStatus = (text: string) =>
       setMessages((prev) => prev.map((m) => (m.id === statusId && m.kind === 'text' ? { ...m, text } : m)))
     setMessages((prev) => [...prev, { id: statusId, role: 'assistant', kind: 'text', text: 'Starting the HAZOP pipeline…' }])
+    runOwner.current?.abort?.abort()
+    const owner: NonNullable<typeof runOwner.current> = { runId: null }
+    runOwner.current = owner
     setPipelineRun(null)
-    const updateRun = (update: (run: PipelineRun) => Partial<PipelineRun>) =>
-      setPipelineRun((run) => (run ? { ...run, ...update(run) } : run))
+    const updateRun = (update: (run: PipelineRun) => Partial<PipelineRun>) => {
+      if (runOwner.current === owner) setPipelineRun((run) => (run ? { ...run, ...update(run) } : run))
+    }
 
     try {
       const outcome: { result?: { document: unknown; source: string; report: string }; failure?: string } = {}
       await runPipeline(pdfData.slice(0), fileName, maxNodes, (event) => {
         if (event.type === 'queued') {
+          owner.runId = event.runId
           setStatus(event.ahead
             ? `Queued: ${event.ahead} of your organisation's run${event.ahead === 1 ? '' : 's'} ahead. It starts on its own; you can keep working.`
             : 'Queued: waiting for a free slot. It starts on its own; you can keep working.')
         } else if (event.type === 'started') {
           setStatus('Starting the HAZOP pipeline…')
         } else if (event.type === 'run') {
-          if (!event.cached)
+          if (!event.cached && runOwner.current === owner)
             setPipelineRun({ open: true, phase: 'running', startedAt: Date.now(), lines: [], steps: {}, consolidating: maxNodes !== null })
         } else if (event.type === 'progress') {
           setStatus(`Pipeline running… ${event.message.trim()}`)
@@ -833,7 +849,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
       updateRun(() => ({ phase: 'done', finishedAt: Date.now() }))
     } catch (err) {
       updateRun(() => ({ phase: 'failed', finishedAt: Date.now(), error: (err as Error).message }))
-      setStatus(`HAZOP pipeline failed: ${(err as Error).message}. Is the agent server running (\`uv run hazop-agent serve\` in agent/)?`)
+      setStatus(`HAZOP pipeline failed: ${agentFailure(err)}`)
     } finally {
       setIsBusy(false)
     }
@@ -1448,6 +1464,39 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     [studyId, selection, addAssistantText, reloadReview, setSelecting],
   )
 
+  // A run still going when the page was opened (the upload screen's list): its live progress in the same
+  // dialog, over the same stream; the finished drawing is then in the list, opened from there.
+  const [runsRefresh, setRunsRefresh] = useState(0)
+  const handleFollowRun = useCallback((run: ActiveRun) => {
+    // Already tracked (followed before, or started in this viewer): just show its dialog again.
+    if (runOwner.current?.runId === run.runId) {
+      setPipelineRun((r) => r && { ...r, open: true })
+      return
+    }
+    runOwner.current?.abort?.abort()
+    const abort = new AbortController()
+    const owner = { runId: run.runId as string | null, abort }
+    runOwner.current = owner
+    const update = (change: (r: PipelineRun) => Partial<PipelineRun>) => {
+      if (runOwner.current === owner) setPipelineRun((r) => (r ? { ...r, ...change(r) } : r))
+    }
+    setPipelineRun({ open: true, phase: 'running', startedAt: Date.parse(run.startedAt ?? run.queuedAt) || Date.now(), lines: [], steps: {}, consolidating: run.maxNodes !== null, followed: true, queued: run.state === 'queued' ? run.ahead : undefined })
+    let failure: string | undefined = 'We lost track of this run. Check your analysed drawings; it may have finished.'
+    void followRun(run.runId, (event) => {
+      if (event.type === 'queued') update(() => ({ queued: event.ahead }))
+      else if (event.type === 'started') update(() => ({ queued: undefined }))
+      else if (event.type === 'progress') update((r) => ({ lines: [...r.lines, event.message].slice(-500) }))
+      else if (event.type === 'step') update((r) => ({ steps: { ...r.steps, [event.step]: event.status } }))
+      else if (event.type === 'error') failure = event.message
+      else if (event.type === 'result') failure = undefined
+    }, abort.signal).catch(() => undefined).then(() => {
+      if (runOwner.current !== owner) return
+      owner.runId = null
+      update(() => (failure ? { phase: 'failed', finishedAt: Date.now(), error: failure, queued: undefined } : { phase: 'done', finishedAt: Date.now(), queued: undefined }))
+      setRunsRefresh((n) => n + 1)
+    })
+  }, [])
+
   const handleNodeStatusChange = useCallback(
     (messageId: string, nodeIndex: number, node: ReviewedNode, status: NodeStatus) => {
       setMessages((prev) =>
@@ -1576,9 +1625,12 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
           onOpenSaved={handleOpenSaved}
           openingSaved={openingSaved}
           openSavedError={openSavedError}
+          onFollowRun={handleFollowRun}
+          refreshKey={runsRefresh}
           onManageBots={BOTS_ENABLED ? () => setBotsOpen(true) : undefined}
         />
         {BOTS_ENABLED && botsOpen && <BotsPanel studyId={null} rightOffset={0} onClose={() => setBotsOpen(false)} onNodesChanged={() => {}} />}
+        {pipelineRun?.open && <PipelineRunDialog run={pipelineRun} onClose={() => setPipelineRun((run) => run && { ...run, open: false })} />}
       </>
     )
 

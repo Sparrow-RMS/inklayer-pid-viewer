@@ -64,6 +64,9 @@ const hCard = { id: 'c1', batchId: 'b1', itemId: 'i1', status: 'pending', findin
   change: { id: 'c1', type: 'set_tag', itemId: 'i1', reason: 'The answer names it', target: { entityId: 'e1' }, value: { tag: 'TK-01' } } }
 const noRows = { entities: [], nodes: [], interlocks: [] }
 
+/** A pipeline run the mock is following: running until `done`, then a saved drawing. */
+export interface MockRun { runId: string; jobId: string; fileName: string; state: 'queued' | 'running'; ahead: number; done: boolean; failed?: boolean; lines?: string[] }
+
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
 
 /**
@@ -78,6 +81,7 @@ export async function mockAgent(page: Page, role: Role, threads: MockThread[] = 
   const calls: string[] = []
   const chatMessages: string[] = []
   const chatDisplays: (string | undefined)[] = []
+  const runs: MockRun[] = []
   let seq = 0
   const review = { questions: [hQuestion], items: [{ ...hItem, status: itemStatus }], batches: [] as unknown[], cards: [{ ...hCard, status: cardStatus }], log: [], effectiveNodes: HNODES, nodeIds: {}, openCount: 1, answeredCount: 0, recordedCount: 0 }
   const invitations: { id: string; email: string; role: string; expiresAt: string; createdAt: string }[] = []
@@ -163,11 +167,25 @@ export async function mockAgent(page: Page, role: Role, threads: MockThread[] = 
         return json(route, { cards: review.cards, effectiveNodes: HNODES, stale: [] })
       }
     }
+    if (path === '/agent/auth/logout') return route.fulfill({ status: 204 })
+    if (path === '/agent/runs') return json(route, runs.filter((r) => !r.done && !r.failed).map((r) => ({ ...r, maxNodes: null, queuedAt: new Date().toISOString(), startedAt: r.state === 'running' ? new Date().toISOString() : null })))
+    const runEvents = path.match(/^\/agent\/runs\/([^/]+)\/events$/)
+    if (runEvents) {
+      const run = runs.find((r) => r.runId === runEvents[1])
+      if (!run) return json(route, { detail: 'no such run' }, 404)
+      // A held-open stream can't be mocked: this one ends, and the viewer follows the run again until it has a result.
+      const events: object[] = [{ type: 'queued', runId: run.runId, jobId: run.jobId, ahead: run.ahead }]
+      if (run.state === 'running') events.push({ type: 'started', runId: run.runId }, { type: 'run', jobId: run.jobId, cached: false }, ...(run.lines ?? ['[step1] reading page 1']).map((message) => ({ type: 'progress', message })))
+      if (run.failed) events.push({ type: 'error', message: 'The pipeline stopped.' })
+      if (run.done) events.push({ type: 'result', jobId: run.jobId, fileName: run.fileName, consolidated: false, document: NODES, issues: [], validation: [] })
+      return route.fulfill({ status: 200, contentType: 'application/x-ndjson', body: events.map((e) => JSON.stringify(e) + '\n').join('') })
+    }
     if (path === '/agent/auth/me') return json(route, { user: userOf(current.role) })
     if (path.startsWith('/agent/plant-scene/')) return json(route, { jobId: JOB, forms: null, formsStale: false, pages: [] })
     if (path === '/agent/jobs') {
       const plant = { jobId: JOB, fileName: 'plant.pdf', updatedAt: null, pages: 1, nodes: 1, consolidated: false, deviations: 1, nodesWithWorksheet: 1, has3dView: true, source: null }
-      return json(route, harness ? [plant, { ...plant, jobId: HJOB, fileName: 'harness.pdf', deviations: 0, nodesWithWorksheet: 0, has3dView: false, source: 'harness' }] : [plant])
+      const finished = runs.filter((r) => r.done).map((r) => ({ ...plant, jobId: r.jobId, fileName: r.fileName, deviations: 0, nodesWithWorksheet: 0, has3dView: false }))
+      return json(route, harness ? [plant, { ...plant, jobId: HJOB, fileName: 'harness.pdf', deviations: 0, nodesWithWorksheet: 0, has3dView: false, source: 'harness' }, ...finished] : [plant, ...finished])
     }
     if (path === `/agent/jobs/${JOB}/source.pdf`) return route.fulfill({ status: 200, contentType: 'application/pdf', body: PDF })
     if (path === `/agent/jobs/${JOB}/nodes`) return json(route, { jobId: JOB, fileName: 'plant.pdf', consolidated: false, document: NODES, validation: [] })
@@ -203,7 +221,7 @@ export async function mockAgent(page: Page, role: Role, threads: MockThread[] = 
     if (path === '/agent/auth/signup') return json(route, { id: 'u3' }, 201)
     return json(route, { detail: 'not mocked' }, 404)
   })
-  return { user, calls, current, threads, chatMessages, chatDisplays }
+  return { user, calls, current, threads, chatMessages, chatDisplays, runs }
 }
 
 /** Starts a page already signed in as `role`, as the login page leaves it (src/lib/agentClient.ts keys). */

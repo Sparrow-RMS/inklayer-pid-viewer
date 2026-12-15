@@ -285,6 +285,7 @@ def test_trace_page_skips_autocad_shx_lettering():
 
 
 def test_a_page_the_tracer_cannot_handle_is_skipped_not_fatal(monkeypatch):
+    from hazop_agent.errors import OTHER
     from hazop_agent.pipeline import network
 
     def fake_trace(page, index, entities, text_items):
@@ -297,7 +298,7 @@ def test_a_page_the_tracer_cannot_handle_is_skipped_not_fatal(monkeypatch):
     step1 = {'fileName': 'x.pdf', 'pages': [{'pageIndex': i, 'entities': [], 'textItems': []} for i in range(3)]}
     result = network.trace_document([None, None, None], step1)
     assert [p['pageIndex'] for p in result['pages']] == [0, 2]
-    assert result['failedPages'] == [{'pageIndex': 1, 'error': 'IndexError: list index out of range'}]
+    assert result['failedPages'] == [{'pageIndex': 1, 'error': OTHER}]  # public text; the original is logged
     assert result['totals'] == {'spans': 4, 'pipes': 2, 'spansWithFlow': 2}
 
 

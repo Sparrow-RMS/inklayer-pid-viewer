@@ -1,5 +1,6 @@
 """Reviewer edits to the node breakdown, and the chat assistant that makes them."""
 import json
+import logging
 import sqlite3
 
 from fastapi.testclient import TestClient
@@ -7,9 +8,12 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
 from hazop_agent import chat
+from hazop_agent.errors import AUTH
 from hazop_agent.pipeline import edits, jobs
 from hazop_agent.server import app
 from hazop_agent.worksheets import db_path
+
+from .test_public_errors import assert_logged, provider_down
 
 client = TestClient(app)
 JOB = 'pid-sample-8c299cdeb0b7'
@@ -122,6 +126,17 @@ def test_the_chat_merges_on_the_drawings_thread_and_keeps_the_conversation(jobs_
     assert client.get('/agent/chat/another-drawing-000000000000').json()['messages'] == []
     # the system prompt carried the drawing's current nodes
     assert 'N1 Tank 1 + Tank 2' in chat.nodes_summary(JOB)
+
+
+def test_a_failing_provider_reaches_the_chat_as_public_text(jobs_dir, monkeypatch, caplog):
+    async def broken(*args, **kwargs):
+        raise provider_down()
+        yield
+    monkeypatch.setattr(chat, 'chat', broken)
+
+    with caplog.at_level(logging.WARNING):
+        assert stream('hi') == [{'type': 'error', 'message': AUTH}]
+    assert_logged(caplog)
 
 
 def test_the_chat_needs_a_thread_and_a_message(jobs_dir):
