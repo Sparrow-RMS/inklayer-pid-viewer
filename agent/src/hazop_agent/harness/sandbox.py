@@ -7,7 +7,7 @@ write only inside the run folder, with network access only when the run allows i
 shell sees a minimal environment with no API keys.
 
     Windows: `codex sandbox` (a restricted token), running PowerShell.
-    Linux:   bubblewrap (`bwrap`), running bash. The command sees only a short list of
+    Linux:   bubblewrap (`bwrap`) when it can run, otherwise Landlock (landlock_exec.py), running bash. The command sees only a short list of
              read-only host paths (system libraries, the Python that runs the harness and its
              source) and the run folder. Other projects and agent/.env are not visible.
 
@@ -18,6 +18,7 @@ import base64
 import os
 import shlex
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -88,6 +89,28 @@ def bwrap_command(bwrap, root, script, env, network, host_paths=(), exists=os.pa
     return argv + ['/bin/bash', '--noprofile', '--norc', str(script)]
 
 
+def bwrap_works(bwrap):
+    """False on hosts that forbid unprivileged user namespaces (Ubuntu 24.04 without an AppArmor exception)."""
+    try:
+        return subprocess.run([bwrap, '--ro-bind', '/usr', '/usr', '--unshare-user', '/usr/bin/true'], capture_output=True, timeout=20).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def landlock_command(root, script, network, host_paths=(), exists=os.path.exists):
+    """The command that runs `script` under landlock_exec.py: the same read-only view and writable run folder as bwrap_command."""
+    argv = [sys.executable, str(Path(__file__).with_name('landlock_exec.py'))]
+    for path in (*_LINUX_TOP, *_LINUX_RO, *map(str, host_paths)):
+        if exists(path):
+            argv += ['--ro', path]
+    for dev in ('/dev/null', '/dev/zero', '/dev/urandom', '/dev/random', '/dev/tty'):
+        argv += ['--dev', dev]
+    argv += ['--rw', str(root)]
+    if network:
+        argv.append('--net')
+    return argv + ['--', '/bin/bash', '--noprofile', '--norc', str(script)]
+
+
 class SandboxedShell(LocalShellBackend):
     def read(self, file_path, offset=0, limit=2000):
         result = super().read(file_path, offset, limit)
@@ -104,9 +127,14 @@ class SandboxedShell(LocalShellBackend):
             if not self._codex:
                 raise RuntimeError('codex CLI not found on PATH: it provides the Windows sandbox')
         else:
-            self._bwrap = shutil.which('bwrap')
-            if not self._bwrap:
-                raise RuntimeError('bwrap not found on PATH: install bubblewrap (apt install bubblewrap), it provides the Linux sandbox')
+            bwrap = shutil.which('bwrap')
+            self._bwrap = bwrap if bwrap and bwrap_works(bwrap) else None
+            if not self._bwrap:  # Landlock needs no privileges; it can't block TCP before kernel 6.7 (ABI 4)
+                from .landlock_exec import Unsupported, abi_version, plan
+                try:
+                    plan(abi_version(), network)
+                except Unsupported as err:
+                    raise RuntimeError(f'no Linux sandbox: bubblewrap cannot run here and {err}') from err
         (root / 'tmp').mkdir(exist_ok=True)
         env = self._env(root) if WINDOWS else linux_env(root)
         super().__init__(root_dir=root, virtual_mode=True, timeout=timeout, env=env)
@@ -128,7 +156,10 @@ class SandboxedShell(LocalShellBackend):
             script = self._root / 'scratch' / 'commands' / f'{self._count:03d}.sh'
             script.parent.mkdir(parents=True, exist_ok=True)
             script.write_text(command + '\n', encoding='utf-8')
-            argv = bwrap_command(self._bwrap, self._root, script, self._env_vars, self._network, host_python_paths())
+            if self._bwrap:
+                argv = bwrap_command(self._bwrap, self._root, script, self._env_vars, self._network, host_python_paths())
+            else:
+                argv = landlock_command(self._root, script, self._network, host_python_paths())
             return super().execute(shlex.join(argv), timeout=timeout)
         script = self._root / 'scratch' / 'commands' / f'{self._count:03d}.ps1'
         script.parent.mkdir(parents=True, exist_ok=True)

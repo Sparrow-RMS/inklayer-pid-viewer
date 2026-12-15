@@ -30,12 +30,13 @@ handoff (how to connect, server layout, build-time settings) still hold.
 
 - [ ] Bots: they are ON in the code. Two gaps are open (no two-organisation test; Bot/MCP URLs are not checked against
       internal addresses). Safe for a single organisation; hold them off before onboarding a second one.
-- [ ] Harness on Linux: `harness/sandbox.py` now has a Linux sandbox (bubblewrap) next to the Windows one.
-      `uv sync --frozen` works on the server (checked in a scratch dir, aarch64, uv 0.8.14: 3.4 s, 279 MB; the
-      server, harness runner, sandbox and CLI all import). **Still needed on the server:** `sudo apt install
-      bubblewrap` (0.9.0 is available), and Ubuntu 24.04 restricts unprivileged user namespaces
-      (`kernel.apparmor_restrict_unprivileged_userns = 1`), so bwrap needs its AppArmor profile; **not yet
-      tested on the server**. Until `bwrap --version` works and one test run passes, leave the harness off.
+- [ ] Harness on Linux: `harness/sandbox.py` has a Linux sandbox. It uses bubblewrap when that can run, otherwise
+      **Landlock** (`harness/landlock_exec.py`, kernel feature, no privileges, no AppArmor change). On the server
+      (Ubuntu 24.04, kernel 7.0, Landlock ABI 8) bubblewrap is blocked, so Landlock is used; checked there: writes only
+      in the run folder, `/home`, `/proc`, `/tmp`, other projects and `.env` unreadable, TCP blocked when offline,
+      Unix sockets blocked, API keys not in the environment. `uv sync --frozen` works on aarch64. Not yet run: a full
+      harness run on the server (needs `uv` to create the run's `.venv`, and a go-ahead because it costs $2-3).
+      Limits vs bubblewrap: UDP is not blocked and the command shares the host's process list.
 - [ ] Tell the team: the service is shared and someone restarts it.
 
 ## Procedure (server: `ssh ubuntu@10.1.153.157`, `D=/var/www/projects/ai-hazop`)

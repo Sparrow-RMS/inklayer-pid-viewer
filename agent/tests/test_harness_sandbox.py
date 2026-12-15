@@ -35,7 +35,7 @@ import sys
 import pytest
 
 from hazop_agent.harness import __main__ as harness_main
-from hazop_agent.harness.sandbox import SandboxedShell, bwrap_command, host_python_paths, linux_env
+from hazop_agent.harness.sandbox import SandboxedShell, bwrap_command, landlock_command, host_python_paths, linux_env
 
 
 def _cmd(network, **kw):
@@ -89,3 +89,20 @@ def test_linux_sandbox_isolates_a_real_command(tmp_path, monkeypatch):
     assert (tmp_path / 'ok.txt').exists() and not os.path.exists('/usr/should-fail')
     assert 'Read-only' in out.output or 'denied' in out.output.lower()
     assert 'unreachable' in out.output.lower() or 'refused' in out.output.lower() or 'error' in out.output.lower()
+
+
+def test_landlock_command_has_one_writable_path_and_no_net_by_default():
+    argv = landlock_command('/run/x', '/run/x/scratch/commands/001.sh', False, ['/srv/agent/src'], exists=lambda p: True)
+    assert argv[argv.index('--rw') + 1] == '/run/x' and argv.count('--rw') == 1
+    assert '--net' not in argv and '/srv/agent/src' in argv and '/srv/agent' not in argv
+    assert '--net' in landlock_command('/run/x', 's.sh', True, exists=lambda p: True)
+    assert argv[-4:] == ['/bin/bash', '--noprofile', '--norc', '/run/x/scratch/commands/001.sh']
+
+
+def test_landlock_plan_refuses_offline_when_tcp_cannot_be_blocked():
+    from hazop_agent.harness.landlock_exec import Unsupported, plan
+    with pytest.raises(Unsupported):
+        plan(3, False)
+    assert plan(3, True)[1] == 0 and plan(8, False)[1] != 0 and plan(8, False)[3] is True and plan(9, False)[3] is False
+    with pytest.raises(Unsupported):
+        plan(0, True)
