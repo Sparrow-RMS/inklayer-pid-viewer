@@ -17,7 +17,8 @@ import Plant3DView from './components/Plant3DView'
 import UploadScreen from './components/UploadScreen'
 import ActionToast from './design/ActionToast'
 import Spinner from './design/Spinner'
-import PipelineRunDialog, { type PipelineRun } from './components/PipelineRunDialog'
+import PipelineRunDialog, { type PipelineRun, type Plant3dProgress } from './components/PipelineRunDialog'
+import type { HarnessView } from './components/HarnessBody'
 // Three.js is only downloaded when the window is first opened.
 const PlantNodes3D = lazy(() => import('./components/PlantNodes3D'))
 import ViewerToolbar from './components/ViewerToolbar'
@@ -26,7 +27,8 @@ import StageOverlay from './components/StageOverlay'
 import { getPackage, type StudyPackage as Package } from './lib/studyApi'
 import { getSummary, studyIdFor, worksheetNodeId } from './lib/hazopApi'
 import { useWorksheetGeneration } from './lib/useWorksheetGeneration'
-import { renderPdfPagesToImages } from './lib/renderPdfPages'
+import { generatePlant3d } from './lib/plant3dApi'
+import { renderFirstPageThumb, renderPdfPagesToImages } from './lib/renderPdfPages'
 import { nodeToAnnotation, hazopNodeToAnnotations, type Annotation, type PageDimensions } from './lib/annotationFromNode'
 import { pipelineNodesToProposedNodes, isPipelineNodeFile } from './lib/pipelineNodes'
 import { followRun, formatValidation, runPipeline, type ActiveRun } from './lib/runPipeline'
@@ -39,7 +41,7 @@ import { cancelHarnessRun, getHarnessRun, getHarnessTrace, matchJobs, runHarness
 import { clearZoom, getActiveZoom, isZoomed, onUserNavigate, subscribeZoom, toggleZoom, trackViewer, zoomToRegion, type ZoomRegion } from './lib/viewportZoom'
 import { installViewerGestures } from './lib/viewerGestures'
 import { nodeRegion } from './lib/nodeRegion'
-import { addReasoningItem, toReasoningItem, zoomKey, type ReasoningItem } from './lib/reasoningTimeline'
+import { addReasoningItem, toReasoningItem, type ReasoningItem } from './lib/reasoningTimeline'
 import { addComment, confirmSavedAnswer, decideCard, estimate, getEntities, getReview, isSendableReviewItem, putAnswer, sendBatch, type AnswerScope, type Box, type ChangeLine, type Entity, type FocusItem, type NodeDrawingPreview, type ReviewState } from './lib/reviewApi'
 import { drawNodeRoutePreview, hideOriginalNodeRoutes } from './lib/drawNodeRoutePreview'
 import { entitiesInRect } from './lib/selection'
@@ -76,6 +78,9 @@ export default function App({ embedded = false, active = true, onFileName }: { e
   const [isBusy, setIsBusy] = useState(false)
   // The progress dialog for a fresh (uncached) pipeline run; null for cached runs.
   const [pipelineRun, setPipelineRun] = useState<PipelineRun | null>(null)
+  // The run card of a Harness run started here: its steps live in the chat's (hidden) reasoning message `id`.
+  const [runThumb, setRunThumb] = useState<{ data: ArrayBuffer; url: string } | null>(null) // the open drawing's first page, for the run card
+  const [harnessCard, setHarnessCard] = useState<{ id: string; open: boolean; startedAt: number; finishedAt?: number; fileName: string } | null>(null)
   // The one writer of pipelineRun: a run this viewer started, or one followed after a reload (abort = its stream).
   // A writer that is no longer this one is ignored, so two runs never mix in one dialog.
   const runOwner = useRef<{ runId: string | null; abort?: AbortController } | null>(null)
@@ -141,6 +146,19 @@ export default function App({ embedded = false, active = true, onFileName }: { e
   const [worksheetFocus, setWorksheetFocus] = useState<{ anchor: string; seq: number } | null>(null)
   const [plant3dOpen, setPlant3dOpen] = useState(false)
   const [plant3dBusy, setPlant3dBusy] = useState(false)
+  // The 3D model built beside a Workflow run, shown on the run card (the 3D view reuses the page it saves).
+  const [runPlant3d, setRunPlant3d] = useState<Plant3dProgress | null>(null)
+  const startRunPlant3d = useCallback((pdf: ArrayBuffer, name: string) => {
+    let text = ''
+    const set = (update: (p: Plant3dProgress) => Plant3dProgress) => setRunPlant3d((p) => (p ? update(p) : p))
+    setRunPlant3d({ status: 'running', thoughts: [] })
+    generatePlant3d(pdf, name, false, (event) => {
+      if (event.type === 'thinking') { text += event.text; set((p) => ({ ...p, thoughts: text.split(/\n{2,}/).map((t) => t.trim()).filter(Boolean) })) }
+      else if (event.type === 'progress') set((p) => ({ ...p, chars: event.chars }))
+      else if (event.type === 'result') set((p) => ({ ...p, status: 'done' }))
+      else if (event.type === 'error') set((p) => ({ ...p, status: 'failed', error: event.message }))
+    }).then(() => set((p) => (p.status === 'running' ? { ...p, status: 'done' } : p)), (err: Error) => set((p) => ({ ...p, status: 'failed', error: err.message })))
+  }, [])
   const closePlant3d = useCallback(() => setPlant3dOpen(false), [])
   const [nodes3dOpen, setNodes3dOpen] = useState(false)
   const closeNodes3d = useCallback(() => setNodes3dOpen(false), [])
@@ -503,7 +521,7 @@ export default function App({ embedded = false, active = true, onFileName }: { e
     }, 0)
   }, [reviewedNodes])
 
-  const addAssistantText = useCallback((text: string, action?: { label: string; onClick: () => void }, display?: string) => {
+  const addAssistantText = useCallback((text: string, action?: { label: string; onClick: () => void; open?: boolean }, display?: string) => {
     setMessages((prev) => [...prev, { id: makeMessageId(), role: 'assistant', kind: 'text', text, ...(action && { action }), ...(display && { display }) }])
   }, [])
 
@@ -670,6 +688,7 @@ export default function App({ embedded = false, active = true, onFileName }: { e
     const owner: NonNullable<typeof runOwner.current> = { runId: null }
     runOwner.current = owner
     setPipelineRun(null)
+    setRunPlant3d(null)
     const updateRun = (update: (run: PipelineRun) => Partial<PipelineRun>) => {
       if (runOwner.current === owner) setPipelineRun((run) => (run ? { ...run, ...update(run) } : run))
     }
@@ -686,8 +705,10 @@ export default function App({ embedded = false, active = true, onFileName }: { e
         } else if (event.type === 'started') {
           setStatus('Starting the HAZOP pipeline…')
         } else if (event.type === 'run') {
-          if (!event.cached && runOwner.current === owner)
+          if (!event.cached && runOwner.current === owner) {
+            startRunPlant3d(pdfData, fileName)
             setPipelineRun({ open: true, phase: 'running', startedAt: Date.now(), events: runEvent ? [runEvent] : [], fileName, runId: owner.runId ?? undefined, consolidating: maxNodes !== null })
+          }
         } else if (event.type === 'progress') {
           setStatus(`Pipeline running… ${event.message.trim()}`)
         } else if (event.type === 'step') {
@@ -718,7 +739,7 @@ export default function App({ embedded = false, active = true, onFileName }: { e
     } finally {
       setIsBusy(false)
     }
-  }, [pdfData, fileName, maxNodes, isBusy, paintPipelineDocument, addAssistantText])
+  }, [pdfData, fileName, maxNodes, isBusy, paintPipelineDocument, addAssistantText, startRunPlant3d])
 
   // Harness runs. Harness jobs are named `<pdf job id>-h<stamp>`, so the PDF's
   // own study id can't find them: the last one is remembered per PDF.
@@ -857,6 +878,13 @@ export default function App({ embedded = false, active = true, onFileName }: { e
     cancelHarnessRun(runId).catch((err: Error) => addAssistantError(`Couldn't stop the harness run: ${err.message}`))
   }, [addAssistantError])
 
+  useEffect(() => {
+    if (!pipelineRun?.open || pipelineRun.followed || !pdfData || runThumb?.data === pdfData) return
+    let stale = false
+    renderFirstPageThumb(pdfData).then((url) => { if (!stale) setRunThumb({ data: pdfData, url }) }, () => {}) // no picture is fine
+    return () => { stale = true }
+  }, [pipelineRun?.open, pipelineRun?.followed, pdfData, runThumb])
+
   const handleRunHarness = useCallback(async () => {
     if (!pdfData || isBusy) return
     setIsBusy(true)
@@ -877,33 +905,36 @@ export default function App({ embedded = false, active = true, onFileName }: { e
     const reasoningId = makeMessageId() // one card for the whole run, updated in place
     const setReasoning = (update: (m: Extract<ChatMessage, { kind: 'reasoning' }>) => Partial<Extract<ChatMessage, { kind: 'reasoning' }>>) =>
       setMessages((prev) => prev.map((m) => (m.id === reasoningId && m.kind === 'reasoning' ? { ...m, ...update(m) } : m)))
-    followRef.current = true
-    setMessages((prev) => [...prev, { id: reasoningId, role: 'assistant', kind: 'reasoning', runId: '', items: [], status: 'running' }])
+    setMessages((prev) => [...prev, { id: reasoningId, role: 'assistant', kind: 'reasoning', runId: '', items: [], status: 'running', cardOnly: true }])
+    setHarnessCard({ id: reasoningId, open: true, startedAt: Date.now(), fileName })
+    const openCard = () => setHarnessCard((c) => c && { ...c, open: true })
+    addAssistantText('Running the Harness agent. Progress is in the run card.', { label: 'View progress', onClick: openCard, open: true })
+    let stepCount = 0
     let last = { elapsedS: 0, costUsd: 0 }
     let answer = ''
     let ended = false
     let failed = false
     let stopped = false
-    let startedRun = '' // zoom ids repeat from run to run: the run id qualifies them
     let traced = false // the stream dropped: the trace poll owns the card's end state
     try {
       await runHarness(pdfData.slice(0), fileName, (event) => {
         if (event.type === 'started') {
-          startedRun = event.runId
           remember(`harnessRun:${pdfId}`, event.runId)
           remember(`harnessTraceJob:${pdfId}`, null) // this run has no job yet
           remember(`harnessTrace:${pdfId}`, event.runId) // kept after the run ends: reopening the file brings its card back
           setReasoning(() => ({ runId: event.runId }))
         } else if (event.type === 'progress') {
           last = { elapsedS: event.elapsedS, costUsd: event.costUsd }
+          if (event.message) setReasoning(() => ({ thinking: event.message }))
         } else if (event.type === 'step' || event.type === 'zoom') {
           if (gone()) return
           const item = toReasoningItem(event)
-          setReasoning((m) => ({ items: addReasoningItem(m.items, item) }))
-          if (event.type === 'zoom' && followRef.current) void zoomToRegion({ id: zoomKey(startedRun, event.id), label: event.label, page: event.page, bbox: event.bbox })
+          if (event.type === 'step') stepCount++
+          setReasoning((m) => ({ items: addReasoningItem(m.items, item) })) // the run card shows these; the drawing never moves during a run
         } else if (event.type === 'result') {
           ended = true
           answer = event.answer ?? ''
+          addAssistantText(`The Harness run finished: ${stepCount} agent step${stepCount === 1 ? '' : 's'}. The nodes follow.`, { label: 'View run', onClick: openCard, open: true })
           void harnessEnded(pdfId, event.jobId, event.message, gone)
         } else if (event.type === 'cancelled') {
           ended = stopped = true
@@ -913,6 +944,7 @@ export default function App({ embedded = false, active = true, onFileName }: { e
           remember(`harnessRun:${pdfId}`, null)
           if (gone()) return
           failed = true
+          setReasoning(() => ({ error: event.message }))
           addAssistantError(event.message)
           if (event.offerWorkflow)
             addAssistantText('The normal pipeline can run on this drawing instead.', { label: 'Run Workflow instead', onClick: () => void runWorkflowRef.current() })
@@ -939,7 +971,11 @@ export default function App({ embedded = false, active = true, onFileName }: { e
     } finally {
       if (!traced) {
         setReasoning(() => ({ status: failed ? 'failed' : stopped ? 'stopped' : 'done', answer, elapsedS: last.elapsedS, costUsd: last.costUsd }))
-        if (!gone()) endFollow()
+        if (!gone()) {
+          endFollow()
+          setHarnessCard((c) => c && { ...c, finishedAt: Date.now() })
+          if (stopped || failed) addAssistantText(`The Harness run ${stopped ? 'was stopped' : 'failed'}. The steps so far are kept in the run card.`, { label: 'View run', onClick: openCard, open: true })
+        }
       }
       if (!gone()) setIsBusy(false) // a newer drawing owns the busy flag now
     }
@@ -1546,6 +1582,9 @@ export default function App({ embedded = false, active = true, onFileName }: { e
       </>
     )
 
+  const harnessMsg = harnessCard ? messages.find((m): m is Extract<ChatMessage, { kind: 'reasoning' }> => m.id === harnessCard.id && m.kind === 'reasoning') : undefined
+  const harnessView: HarnessView | undefined = harnessMsg && { items: harnessMsg.items, status: harnessMsg.status, thinking: harnessMsg.thinking, error: harnessMsg.error, ...(harnessMsg.status !== 'running' && { elapsedS: harnessMsg.elapsedS, costUsd: harnessMsg.costUsd }) }
+
   const nodeFilter: NodeFilter | null = reviewNode
     ? { label: nodeName(reviewNode), matches: (ids: string[]) => ids.some((id) => id === reviewNode.nodeId || id === reviewNode.nodeUuid), onClear: () => setReviewNode(null) }
     : null
@@ -1608,10 +1647,10 @@ export default function App({ embedded = false, active = true, onFileName }: { e
                 onOpen3d={() => setPlant3dOpen(true)}
                 onOpenNodes3d={() => setNodes3dOpen(true)}
                 onExportFailed={setExportError}
-                is3dBusy={plant3dBusy}
+                is3dBusy={plant3dBusy || runPlant3d?.status === 'running'}
                 packageProgress={studyPackage && { provided: studyPackage.checklist.provided, total: studyPackage.checklist.total }}
                 isAnalyzing={isBusy}
-                onShowProgress={pipelineRun ? () => setPipelineRun((run) => run && { ...run, open: true }) : undefined}
+                onShowProgress={pipelineRun ? () => setPipelineRun((run) => run && { ...run, open: true }) : harnessCard ? () => setHarnessCard((c) => c && { ...c, open: true }) : undefined}
                 nodes={chatNodes}
                 onJumpToNode={jumpToNode}
                 onOpenChat={(isWide ? chatCollapsed : !drawerOpen) ? () => (isWide ? setChatCollapsed(false) : setDrawerOpen(true)) : undefined}
@@ -1641,7 +1680,11 @@ export default function App({ embedded = false, active = true, onFileName }: { e
       </div>
       </div>
       {pipelineRun?.open && (
-        <PipelineRunDialog run={pipelineRun} onClose={() => setPipelineRun((run) => run && { ...run, open: false })} />
+        <PipelineRunDialog plant3d={runPlant3d ?? undefined} run={{ ...pipelineRun, preview: runThumb?.data === pdfData ? runThumb?.url : undefined }} onClose={() => setPipelineRun((run) => run && { ...run, open: false })} />
+      )}
+      {harnessCard?.open && harnessMsg && (
+        <PipelineRunDialog mode="harness" harness={harnessView} onStop={isAdmin && harnessMsg.runId ? () => stopRun(harnessMsg.runId) : undefined} onClose={() => setHarnessCard((c) => c && { ...c, open: false })}
+          run={{ open: true, phase: 'running', startedAt: harnessCard.startedAt, finishedAt: harnessCard.finishedAt, events: [], consolidating: false, fileName: harnessCard.fileName, runId: harnessMsg.runId || undefined }} />
       )}
       {mergeMenu && (
         <NodeMergeMenu
@@ -1729,7 +1772,7 @@ export default function App({ embedded = false, active = true, onFileName }: { e
           onDeleteFailed={(message) => {
             if (studyId && studyIdRef.current === studyId) setWorksheetDeleteError(message)
           }}
-          escapeEnabled={active && !drawerShown && !packageOpen && !botsOpen && !plant3dOpen && !nodes3dOpen && !recsOpen && !pipelineRun?.open}
+          escapeEnabled={active && !drawerShown && !packageOpen && !botsOpen && !plant3dOpen && !nodes3dOpen && !recsOpen && !pipelineRun?.open && !harnessCard?.open}
           refreshKey={worksheetVersion}
           generate={worksheetGeneration.stateOf(worksheetNodeId(worksheetNode))}
           onGenerate={() => void worksheetGeneration.start(worksheetNodeId(worksheetNode), worksheetNode.nodeUuid)}

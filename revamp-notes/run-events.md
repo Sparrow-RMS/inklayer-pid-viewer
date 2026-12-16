@@ -90,3 +90,15 @@ Each would let a hidden item show. Today none exists.
 - New card: `const s = summarize(run.events, run.consolidating)` once per render; stage list = `s.stages` (hide `consolidate` unless `run.consolidating`; `durationMs`, `reused`, `status`), counters = `s.counters` (render a tile only when the value is not `undefined`; entities shows "so far" while `!entitiesFinal`), map = `s.tileMap`, Warnings tab = `s.warnings`, log tab = `run.events` (`time`, `tag`, `text`, `warn`). Phase/chip may still come from `run.phase`; `s.phase` is the stream's own view.
 - Copy log: `events.map(e => `${hh:mm:ss(e.time)} ${e.tag} ${e.text}`).join('\n')`; texts are the same strings the log already shows (no tokens in the stream).
 - A reloaded/followed run replays old events instantly: durations of those stages read ~0 until request 1 lands. Hide per-stage durations when `run.followed`.
+
+## Observed live Workflow run (2026-12-16, hand-test Part B, run by the agent in Chrome)
+
+Drawing: `pid-sample.pdf` plus one comment line (new hash, so not cached), admin account, mock-free local agent. 2:48 from Run to Done, 182 one-second samples recorded. The first attempt with the unmodified file was a cache replay (finished in seconds), so it showed no live card.
+
+- Card: opens at once, no Paid chip, no Cancel at any time, progress 0/20/40/60/80/100 % in five segments, chip Running -> Done. Close minimises; the toolbar button read "Running… view progress" and reopened the card on the live state.
+- Tiles lit one by one (6 of 6); Entities showed "so far" 17 -> 64 live and 35 at the end (the live sum counts tile overlaps twice, as noted above). Final tiles: Pages 1, Tiles 6 of 6, Text items 59, Vector segments 101, Entities 35, Lines traced 4, Processes 9, Nodes 3, Warnings 14. Chat after the run: 3 node cards, "14 warnings, 1 note": the tile, the Warnings tab and the report agree.
+- The drawing thumbnail (new) shows under the map. The activity log had 20 lines, none with tokens or keys.
+- No Reasoning card appeared in the chat at any sample.
+- Drawing: the zoom label stayed "Custom view · 1.0×" and scroll stayed 0-3 px, but the page width changed 923 -> 1017 px at the start of the last stage (122 s) and 1017 -> 1002 -> 950 px when the nodes were painted (175-177 s). Cause not found (probably the viewer's own refit when the page is rebuilt for painting); nothing in the run code zooms.
+- Stale tooltip: the "Run HAZOP pipeline" tooltip stayed on screen over the card after the click (it was hovered when the card opened). Cosmetic; to fix: hide tooltips when a dialog opens.
+- Not checked: Copy log button press, chat tab switching and dock collapse during the run, a Failed run, reload during the run.

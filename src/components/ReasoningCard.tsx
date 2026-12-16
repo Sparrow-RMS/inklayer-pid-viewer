@@ -13,6 +13,11 @@ export interface ReasoningRun {
   answer?: string
   elapsedS?: number
   costUsd?: number
+  /** A live run of this viewer: the run card shows it, the chat does not. (A card rebuilt after a reload is shown in the chat.) */
+  cardOnly?: boolean
+  /** The latest progress line of the stream, for the run card's quiet thinking line. */
+  thinking?: string
+  error?: string
 }
 
 const MAX_CHIPS = 6 // zoom chips shown before "+N more"

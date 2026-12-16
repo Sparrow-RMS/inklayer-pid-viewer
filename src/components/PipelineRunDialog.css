@@ -256,3 +256,57 @@
 @media (prefers-reduced-motion: reduce) {
   .rc-seg { transition: none; }
 }
+
+/* ---- Harness mode: one column, the agent's reasoning as the body (HarnessBody.tsx). ---- */
+.rc[data-mode='harness'] .rc-b { grid-template-columns: minmax(0, 1fr); }
+.rc-bar { display: block; transition: width 0.4s; }
+.rc-segs:has(.rc-bar) { display: block; overflow: hidden; border-radius: 5px; }
+.rc-bar-ind { width: 40%; background: linear-gradient(90deg, var(--ds-accent), var(--ds-selected-f)); animation: rc-ind 1.6s ease-in-out infinite alternate; }
+@keyframes rc-ind { from { transform: translateX(0); } to { transform: translateX(150%); } }
+.rc-one { display: flex; flex-direction: column; min-height: 0; }
+.hb-now { margin: 12px 0 6px; font: 600 var(--ds-fs-title)/1.35 var(--ds-font); }
+.hb-list { max-height: min(46vh, 420px); overflow: auto; overscroll-behavior: contain; padding: 4px 2px; }
+.hb-steps { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.hb-step { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; padding: 8px 10px; border-radius: 10px; }
+.hb-step-running { background: var(--ds-selected-f); }
+.hb-ic { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; color: var(--ds-on-accent); background: var(--ds-accepted-t); }
+.hb-step-running .hb-ic { background: none; }
+.hb-copy { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
+.hb-copy strong { font-size: 13.5px; font-weight: 600; }
+.hb-n { margin-right: 8px; color: var(--ds-muted); font: 500 12px var(--ds-mono); }
+.hb-text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; color: var(--ds-muted); font-size: var(--ds-fs-meta); }
+.hb-region { display: flex; align-items: center; gap: 8px; padding: 4px 10px 4px 44px; color: var(--ds-muted); font-size: var(--ds-fs-meta); }
+.hb-group { margin: 4px 0; padding: 0 10px; border: 1px solid var(--ds-hairline); border-radius: 12px; background: var(--ds-surface); }
+.hb-group .hb-steps { padding-bottom: 8px; }
+.hb-think { margin: 8px 0 0; overflow: hidden; color: var(--ds-muted); font-size: var(--ds-fs-meta); font-style: italic; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 820px) { .hb-list { max-height: none; flex: 1; } .rc-one { flex: 1; } }
+@media (prefers-reduced-motion: reduce) { .rc-bar-ind { animation: none; width: 40%; } .rc-bar { transition: none; } }
+
+
+.rc-mapwrap { position: relative; line-height: 0; }
+.rc-mapimg { display: block; width: 100%; height: auto; border: 1px solid var(--ds-hairline); border-radius: 8px; background: #fff; }
+.rc-grid { position: absolute; inset: 0; display: grid; gap: 3px; padding: 3px; }
+.rc-gcell { display: grid; place-items: end start; padding: 2px 6px; border: 1px solid var(--ds-hairline); border-radius: 4px; color: var(--ds-accepted-t); font: 600 12px var(--ds-mono); }
+.rc-gcell-lit { border-color: var(--ds-accepted-t); background: color-mix(in srgb, var(--ds-accepted-t) 7%, transparent); }
+
+/* The 3D model's row under the progress bar, and its panel on the right. */
+.rc-3d { display: grid; grid-template-columns: 24px minmax(0, 1fr) 120px auto; gap: 12px; align-items: center; width: calc(100% - 40px); min-height: 48px; margin: 10px 20px 0; padding: 6px 14px; border: 1px solid var(--ds-hairline); border-radius: 10px; background: var(--ds-paper); color: var(--ds-ink); font: inherit; text-align: left; cursor: pointer; }
+.rc-3d[aria-pressed='true'] { border-color: var(--ds-accent); background: var(--ds-selected-f); }
+.rc-3d:focus-visible { outline: 2px solid var(--ds-accent); outline-offset: 2px; }
+.rc-3d-copy { display: flex; min-width: 0; flex-direction: column; }
+.rc-3d-copy strong { font-size: 13.5px; }
+.rc-3d-copy small { overflow: hidden; color: var(--ds-muted); font-size: var(--ds-fs-meta); text-overflow: ellipsis; white-space: nowrap; }
+.rc-3d-bar { height: 6px; overflow: hidden; border-radius: 4px; background: var(--ds-neutral-f); }
+.rc-3d-bar i { display: block; height: 100%; width: 40%; background: var(--ds-accent); animation: rc-ind 1.6s ease-in-out infinite alternate; }
+.rc-3d-done .rc-3d-bar i { width: 100%; animation: none; }
+.rc-3d-failed .rc-3d-bar i { width: 100%; animation: none; background: var(--ds-rejected-t); }
+.rc-3d-go { display: inline-flex; align-items: center; gap: 4px; color: var(--ds-accent); font-weight: 600; white-space: nowrap; }
+.rc-3d .run-symbol { font-size: 20px; }
+.rc-p3d { display: flex; flex-direction: column; gap: 8px; }
+.rc-p3d-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.rc-p3d-head h3 { margin: 0; font: 600 var(--ds-fs-title)/1.3 var(--ds-font); }
+.rc-p3d-now { margin: 0; font-weight: 600; }
+.rc-p3d .rc-log { height: 260px; margin-top: 0; }
+.rc-p3d-note { display: flex; gap: 10px; padding: 3px 0; font-family: var(--ds-font); font-size: 13px; }
+@media (max-width: 820px) { .rc-3d { grid-template-columns: 24px minmax(0, 1fr) auto; } .rc-3d-bar { display: none; } }
+@media (prefers-reduced-motion: reduce) { .rc-3d-bar i { animation: none; } }

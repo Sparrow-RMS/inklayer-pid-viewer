@@ -26,6 +26,7 @@ async function startHarness(page: Page) {
     await page.getByRole('button', { name: 'Run options' }).click()
     await page.getByRole('menuitem', { name: /Harness run \(paid\)/ }).click({ timeout: 2000 })
   }).toPass({ timeout: 15_000 })
+  await page.getByRole('dialog').getByRole('button', { name: 'Minimise' }).click() // the run card opens over the viewer
   await page.getByRole('tab', { name: /^Chat/ }).click()
 }
 /** The run's stream arrives whole, then ends. */
@@ -425,7 +426,7 @@ test('opening another file removes the card and returns the viewer to the fitted
   const run = await liveHarness(page)
   await run.push(started, zoom('z1', 1))
   await expect(zoomLabel(page)).toContainText('z1 ·')
-  await page.locator('.breadcrumb-link').click()
+  await page.getByRole('link', { name: 'Drawings' }).click()
   await page.getByRole('button', { name: /plant\.pdf/ }).click()
   await expect(page.locator(viewerPage)).toBeVisible({ timeout: 20_000 })
   await page.getByRole('tab', { name: /^Chat/ }).click()
@@ -560,7 +561,7 @@ test('opening a drawing from Recent brings back only the card of the run that ma
   await expect(meta(page).last()).toHaveText(/^Stopped/)
   const traceCalls = () => run.calls.filter((c) => c.endsWith('/trace')).length
   const before = traceCalls()
-  await page.locator('.breadcrumb-link').click()
+  await page.getByRole('link', { name: 'Drawings' }).click()
   await page.getByRole('button', { name: /harness\.pdf/ }).click() // job HJOB, made by run 1; the remembered trace is run 2's
   await expect(page.locator(viewerPage)).toBeVisible({ timeout: 20_000 })
   await page.getByRole('tab', { name: /^Chat/ }).click()
@@ -596,4 +597,35 @@ test('your own message scrolls into view even after scrolling up to read the ope
   await page.getByRole('button', { name: 'Send message' }).click()
   await expect(page.getByText('what about the outlet?')).toBeInViewport()
   await expect.poll(fromBottom).toBeLessThan(80)
+})
+
+// The run card (Workflow and Harness share it): a live Harness run shows its reasoning there, not in the chat, and never moves the drawing.
+test('run card: reasoning is in the card, not the chat; the drawing does not move; View run reopens it', async ({ page }) => {
+  const run = await liveHarness(page)
+  const before = await geometry(page)
+  await run.push(started, step('s1', 1, 'Reading the inlet'), zoom('z1', 2), step('s2', 3, 'Checking the outlet'), progress('thinking about valves', 5, 0.1))
+  const dialog = page.getByRole('dialog')
+  await page.getByRole('button', { name: 'Running, view progress' }).click()
+  await expect(dialog).toContainText('Paid run')
+  await expect(dialog.getByTestId('harness-headline')).toHaveText('Checking the outlet')
+  await expect(dialog.locator('.hb-step')).toHaveCount(2) // the zoom is a label, not a step
+  await expect(dialog.locator('.hb-think')).toHaveText('thinking about valves')
+  await expect(dialog.getByRole('button', { name: 'z1' })).toHaveCount(0) // no zoom tags
+  await expect(page.locator('section.reasoning')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'View progress', exact: true })).toBeVisible()
+  expect(await geometry(page)).toEqual(before) // no live follow zoom
+  await dialog.getByRole('button', { name: 'Minimise' }).click()
+  await expect(page.getByRole('button', { name: 'Running, view progress' })).toBeVisible()
+  await page.getByRole('button', { name: 'Running, view progress' }).click()
+  await expect(dialog).toBeVisible()
+  await run.push(finished('Done.'))
+  await run.end()
+  await expect(dialog).toContainText('Done')
+  await dialog.getByRole('button', { name: 'Review nodes' }).click()
+  await expect(page.getByRole('button', { name: 'View run' })).toBeVisible()
+  await expect(page.locator('.node-card')).toBeVisible()
+  await expect(page.locator('section.reasoning')).toHaveCount(0)
+  expect(await geometry(page)).toEqual(before)
+  await page.getByRole('button', { name: 'View run' }).click()
+  await expect(dialog.locator('.hb-step')).toHaveCount(2)
 })

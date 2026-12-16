@@ -154,7 +154,7 @@ export type NodeStatus = 'pending' | 'accepted' | 'rejected'
 export type ReviewedNode = ProposedNode & { status: NodeStatus; colorIndex: number; nodeNumber: number; mergedInto?: number }
 
 export type ChatMessage =
-  | { id: string; role: 'user' | 'assistant'; kind: 'text'; text: string; /** Set for a worksheet comment: shown as this line, the full text folded under it. */ display?: string; /** A button under the message (admins only). */ action?: { label: string; onClick: () => void }; /** error: an alert with an icon; detail is the raw message, folded under `text`. */ tone?: 'error'; detail?: string }
+  | { id: string; role: 'user' | 'assistant'; kind: 'text'; text: string; /** Set for a worksheet comment: shown as this line, the full text folded under it. */ display?: string; /** A button under the message (admins only). */ action?: { label: string; onClick: () => void; /** Opens a card (View run): for everyone, and while a run is going. */ open?: boolean }; /** error: an alert with an icon; detail is the raw message, folded under `text`. */ tone?: 'error'; detail?: string }
   /** One card per harness run: its steps and zoom points in order (see ReasoningCard). */
   | ({ id: string; role: 'assistant'; kind: 'reasoning' } & ReasoningRun)
   | { id: string; role: 'assistant'; kind: 'nodes'; nodes: ReviewedNode[] }
@@ -441,7 +441,7 @@ export default function ChatPanel({
               </div>
             )
           }
-          if (m.kind === 'reasoning') return <ReasoningCard key={m.id} run={m} isAdmin={isAdmin} onStop={onStopRun} onZoom={onZoomPoint} />
+          if (m.kind === 'reasoning') return m.cardOnly ? null : <ReasoningCard key={m.id} run={m} isAdmin={isAdmin} onStop={onStopRun} onZoom={onZoomPoint} />
           const isTip = m.role === 'assistant' && !m.tone && !m.display && m.text.startsWith('Tip: ')
           const report = m.role === 'assistant' && m.text.startsWith('Pipeline finished.\n') ? <ValidationReport text={m.text} /> : null
           return (
@@ -469,7 +469,7 @@ export default function ChatPanel({
                 </Accordion>
               )}
               {m.action && (
-                <Button size="sm" onClick={m.action.onClick} disabled={!isAdmin || isSending} tip={isAdmin ? undefined : DENIED}>
+                <Button size="sm" onClick={m.action.onClick} disabled={!m.action.open && (!isAdmin || isSending)} tip={isAdmin || m.action.open ? undefined : DENIED}>
                   {m.action.label}
                 </Button>
               )}

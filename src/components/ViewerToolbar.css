@@ -116,3 +116,6 @@
 /* The engine's own small buttons (24-42px): an invisible 44px hit area, the look is the engine's. */
 .ds-stage .rt-BaseButton { position: relative; }
 .ds-stage .rt-BaseButton::after { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }
+
+/* The round Chat button floats at the top right: keep the toolbar's last button (More) out from under it. */
+body:has(.chat-edge-tab) .ds-stage .viewer-toolbar { margin-right: 56px; }

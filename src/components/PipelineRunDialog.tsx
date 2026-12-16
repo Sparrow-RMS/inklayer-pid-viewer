@@ -1,10 +1,22 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import Spinner from '../design/Spinner'
 import { backdropClose } from '../lib/backdropClose'
+import HarnessBody, { harnessLog, harnessSummary, type HarnessView } from './HarnessBody'
+import { plural } from '../lib/reasoningTimeline'
 import { summarize, type RunCounters, type RunEvent, type RunStage, type RunSummary, type StageStatus } from '../lib/runModel'
 import './PipelineRunDialog.css'
 
-export type RunPhase = 'running' | 'done' | 'failed'
+/** The 3D model built alongside the run (plant3dApi events): its reasoning notes, and only the figures the stream gives. */
+export interface Plant3dProgress {
+  status: 'running' | 'done' | 'failed'
+  /** The model's reasoning summary, in order. */
+  thoughts: string[]
+  /** Characters of the model written so far (the stream has no total). */
+  chars?: number
+  error?: string
+}
+
+export type RunPhase = 'running' | 'done' | 'failed' | 'stopped'
 
 export interface PipelineRun {
   open: boolean
@@ -22,6 +34,8 @@ export interface PipelineRun {
   followed?: boolean
   /** Waiting its turn: the organisation's runs ahead. Unset once it starts. */
   queued?: number
+  /** The drawing's first page (a data URL), shown under the map when the viewer has the PDF. */
+  preview?: string
 }
 
 // Kept as a constant: the promo panel that showed it was removed from the processing card (item f).
@@ -61,14 +75,23 @@ function tileGrid(tileMap: Record<string, number>) {
   return { page, rows: Math.max(...mine.map((c) => c.row)) + 1, cols: Math.max(...mine.map((c) => c.col)) + 1, cells: mine }
 }
 
-function DrawingMap({ summary }: { summary: RunSummary }) {
+function DrawingMap({ summary, preview }: { summary: RunSummary; preview?: string }) {
   const grid = tileGrid(summary.tileMap)
   const { tilesRead, tilesTotal } = summary.counters
   const W = 300, H = 190
   return (
     <div className="rc-scan">
       <div className="rc-cap"><span>Drawing map</span><span>{tilesRead === undefined ? 'Waiting for the first tile' : `Tiles ${tilesRead}${tilesTotal ? ` of ${tilesTotal}` : ''}`}</span></div>
-      <svg aria-label="Map of the drawing tiles read so far" role="img" viewBox={`0 0 ${W} ${H}`}>
+      {preview && (
+        // The drawing is the base; the tiles are drawn over it as an even grid read from the tile ids (the real tile boxes are not streamed, and real tiles overlap a little).
+        <div aria-label="The drawing with the tiles read so far" className="rc-mapwrap" role="img">
+          <img alt="" className="rc-mapimg" src={preview} />
+          <div className="rc-grid" style={{ gridTemplate: `repeat(${grid?.rows ?? 1}, 1fr) / repeat(${grid?.cols ?? 1}, 1fr)` }}>
+            {grid?.cells.map((c) => <span className={c.entities ? 'rc-gcell rc-gcell-lit' : 'rc-gcell'} key={`${c.row}-${c.col}`} style={{ gridRow: c.row + 1, gridColumn: c.col + 1 }}>{c.entities}</span>)}
+          </div>
+        </div>
+      )}
+      {!preview && <svg aria-label="Map of the drawing tiles read so far" role="img" viewBox={`0 0 ${W} ${H}`}>
         <rect className="rc-map-page" height={H} rx="8" width={W} x="0" y="0" />
         {grid?.cells.map((c) => {
           const w = W / grid.cols, h = H / grid.rows
@@ -79,7 +102,7 @@ function DrawingMap({ summary }: { summary: RunSummary }) {
             </g>
           )
         })}
-      </svg>
+      </svg>}
       <div className="rc-map-note">{grid ? `Page ${grid.page + 1}: entities found in each tile` : 'Tiles light up here as they are read'}</div>
     </div>
   )
@@ -137,16 +160,23 @@ interface RunShellProps {
   onClose: () => void
   /** One progress segment per stage. */
   segments: { key: string; status: StageStatus }[]
-  percent: number
+  /** null: the stream gives no total, so the bar is indeterminate and no percentage is shown. */
+  percent: number | null
+  /** Replaces "N% complete" under the bar. */
+  meta?: string
   sub: string
   message: string
   /** Screen-reader text announced as the run moves. */
   srText: string
+  /** A control beside the footer message (the Harness run's Stop). */
+  action?: ReactNode
+  /** A row between the progress bar and the body (the 3D model's progress). */
+  strip?: ReactNode
   children?: ReactNode
 }
 
 // The card's frame: header, progress bar, footer, and the minimise / modal-sheet behaviour. The body is a slot.
-function RunShell({ mode, run, onClose, segments, percent, sub, message, srText, children }: RunShellProps) {
+function RunShell({ mode, run, onClose, segments, percent, meta, sub, message, srText, action, strip, children }: RunShellProps) {
   const [now, setNow] = useState(() => Date.now())
   const closeRef = useRef<HTMLButtonElement>(null)
   // App passes a new inline onClose every render: the key listener reads the latest one without re-running the focus effect.
@@ -167,7 +197,7 @@ function RunShell({ mode, run, onClose, segments, percent, sub, message, srText,
   }, [])
 
   const elapsed = (run.finishedAt ?? now) - run.startedAt
-  const chip = run.phase === 'done' ? { cls: 'accepted', text: 'Done' } : run.phase === 'failed' ? { cls: 'rejected', text: 'Failed' } : { cls: 'pending', text: isQueued(run) ? 'Queued' : 'Running' }
+  const chip = run.phase === 'done' ? { cls: 'accepted', text: 'Done' } : run.phase === 'failed' ? { cls: 'rejected', text: 'Failed' } : run.phase === 'stopped' ? { cls: 'neutral', text: 'Stopped' } : { cls: 'pending', text: isQueued(run) ? 'Queued' : 'Running' }
 
   return (
     <div className="rc-backdrop" {...backdropClose(onClose)}>
@@ -177,6 +207,7 @@ function RunShell({ mode, run, onClose, segments, percent, sub, message, srText,
             <h2 id="rc-title">Analysing {run.fileName ?? 'your P&ID'}</h2>
             <div className="rc-sub">{sub}</div>
           </div>
+          {mode === 'harness' && <span className="ds-pill ds-pill--selected">Paid run</span>}
           <span className={`ds-pill ds-pill--${chip.cls}`}>{chip.text}</span>
           <span className="rc-timer"><Icon name="schedule" />{duration(elapsed)}</span>
           <button aria-label="Minimise" className="rc-x" onClick={onClose} ref={closeRef} type="button"><Icon name="close" /></button>
@@ -184,17 +215,21 @@ function RunShell({ mode, run, onClose, segments, percent, sub, message, srText,
 
         <div className="rc-prog">
           <div className="rc-segs">
-            {segments.map((seg) => <i className={`rc-seg rc-seg-${seg.status}`} key={seg.key} />)}
+            {segments.length
+              ? segments.map((seg) => <i className={`rc-seg rc-seg-${seg.status}`} key={seg.key} />)
+              : <i className={`rc-seg rc-seg-done rc-bar${percent === null ? ' rc-bar-ind' : ''}`} style={percent === null ? undefined : { width: `${percent}%` }} />}
           </div>
-          <div className="rc-progmeta"><span>{percent}% complete</span></div>
+          <div className="rc-progmeta"><span>{meta ?? `${percent}% complete`}</span></div>
         </div>
 
+        {strip}
         <div className="rc-b">{children}</div>
 
         <p aria-live="polite" className="ds-sr-only">{srText}</p>
 
         <footer className="rc-f">
           <span className="rc-msg">{message}</span>
+          {run.phase === 'running' && action}
           {run.phase === 'done' && !run.followed
             ? <button className="ds-btn ds-btn--primary rc-btn" onClick={onClose} type="button">Review nodes<Icon name="arrow_forward" /></button>
             : run.phase !== 'running' && <button className="ds-btn rc-btn" onClick={onClose} type="button">Close</button>}
@@ -207,7 +242,7 @@ function RunShell({ mode, run, onClose, segments, percent, sub, message, srText,
 type StageRow = { def: (typeof STAGES)[number]; s: RunSummary['stages'][number] }
 
 // The workflow run's body: stage list, counters, drawing map, tabs and Copy log, all from the one event list.
-function WorkflowBody({ run, summary, stages, queued, warningCount }: { run: PipelineRun; summary: RunSummary; stages: StageRow[]; queued: boolean; warningCount: number }) {
+function WorkflowBody({ run, summary, stages, queued, warningCount, plant3d, onBack }: { run: PipelineRun; summary: RunSummary; stages: StageRow[]; queued: boolean; warningCount: number; /** Set while the 3D panel replaces the right side. */ plant3d?: Plant3dProgress; onBack: () => void }) {
   const [tab, setTab] = useState<LogTab>('activity')
   const [copied, setCopied] = useState<'' | 'yes' | 'no'>('')
   const logRef = useRef<HTMLDivElement>(null)
@@ -234,10 +269,10 @@ function WorkflowBody({ run, summary, stages, queued, warningCount }: { run: Pip
   return (
     <>
       <div className="rc-left">
-        <DrawingMap summary={summary} />
+        <DrawingMap summary={summary} preview={run.preview} />
         <Counters summary={summary} />
       </div>
-      <div className="rc-right">
+      {plant3d ? <Plant3dPanel plant3d={plant3d} onBack={onBack} /> : <div className="rc-right">
         <ol className="rc-stages">
           {stages.map(({ def, s }) => (
             <li className={`rc-stg rc-stg-${s.status}`} key={def.key}>
@@ -292,14 +327,77 @@ function WorkflowBody({ run, summary, stages, queued, warningCount }: { run: Pip
             </dl>
           )}
         </div>
-      </div>
+      </div>}
     </>
   )
 }
 
+const P3D_WORD = { running: 'Building', done: 'Ready', failed: 'Failed' } as const
+
+/** The row under the progress bar: the 3D model's own progress. Pressing it swaps the card's right side to the 3D build. */
+function Plant3dStrip({ plant3d, shown, onToggle }: { plant3d: Plant3dProgress; shown: boolean; onToggle: () => void }) {
+  const note = plant3d.status === 'running' ? (plant3d.chars ? `${plant3d.chars.toLocaleString()} characters written` : 'Starting…') : plant3d.status === 'done' ? 'The model is ready' : plant3d.error ?? 'The 3D model could not be built'
+  return (
+    <button aria-pressed={shown} className={`rc-3d rc-3d-${plant3d.status}`} onClick={onToggle} type="button">
+      <Icon name="deployed_code" />
+      <span className="rc-3d-copy"><strong>3D model · {P3D_WORD[plant3d.status]}</strong><small>{note}</small></span>
+      <span aria-hidden="true" className="rc-3d-bar"><i /></span>
+      <span className="rc-3d-go">{shown ? 'Back to stages' : 'View 3D'}<Icon name="arrow_forward" /></span>
+    </button>
+  )
+}
+
+// The right side while the 3D strip is pressed: the model's reasoning notes as they arrive (latest on top of the list, one at a time in focus).
+function Plant3dPanel({ plant3d, onBack }: { plant3d: Plant3dProgress; onBack: () => void }) {
+  const latest = plant3d.thoughts[plant3d.thoughts.length - 1]
+  return (
+    <div className="rc-right rc-p3d">
+      <div className="rc-p3d-head">
+        <h3>3D model {plant3d.status === 'running' ? 'in progress' : plant3d.status === 'done' ? 'is ready' : 'failed'}</h3>
+        <button className="ds-btn rc-btn" onClick={onBack} type="button">Back to stages</button>
+      </div>
+      <p className="rc-p3d-now">{plant3d.status === 'failed' ? plant3d.error : latest ?? 'Opening the drawing and warming up…'}</p>
+      <div aria-label="3D model notes" aria-live="off" className="rc-log" role="log" tabIndex={0}>
+        {plant3d.thoughts.length === 0 ? <div className="rc-empty"><Spinner label="Waiting for the first note…" /></div> : plant3d.thoughts.map((t, i) => <div className="rc-p3d-note" key={i}><span className="rc-tm">{i + 1}</span><span className="rc-tx">{t}</span></div>)}
+      </div>
+      <p className="rc-map-note">{plant3d.chars ? `${plant3d.chars.toLocaleString()} characters written. ` : ''}No total is known, so there is no percentage.</p>
+    </div>
+  )
+}
+
+// The Harness run's body: the agent's reasoning replaces the stage list, map and log. Tabs: Reasoning, Warnings (only when there is one), Run details.
+function HarnessCard({ run, harness }: { run: PipelineRun; harness: HarnessView }) {
+  const [tab, setTab] = useState<'reasoning' | 'warnings' | 'details'>('reasoning')
+  const [copied, setCopied] = useState<'' | 'yes' | 'no'>('')
+  const copy = () => navigator.clipboard.writeText(harnessLog(harness)).then(() => setCopied('yes'), () => setCopied('no')).then(() => window.setTimeout(() => setCopied(''), 2500))
+  const warning = harness.error
+  const tabs: ['reasoning' | 'warnings' | 'details', string][] = [['reasoning', 'Reasoning'], ...(warning ? [['warnings', 'Warnings'] as ['warnings', string]] : []), ['details', 'Run details']]
+  const details: [string, string | undefined][] = [
+    ['Drawing', run.fileName], ['Mode', 'Harness (paid)'], ['Run ID', run.runId], ['Started', clock(run.startedAt)], ['Finished', run.finishedAt ? clock(run.finishedAt) : undefined],
+    ['Duration', harness.elapsedS === undefined ? undefined : duration(harness.elapsedS * 1000)],
+    ['Cost', harness.costUsd === undefined ? undefined : `$${harness.costUsd.toFixed(2)}`], // only when the stream carries it
+    ['Steps', String(harnessSummary(harness).steps.length)],
+  ]
+  return (
+    <div className="rc-right rc-one">
+      <div className="rc-tabs" role="tablist">
+        {tabs.map(([id, label]) => (
+          <button aria-selected={tab === id} className="rc-tab" key={id} onClick={() => setTab(id)} role="tab" type="button">{label}</button>
+        ))}
+        <span className="rc-grow" />
+        <button className="ds-btn rc-btn" onClick={copy} type="button">{copied === 'yes' ? 'Copied' : copied === 'no' ? 'Copy failed' : 'Copy log'}</button>
+      </div>
+      {tab === 'reasoning' && <HarnessBody harness={harness} />}
+      {tab === 'warnings' && <div className="rc-log" tabIndex={0} aria-label="Warnings"><div className="rc-ln rc-ln-warn"><span className="rc-tx">{warning}</span></div></div>}
+      {tab === 'details' && <dl className="rc-kv rc-log">{details.filter(([, v]) => v).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
+    </div>
+  )
+}
+
 // Shown over the viewer while a pipeline run is going. Closing minimises it; the run goes on.
-// mode="harness" is a typed placeholder: the same frame with an empty body.
-export default function PipelineRunDialog({ run, onClose, mode = 'workflow' }: { run: PipelineRun; onClose: () => void; mode?: RunMode }) {
+// mode="harness" is the same frame with the agent's reasoning as its body (`harness` carries the events).
+export default function PipelineRunDialog({ run, onClose, mode = 'workflow', harness, onStop, plant3d }: { run: PipelineRun; onClose: () => void; mode?: RunMode; harness?: HarnessView; /** Workflow only: the 3D model built beside the run. */ plant3d?: Plant3dProgress; /** Harness only: set for admins while the run goes. */ onStop?: () => void }) {
+  const [view, setView] = useState<'run' | '3d'>('run')
   const summary = summarize(run.events, run.consolidating)
   // One "Warnings" number for the tile and the tab: the node-rule checks' count once the result has it (what the chat reports), the warning lines until then.
   const warningCount = summary.counters.warnings ?? summary.warnings.length
@@ -307,7 +405,22 @@ export default function PipelineRunDialog({ run, onClose, mode = 'workflow' }: {
   const stages: StageRow[] = STAGES.map((def) => ({ def, s: summary.stages.find((x) => x.stage === def.key)! }))
     .map(({ def, s }) => ({ def, s: s.status === 'active' && (queued || run.phase === 'failed') ? { ...s, status: queued ? 'pending' as const : 'failed' as const } : s }))
     .filter(({ def }) => def.key !== 'consolidate' || run.consolidating || summary.stages.find((x) => x.stage === 'consolidate')?.status !== 'pending')
-  if (mode === 'harness') return <RunShell mode={mode} run={run} onClose={onClose} segments={[]} percent={0} sub="" message="" srText="" />
+  if (mode === 'harness' && harness) {
+    const { steps, latest, finishedGroups } = harnessSummary(harness)
+    const total = harness.stepTotal
+    const phase = harness.status === 'running' ? 'running' : harness.status
+    const finished = steps.filter((x) => x.n !== latest?.n || harness.status !== 'running').length
+    const percent = harness.status === 'done' ? 100 : total ? Math.round((finished / total) * 100) : null
+    const sub = phase === 'running' ? 'Harness agent: you can close this, the run continues' : phase === 'done' ? 'Your HAZOP nodes are ready' : phase === 'stopped' ? 'The run was stopped' : 'The run failed'
+    const message = phase === 'done' ? 'The nodes are painted on the drawing and listed in the assistant.' : phase === 'failed' ? harness.error ?? 'The run stopped.' : phase === 'stopped' ? 'The steps so far are kept in Run details.' : 'A paid run. A message in the Chat tab says when the nodes are ready.'
+    const meta = total ? `${finished} of ${total} steps` : plural(steps.length, 'step') + (phase === 'running' ? ' so far' : '')
+    return (
+      <RunShell mode={mode} run={{ ...run, phase }} onClose={onClose} segments={[]} action={onStop && <button className="ds-btn rc-btn" onClick={onStop} type="button">Stop run</button>} percent={percent} meta={meta} sub={sub} message={message}
+        srText={finishedGroups.length ? `Finished: ${finishedGroups[finishedGroups.length - 1]}. ${meta}.` : `${meta}.`}>
+        <HarnessCard run={run} harness={harness} />
+      </RunShell>
+    )
+  }
   const doneCount = stages.filter(({ s }) => s.status === 'done').length
   const percent = run.phase === 'done' ? 100 : Math.round((doneCount / stages.length) * 100)
   const current = stages.findIndex(({ s }) => s.status === 'active')
@@ -324,8 +437,9 @@ export default function PipelineRunDialog({ run, onClose, mode = 'workflow' }: {
 
   return (
     <RunShell mode={mode} run={run} onClose={onClose} percent={percent} sub={sub} message={message} srText={srText}
+      strip={plant3d && <Plant3dStrip plant3d={plant3d} shown={view === '3d'} onToggle={() => setView(view === '3d' ? 'run' : '3d')} />}
       segments={stages.map(({ def, s }) => ({ key: def.key, status: s.status }))}>
-      <WorkflowBody run={run} summary={summary} stages={stages} queued={queued} warningCount={warningCount} />
+      <WorkflowBody run={run} summary={summary} stages={stages} queued={queued} warningCount={warningCount} plant3d={view === '3d' ? plant3d : undefined} onBack={() => setView('run')} />
     </RunShell>
   )
 }
