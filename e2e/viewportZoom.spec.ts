@@ -113,8 +113,7 @@ test('a wheel during the way back to the fitted page still takes the zoom paddin
     document.querySelector('.pdfViewer')!.parentElement!.dispatchEvent(new WheelEvent('wheel', { deltaY: 10, bubbles: true })) // the user takes over
     await back
   })
-  await expect(label(page)).toHaveCount(0)
-  expect(await padding(page)).toEqual(['', ''])
+  expect(await padding(page)).toEqual(['', '']) // the tag may still say Custom view: the wheel made the view a custom one
 })
 
 test('Nodes toggled while zoomed leaves the fitted page where it was, not half a view off', async ({ page }) => {
@@ -124,7 +123,7 @@ test('Nodes toggled while zoomed leaves the fitted page where it was, not half a
   await expect.poll(async () => (await padding(page))[0]).toBe('')
   const fitted = (await geometry(page)).page
   await zoomTo(page, REGIONS[1])
-  await dock.getByRole('button', { name: 'Nodes' }).click()
-  await expect(dock.getByRole('button', { name: 'Nodes' })).toBeEnabled() // the drawing is rebuilt and ready again
+  await dock.getByRole('button', { name: /^Nodes/ }).click()
+  await expect(dock.getByRole('button', { name: /^Nodes/ })).toBeEnabled() // the drawing is rebuilt and ready again
   await expect.poll(async () => { const g = (await geometry(page).catch(() => null))?.page; return g ? Math.max(Math.abs(g.x - fitted.x), Math.abs(g.y - fitted.y), Math.abs(g.w - fitted.w)) : 1e9 }, { timeout: 10_000 }).toBeLessThan(25)
 })

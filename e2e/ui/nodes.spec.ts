@@ -102,7 +102,7 @@ test('Show its questions and changes narrows the sidebar to the node', async ({ 
 test('drawing tools hide the node marks and restore them on the same PDF page', async ({ page }) => {
   await openJob(page)
   const drawing = page.locator('.pdfViewer .page[data-page-number="1"]')
-  const toggle = page.getByRole('toolbar', { name: 'Drawing tools' }).getByRole('button', { name: 'Nodes' })
+  const toggle = page.getByRole('toolbar', { name: 'Drawing tools' }).getByRole('button', { name: /^Nodes/ })
   const count = () => page.locator('.InkLayer_Annotator_annotation_author_label').filter({ hasText: 'Feed line' }).count()
 
   await expect(drawing).toBeVisible()
@@ -171,7 +171,7 @@ test('Back to drawing reveals a later node and the Nodes toggle keeps that viewp
     return Konva.stages.reduce((total, stage) => total + stage.find('.InkLayer_Annotator_shape_group').length, 0)
   })
   await expect.poll(shapeCount).toBe(2)
-  const toggle = page.getByRole('toolbar', { name: 'Drawing tools' }).getByRole('button', { name: 'Nodes' })
+  const toggle = page.getByRole('toolbar', { name: 'Drawing tools' }).getByRole('button', { name: /^Nodes/ })
   await toggle.click()
   await expect(toggle).toBeEnabled()
   await expect(drawing).toBeInViewport()

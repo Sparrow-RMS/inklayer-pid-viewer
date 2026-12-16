@@ -4,7 +4,7 @@ import { mockAgent, signInAndOpenDrawing } from './mockAgent'
 test('recommendations modal: chips, cause, Show in worksheet scrolls and tints, then fades', async ({ page }) => {
   await mockAgent(page, 'admin')
   await signInAndOpenDrawing(page)
-  await page.getByRole('button', { name: 'Recommendations' }).click()
+  await page.getByRole('button', { name: 'Recommendations', exact: true }).click()
   const modal = page.getByRole('dialog', { name: 'Recommendations' })
   await expect(modal.getByText('N1', { exact: true })).toBeVisible()
   await expect(modal.getByText('Check SIL')).toBeVisible()

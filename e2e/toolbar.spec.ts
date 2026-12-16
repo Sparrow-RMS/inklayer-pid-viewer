@@ -11,8 +11,8 @@ async function openDrawing(page: Page, role: Role) {
 test('dock never scrolls and the node list jumps the chat to that node', async ({ page }) => {
   await openDrawing(page, 'admin')
 
-  // The last button must end before the sidebar starts (nothing hidden behind it, no scrollbar).
-  const last = await page.getByRole('button', { name: 'Export PDF' }).boundingBox()
+  // The last button (Run's options arrow) must end before the sidebar starts (nothing hidden behind it, no scrollbar).
+  const last = await page.getByRole('button', { name: 'Run options' }).boundingBox()
   const sidebar = await page.getByRole('complementary', { name: 'Sidebar' }).boundingBox()
   expect(last!.x + last!.width).toBeLessThanOrEqual(sidebar!.x)
 
@@ -59,7 +59,7 @@ test('dock never scrolls at 1280 while a run is in progress', async ({ page }) =
     await page.getByRole('button', { name: 'Run options' }).click()
     await page.getByRole('menuitem', { name: /Workflow/ }).click()
     await expect(page.getByRole('button', { name: /Running/ })).toBeVisible()
-    const last = await page.getByRole('button', { name: 'Export PDF' }).boundingBox()
+    const last = await page.getByRole('button', { name: /Running/ }).boundingBox() // Run's arrow is hidden while a run is going
     const sidebar = await page.getByRole('complementary', { name: 'Sidebar' }).boundingBox()
     expect(last!.x + last!.width).toBeLessThanOrEqual(sidebar!.x)
   } finally {
