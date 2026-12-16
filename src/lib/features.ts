@@ -5,3 +5,6 @@
  * (worksheets.db_path, jobs_root), so the agent serves their routes for every organisation.
  */
 export const BOTS_ENABLED = true
+
+/** New fluid navigation shell (rail, top bar, chat drawer). One-line switch back to the old fixed-width layout. */
+export const SHELL_V6 = true

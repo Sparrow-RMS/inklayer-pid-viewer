@@ -99,5 +99,6 @@ export function tip(id: TipId, over?: { title?: string; body?: string }): string
 /** Longer text for the "i" popovers (InfoPopover). */
 export const INFO = {
   studyPackage: ['What is a study package?', 'The set of drawings and data sheets the HAZOP study reads from. Missing items lower the quality of the analysis.'], // proposed
+  nodes: ['What is a node?', 'A node is one part of the plant studied on its own, for example a tank with its feed and outlet lines. Each node gets its own HAZOP worksheet.'], // proposed
+  riskMatrix: ['How is risk rated?', 'Risk is Severity times Likelihood, each on a scale of 1 to 5. The higher the number, the sooner the row needs a safeguard or an action.'], // proposed (not wired to a control yet)
 } as const satisfies Record<string, Copy>
-// No reference copy exists for the Nodes or risk matrix "i" popovers: write it, then add it here.

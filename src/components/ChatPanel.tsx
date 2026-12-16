@@ -168,6 +168,8 @@ export interface ChatPanelProps {
   onZoomPoint: (zoom: ZoomRegion) => void
   onNodeStatusChange: (messageId: string, nodeIndex: number, node: ReviewedNode, status: NodeStatus) => void
   collapsed: boolean
+  /** Open questions + pending changes, shown on the edge tab while the chat is closed. */
+  badge?: number
   onToggleCollapsed: () => void
   onOpenWorksheet: (node: ReviewedNode) => void
   /** Worksheet row count per node id, for the button label. */
@@ -346,6 +348,7 @@ export default function ChatPanel({
   onZoomPoint,
   onNodeStatusChange,
   collapsed,
+  badge = 0,
   onToggleCollapsed,
   onOpenWorksheet,
   worksheetCounts,
@@ -386,8 +389,9 @@ export default function ChatPanel({
 
   if (collapsed) {
     return (
-      <button className="chat-panel-collapsed" onClick={onToggleCollapsed} data-tip={tip('chat.open')} aria-label="Open chat">
-        💬
+      <button className="chat-edge-tab" onClick={onToggleCollapsed} data-tip={tip('chat.open')} aria-label="Open chat">
+        <span>Chat</span>
+        {badge > 0 && <em aria-label={`${badge} to review`}>{badge}</em>}
       </button>
     )
   }

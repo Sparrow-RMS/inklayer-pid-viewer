@@ -222,7 +222,13 @@
 /* Stage: the drawing area, positioned so a dock can sit on it */
 .ds-stage { position: relative; }
 /* Radix's theme wrapper around the library is min-height 100vh, which pushed the stage a bar-height below the window (and the dock out of sight). */
-.ds-stage .radix-themes { min-height: 0; }
+.ds-stage .radix-themes { min-height: 0; height: 100%; }
+
+/* Shell layout (SHELL_V6): the viewer fills its parent; the docked chat (>=1100px) takes a right margin, below that it is an overlay drawer. Needs a parent with a definite height (Portal's .application-workspace). */
+.viewer-shell { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; min-width: 0; }
+.viewer-shell > .ds-stage { grid-row: 2; min-width: 0; min-height: 0; }
+@media (min-width: 1100px) { .viewer-shell[data-chat-docked] { margin-right: var(--chat-w, 340px); } }
+.chat-scrim { position: fixed; inset: var(--topbar-h, 0px) 0 0 0; z-index: 35; background: rgba(7, 41, 37, .35); }
 
 /* Start screen and sign-up: a bar, then one centred drop-zone-style box */
 .ds-start { min-height: 100%; display: flex; flex-direction: column; background: var(--ds-page); color: var(--ds-ink); font: 400 var(--ds-fs-body)/1.45 var(--ds-font); box-sizing: border-box; }

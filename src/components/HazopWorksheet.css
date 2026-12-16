@@ -59,6 +59,14 @@
 
 .ws-grid td {
   overflow-wrap: anywhere;
+  /* Light seams: one 1px line on the right of each cell. The bottom line comes from .ds-table td, and the
+     sticky first column has its own border-right. Inset shadow, not border: a border would grow each cell and move the grid. */
+  box-shadow: inset -1px 0 0 color-mix(in srgb, var(--ds-hairline) 70%, transparent);
+}
+
+/* Outer left edge of the grid, on the sticky first column (its right seam is the border). */
+.ws-grid td.ds-sticky {
+  box-shadow: inset 1px 0 0 color-mix(in srgb, var(--ds-hairline) 70%, transparent);
 }
 
 .ws-grid .ws-dev.ds-sticky { position: sticky; }
@@ -150,7 +158,7 @@
   position: fixed;
   z-index: 21;
   box-sizing: border-box;
-  max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px);
   overflow: auto;
 }
 

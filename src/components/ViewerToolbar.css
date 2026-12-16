@@ -13,8 +13,10 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 36px;
+  height: 44px;
+  min-width: 44px;
   padding: 0 12px;
+  justify-content: center;
   border: 1px solid var(--ds-hairline);
   border-radius: 6px;
   color: var(--ds-ink);
@@ -28,7 +30,7 @@
 .viewer-toolbar button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--ds-ink) 20%, var(--ds-hairline)); background: var(--ds-neutral-f); }
 .viewer-toolbar button:focus-visible { outline: 2px solid var(--ds-accent); outline-offset: 2px; }
 .viewer-toolbar button:disabled { color: var(--ds-disabled); background: var(--ds-paper); cursor: not-allowed; }
-.viewer-toolbar button.icon { width: 36px; padding: 0; justify-content: center; }
+.viewer-toolbar button.icon { width: 44px; padding: 0; }
 .viewer-toolbar svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 
 .viewer-toolbar button.primary { border-color: var(--ds-accent); color: var(--ds-on-accent); background: var(--ds-accent); font-weight: 600; }
@@ -45,25 +47,35 @@
 .viewer-toolbar-pill.warn { color: var(--ds-pending-t); background: var(--ds-pending-f); }
 
 .viewer-toolbar-menu { position: relative; }
-/* Run and its options arrow, joined. The arrow is narrow (24px) and Run gives up 4px of padding: the row must still fit at 1280 (e2e/toolbar.spec.ts). */
+/* Run and its options arrow, joined. */
 .viewer-toolbar-split { display: flex; }
 .viewer-toolbar-split > button:first-child:not(:only-of-type) { padding-right: 8px; border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.viewer-toolbar-split > button.icon { width: 24px; border-top-left-radius: 0; border-bottom-left-radius: 0; border-left-color: color-mix(in srgb, var(--ds-on-accent) 35%, transparent); }
+.viewer-toolbar-split > button.icon { width: 44px; border-top-left-radius: 0; border-bottom-left-radius: 0; border-left-color: color-mix(in srgb, var(--ds-on-accent) 35%, transparent); }
 .viewer-toolbar-menu-list {
   position: fixed; /* top / right set from the button's position; escapes the row's scroll clip */
   z-index: 100;
   width: 280px;
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
   padding: 4px;
   border: 1px solid var(--ds-hairline);
   border-radius: 8px;
   background: var(--ds-surface);
   box-shadow: 0 4px 12px rgba(31, 29, 26, 0.12);
 }
-.viewer-toolbar-menu-list button { width: 100%; height: 40px; border: 0; justify-content: flex-start; text-align: left; }
+.viewer-toolbar-menu-list button { width: 100%; height: auto; min-height: 44px; border: 0; justify-content: flex-start; text-align: left; }
 .viewer-toolbar-menu-list span:not([class]) { display: flex; flex-direction: column; gap: 2px; }
 .viewer-toolbar-menu-list small { color: var(--ds-muted); font-size: 12px; font-weight: 400; line-height: 1.3; }
 
-.viewer-toolbar-nodes { width: 400px; max-height: 320px; overflow-y: auto; }
+.viewer-toolbar-nodes { width: 400px; }
+.viewer-toolbar-nodes-scroll { max-height: 280px; overflow-y: auto; overscroll-behavior: contain; }
+.viewer-toolbar-head, .viewer-toolbar-row { display: flex; align-items: center; }
+.viewer-toolbar-head { justify-content: space-between; padding: 0 0 0 12px; font-size: 13px; }
+.viewer-toolbar-row > button { flex: 1 1 auto; }
+.viewer-toolbar-row > .ds-popover-anchor, .viewer-toolbar-head > .ds-popover-anchor { flex: none; }
+.viewer-toolbar-menu-list .ds-popover { white-space: normal; }
+.viewer-toolbar-menu-list .info-btn { width: 44px; height: 44px; padding: 0; justify-content: center; }
+.viewer-toolbar-menu-list .info-pop button { width: auto; min-height: 44px; border: 1px solid var(--ds-hairline); }
 .viewer-toolbar-nodes button { gap: 12px; }
 .viewer-toolbar-node-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
 /* A node's chip wears its colour on the drawing: tinted fill, solid border, and theme ink for contrast. */
@@ -79,7 +91,19 @@
   text-align: center;
 }
 
-/* Narrow viewer: the row must fit with no scrolling, so secondary buttons drop to icons (they keep aria-labels and tooltips). */
-@media (max-width: 1600px) {
-  .viewer-toolbar-label, .viewer-toolbar-count { display: none; }
-}
+/* Labels by the room the stage has (data-w from App's ResizeObserver, see stageClassFor), not by the screen: icons first, labels from 720, "More" under 520. */
+.viewer-toolbar-label { display: none; }
+.ds-stage[data-w='l'] .viewer-toolbar-label, .ds-stage[data-w='ml'] .tb-run-label { display: inline; }
+.ds-stage:not([data-w='l']) .viewer-toolbar { padding: 4px 0; }
+.ds-stage[data-w='s'] .viewer-toolbar { gap: 4px; }
+.tb-more { display: none; }
+.ds-stage[data-w='s'] .tb-hide-s, .ds-stage[data-w='s'] .viewer-toolbar-spacer, .ds-stage[data-w='s'] .tb-nodes-caret { display: none; }
+.ds-stage[data-w='s'] .tb-more { display: block; }
+
+/* The engine's header row (hashed class names, matched by substring): the toolbar takes all the room right of the engine's own controls.
+   If a selector stops matching after an inklayer-react upgrade the toolbar falls back to its natural width. */
+.ds-stage [class*='_viewerHeader-title-name_'] { display: none; }
+.ds-stage [class*='_viewerHeader-title-left_'] { flex: 0 0 auto; }
+.ds-stage [class*='_viewerHeader-title-actions_'] { flex: 1 1 0; min-width: 0; }
+.ds-stage [class*='_viewerHeader-title-actions_'] > .rt-Flex { width: 100%; }
+.ds-stage .viewer-toolbar { flex: 1 1 auto; min-width: 0; }

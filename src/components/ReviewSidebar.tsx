@@ -139,6 +139,7 @@ export default function ReviewSidebar(props: ReviewSidebarProps) {
       onZoomPoint={props.onZoomPoint}
       onNodeStatusChange={props.onNodeStatusChange}
       collapsed={props.collapsed}
+      badge={questionCount + cards.filter((c) => c.status === 'pending').length}
       onToggleCollapsed={props.onToggleCollapsed}
       onOpenWorksheet={props.onOpenWorksheet}
       worksheetCounts={props.worksheetCounts}

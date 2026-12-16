@@ -2,15 +2,23 @@
   display: flex;
   flex-direction: column;
   position: fixed;
-  top: 0;
+  top: var(--topbar-h, var(--header-h, 0px));
   right: 0;
   bottom: 0;
-  width: 360px;
+  width: var(--chat-w, 340px);
   border: 0;
   border-left: 1px solid var(--ds-hairline);
   border-radius: 0;
   overflow: visible;
   z-index: 10;
+}
+
+/* Below 1100px the chat is an overlay drawer over the drawing (App owns drawerOpen); under 520px it is a full-width sheet. */
+@media (max-width: 1099px) {
+  .chat-panel.ds-sidebar { z-index: 36; box-shadow: -8px 0 24px rgba(7, 41, 37, .18); }
+}
+@media (max-width: 519px) {
+  .chat-panel.ds-sidebar { width: 100vw; }
 }
 
 .chat-panel-header {
@@ -57,8 +65,7 @@
   min-height: 44px;
 }
 
-.chat-panel-icon-btn:hover,
-.chat-panel-collapsed:hover {
+.chat-panel-icon-btn:hover {
   background: var(--ds-neutral-f);
 }
 
@@ -134,7 +141,6 @@
 
 .chat-bubble-folded summary:focus-visible,
 .chat-panel-icon-btn:focus-visible,
-.chat-panel-collapsed:focus-visible,
 .node-card-actions button:focus-visible,
 .hazop-sheet summary:focus-visible {
   outline: 2px solid var(--ds-accent);
@@ -215,20 +221,32 @@
   justify-content: center;
 }
 
-.chat-panel-collapsed {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  border: 1px solid var(--ds-hairline);
-  background: var(--ds-paper);
-  color: var(--ds-ink);
-  font-size: var(--ds-fs-title);
-  cursor: pointer;
+.chat-edge-tab {
   position: fixed;
-  right: 20px;
-  bottom: calc(20px + env(safe-area-inset-bottom));
-  box-shadow: 0 4px 14px color-mix(in srgb, var(--ds-ink) 15%, transparent);
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 34;
+  width: 48px;
+  min-height: 96px;
+  padding: 10px 0;
+  border: 0;
+  border-radius: 14px 0 0 14px;
+  background: #178246;
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  box-shadow: -4px 6px 16px rgba(7, 41, 37, .25);
+  padding-right: env(safe-area-inset-right);
 }
+.chat-edge-tab span { writing-mode: vertical-rl; font: 600 12.5px var(--ds-font, inherit); letter-spacing: .04em; }
+.chat-edge-tab em { font: 700 11px var(--ds-font, inherit); font-style: normal; background: #fff; color: #178246; border-radius: 999px; padding: 0 6px; }
+.chat-edge-tab:hover { background: #0F6B3A; }
+.chat-edge-tab:focus-visible { outline: 2px solid #1F9A55; outline-offset: 2px; }
 
 .node-list {
   display: flex;

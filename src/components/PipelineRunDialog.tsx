@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import Spinner from '../design/Spinner'
+import { backdropClose } from '../lib/backdropClose'
+import { summarize, type RunCounters, type RunEvent, type RunStage, type RunSummary, type StageStatus } from '../lib/runModel'
 import './PipelineRunDialog.css'
 
 export type RunPhase = 'running' | 'done' | 'failed'
@@ -8,71 +11,130 @@ export interface PipelineRun {
   phase: RunPhase
   startedAt: number
   finishedAt?: number
-  /** The agent's progress lines, oldest first. */
-  lines: string[]
-  /** step -> 'computed' | 'replayed' | 'cached', as each step reports. */
-  steps: Record<string, string>
+  /** Every stream event, oldest first (runModel.parseRunEvent): the log, counters and map all read this one list. */
+  events: RunEvent[]
   error?: string
   consolidating: boolean
-  /** Followed after a reload, from the upload screen: no drawing is open to paint on. */
+  /** The drawing being analysed. */
+  fileName?: string
+  runId?: string
+  /** Followed after a reload, from the upload screen: no drawing is open to paint on; events replay at once, so stage times mean nothing. */
   followed?: boolean
   /** Waiting its turn: the organisation's runs ahead. Unset once it starts. */
   queued?: number
 }
 
-// TODO(company): replace with Sparrow's real copy, logo and link.
-const COMPANY = {
-  name: 'Sparrow',
-  tagline: 'Process safety, structured.',
-  about: 'Add a two-line description of Sparrow here: who you are, who you serve and what you are building for process safety teams.',
-  url: 'https://infinity.sparrowrms.in/',
-}
-
-// Kept as a constant: the promo panel that shows it is removed in the processing-card rework (item f).
+// Kept as a constant: the promo panel that showed it was removed from the processing card (item f).
 export const RUN_PROMO_TEXT = 'Sparrow traces whole pipe runs and marks each HAZOP node directly on your drawing.'
 
-const SLIDES = [
-  { icon: 'account_tree', title: 'Nodes, not guesswork', text: RUN_PROMO_TEXT },
-  { icon: 'table_chart', title: 'Worksheets in minutes', text: 'Deviations, causes, consequences, safeguards and recommendations, drafted for every node.' },
-  { icon: 'view_in_ar', title: 'Your shop floor in 3D', text: 'Open 3D view to walk the plant drawn from this P&ID, or Nodes in 3D to see every HAZOP node on it.' },
-  { icon: 'forum', title: 'Your team stays in charge', text: 'Accept, merge and rename nodes by hand or just ask the assistant.' },
-  { icon: 'domain', title: `Built by ${COMPANY.name}`, text: COMPANY.about },
+const STAGES: { key: RunStage; label: string; detail: string; counters: [string, keyof RunCounters][] }[] = [
+  { key: 'step1', label: 'Reading the drawing', detail: 'Symbols, text and line work, tile by tile', counters: [['Tiles', 'tilesRead'], ['Text items', 'textItems'], ['Vector segments', 'vectorSegments']] },
+  { key: 'network', label: 'Tracing the pipe network', detail: 'Following every drawn line between equipment', counters: [['Lines traced', 'linesTraced']] },
+  { key: 'step2', label: 'Classifying processes', detail: 'Grouping equipment into process functions', counters: [['Processes', 'processes']] },
+  { key: 'sheet', label: 'Reading the C&E table', detail: 'Interlocks and trips marked on the sheet', counters: [['C&E rows', 'interlocks']] },
+  { key: 'step3', label: 'Building HAZOP nodes', detail: 'Proposing nodes and checking them against the rules', counters: [['Nodes', 'nodes'], ['Warnings', 'warnings']] },
+  { key: 'consolidate', label: 'Consolidating nodes', detail: 'Merging down to your max nodes per page', counters: [] },
 ]
 
-const STAGES = [
-  { key: 'step1', label: 'Reading the drawing', detail: 'Symbols, text and line work, tile by tile' },
-  { key: 'network', label: 'Tracing the pipe network', detail: 'Following every drawn line between equipment' },
-  { key: 'step2', label: 'Classifying processes', detail: 'Grouping equipment into process functions' },
-  { key: 'sheet', label: 'Reading the C&E table', detail: 'Interlocks and trips marked on the sheet' },
-  { key: 'step3', label: 'Building HAZOP nodes', detail: 'Proposing nodes and checking them against the rules' },
-  { key: 'consolidate', label: 'Consolidating nodes', detail: 'Merging down to your max nodes per page' },
-]
+const STATUS_WORD: Record<StageStatus, string> = { pending: 'waiting', active: 'in progress', done: 'done', failed: 'failed' }
 
 function Icon({ name }: { name: string }) {
   return <span aria-hidden="true" className="run-symbol">{name}</span>
 }
 
-function formatElapsed(ms: number) {
-  const seconds = Math.max(0, Math.floor(ms / 1000))
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+const pad = (n: number) => String(n).padStart(2, '0')
+const clock = (ms: number) => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}` }
+function duration(ms: number) {
+  const s = Math.max(0, Math.round(ms / 1000))
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}:${pad(s % 60)}`
 }
 
-/** "[step1] page 0: ..." -> a tag and the rest, so the log can style the tag. */
-function splitLine(line: string) {
-  const match = /^\s*\[(\w+)\]\s*(.*)$/.exec(line)
-  if (match) return { tag: match[1], text: match[2], kind: 'head' }
-  const text = line.trim()
-  if (text.startsWith('!')) return { tag: null, text: text.slice(1).trim(), kind: 'error' }
-  if (text.startsWith('->')) return { tag: null, text: text.slice(2).trim(), kind: 'result' }
-  return { tag: null, text, kind: 'detail' }
+/** Tile ids are `p<page>-tile-<row>-<col>`: the grid is drawn from the ids seen so far (real tile boxes are not streamed). */
+function tileGrid(tileMap: Record<string, number>) {
+  const cells = Object.entries(tileMap).flatMap(([id, entities]) => {
+    const m = /^p(\d+)-tile-(\d+)-(\d+)$/.exec(id)
+    return m ? [{ page: +m[1], row: +m[2], col: +m[3], entities }] : []
+  })
+  if (!cells.length) return null
+  const page = Math.max(...cells.map((c) => c.page))
+  const mine = cells.filter((c) => c.page === page)
+  return { page, rows: Math.max(...mine.map((c) => c.row)) + 1, cols: Math.max(...mine.map((c) => c.col)) + 1, cells: mine }
 }
 
-// Shown over the viewer while a fresh (uncached) pipeline run is working:
-// the agent's live progress on one side, the company's story on the other.
+function DrawingMap({ summary }: { summary: RunSummary }) {
+  const grid = tileGrid(summary.tileMap)
+  const { tilesRead, tilesTotal } = summary.counters
+  const W = 300, H = 190
+  return (
+    <div className="rc-scan">
+      <div className="rc-cap"><span>Drawing map</span><span>{tilesRead === undefined ? 'Waiting for the first tile' : `Tiles ${tilesRead}${tilesTotal ? ` of ${tilesTotal}` : ''}`}</span></div>
+      <svg aria-label="Map of the drawing tiles read so far" role="img" viewBox={`0 0 ${W} ${H}`}>
+        <rect className="rc-map-page" height={H} rx="8" width={W} x="0" y="0" />
+        {grid?.cells.map((c) => {
+          const w = W / grid.cols, h = H / grid.rows
+          return (
+            <g key={`${c.row}-${c.col}`}>
+              <rect className={c.entities ? 'rc-tile rc-tile-lit' : 'rc-tile'} height={h - 4} rx="4" width={w - 4} x={c.col * w + 2} y={c.row * h + 2} />
+              <text className="rc-tile-n" dominantBaseline="middle" textAnchor="middle" x={c.col * w + w / 2} y={c.row * h + h / 2}>{c.entities}</text>
+            </g>
+          )
+        })}
+      </svg>
+      <div className="rc-map-note">{grid ? `Page ${grid.page + 1}: entities found in each tile` : 'Tiles light up here as they are read'}</div>
+    </div>
+  )
+}
+
+function Counters({ summary }: { summary: RunSummary }) {
+  const c = summary.counters
+  const live = summary.phase === 'running'
+  const tiles = c.tilesRead === undefined ? undefined : c.tilesTotal ? `${c.tilesRead} of ${c.tilesTotal}` : c.tilesRead
+  const items: { label: string; value: string | number | undefined; sofar?: boolean; warn?: boolean }[] = [
+    { label: 'Pages', value: c.pages },
+    { label: 'Tiles read', value: tiles },
+    { label: 'Text items', value: c.textItems },
+    { label: 'Vector segments', value: c.vectorSegments },
+    { label: 'Entities', value: c.entities, sofar: live && !c.entitiesFinal },
+    { label: 'Lines traced', value: c.linesTraced },
+    { label: 'Processes', value: c.processes, sofar: live },
+    { label: 'C&E rows', value: c.interlocks, sofar: live },
+    { label: 'Nodes', value: c.nodes },
+    { label: 'Warnings', value: c.warnings, warn: !!c.warnings },
+  ]
+  const shown = items.filter((i) => i.value !== undefined)
+  if (!shown.length) return null
+  return (
+    <dl className="rc-mets">
+      {shown.map((i) => (
+        <div className={i.warn ? 'rc-met rc-met-warn' : 'rc-met'} key={i.label}>
+          <dt>{i.label}{i.sofar && <em> so far</em>}</dt>
+          <dd>{i.value}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+type LogTab = 'activity' | 'warnings' | 'details'
+
+function LogLine({ e }: { e: RunEvent }) {
+  return (
+    <div className={e.warn ? 'rc-ln rc-ln-warn' : 'rc-ln'}>
+      <span className="rc-tm">{clock(e.time)}</span>
+      <span className="rc-tg">{e.tag}</span>
+      <span className="rc-tx">{e.text}</span>
+    </div>
+  )
+}
+
+// Shown over the viewer while a pipeline run is going: stages, counters, a map of the tiles read and the
+// activity log, all from the one event list. Closing minimises it; the run goes on.
 export default function PipelineRunDialog({ run, onClose }: { run: PipelineRun; onClose: () => void }) {
   const [now, setNow] = useState(() => Date.now())
-  const [slide, setSlide] = useState(0)
+  const [tab, setTab] = useState<LogTab>('activity')
+  const [copied, setCopied] = useState<'' | 'yes' | 'no'>('')
   const logRef = useRef<HTMLDivElement>(null)
+  const closeRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     if (run.phase !== 'running') return
@@ -81,118 +143,143 @@ export default function PipelineRunDialog({ run, onClose }: { run: PipelineRun; 
   }, [run.phase])
 
   useEffect(() => {
-    const timer = window.setInterval(() => setSlide((s) => (s + 1) % SLIDES.length), 6000)
-    return () => window.clearInterval(timer)
-  }, [slide])
-
-  useEffect(() => {
     const log = logRef.current
     if (log) log.scrollTop = log.scrollHeight
-  }, [run.lines.length])
+  }, [run.events.length, tab])
 
   useEffect(() => {
+    closeRef.current?.focus()
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  const stages = STAGES.filter((s) => s.key !== 'consolidate' || run.consolidating)
-  const firstPending = stages.findIndex((s) => !run.steps[s.key])
-  const doneCount = stages.filter((s) => run.steps[s.key]).length
-  const progress = run.phase === 'done' ? 100 : Math.round((doneCount / stages.length) * 100)
+  const summary = summarize(run.events, run.consolidating)
+  const queued = run.phase === 'running' && run.queued !== undefined
+  const stages = STAGES.map((def) => ({ def, s: summary.stages.find((x) => x.stage === def.key)! }))
+    .map(({ def, s }) => ({ def, s: s.status === 'active' && (queued || run.phase === 'failed') ? { ...s, status: queued ? 'pending' as const : 'failed' as const } : s }))
+    .filter(({ def }) => def.key !== 'consolidate' || run.consolidating || summary.stages.find((x) => x.stage === 'consolidate')?.status !== 'pending')
+  const doneCount = stages.filter(({ s }) => s.status === 'done').length
+  const percent = run.phase === 'done' ? 100 : Math.round((doneCount / stages.length) * 100)
   const elapsed = (run.finishedAt ?? now) - run.startedAt
-  const current = SLIDES[slide]
+  const chip = run.phase === 'done' ? { cls: 'accepted', text: 'Done' } : run.phase === 'failed' ? { cls: 'rejected', text: 'Failed' } : { cls: 'pending', text: queued ? 'Queued' : 'Running' }
+  const current = stages.findIndex(({ s }) => s.status === 'active')
+  const sub = run.phase === 'done' ? 'Your HAZOP nodes are ready'
+    : run.phase === 'failed' ? 'The pipeline stopped'
+      : queued ? 'Waiting for a free slot'
+        : `Stage ${Math.max(current, 0) + 1} of ${stages.length}: you can close this, the run continues`
+  const message = run.phase === 'done'
+    ? run.followed ? 'Open the drawing from Your analysed drawings.' : 'The nodes are painted on the drawing and listed in the assistant.'
+    : run.phase === 'failed' ? run.error ?? 'The run stopped.'
+      : queued ? `Queued: ${run.queued ? `${run.queued} of your organisation's run${run.queued === 1 ? '' : 's'} ahead` : 'waiting for a free slot'}. It starts on its own.`
+        : 'Runs in the background. A message in the Chat tab says when the nodes are ready.'
+
+  const logText = () => run.events.map((e) => `${clock(e.time)} ${e.tag} ${e.text}`).join('\n')
+  const copy = () => navigator.clipboard.writeText(logText()).then(() => setCopied('yes'), () => setCopied('no')).then(() => window.setTimeout(() => setCopied(''), 2500))
+
+  const grid = tileGrid(summary.tileMap)
+  const details: [string, string | undefined][] = [
+    ['Drawing', run.fileName],
+    ['Run ID', run.runId],
+    ['Started', clock(run.startedAt)],
+    ['Finished', run.finishedAt ? clock(run.finishedAt) : undefined],
+    ['Pages read', summary.counters.pages?.toString()],
+    ['Tiles', grid ? `${grid.rows} rows × ${grid.cols} columns (page ${grid.page + 1})` : undefined],
+    ['Events', String(run.events.length)],
+  ]
 
   return (
-    <div className="run-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <section aria-labelledby="run-title" aria-modal="true" className="run-dialog" role="dialog">
-        <aside className="run-brand">
-          <div aria-hidden="true" className="run-brand-glow" />
-           <img alt={COMPANY.name} className="run-logo" src="/sparrow-logo.png" />
-          <div className="run-slide" key={slide}>
-            <span className="run-slide-icon"><Icon name={current.icon} /></span>
-            <h3>{current.title}</h3>
-            <p>{current.text}</p>
+    <div className="rc-backdrop" {...backdropClose(onClose)}>
+      <section aria-labelledby="rc-title" aria-modal="true" className="rc" role="dialog">
+        <header className="rc-h">
+          <div className="rc-h-copy">
+            <h2 id="rc-title">Analysing {run.fileName ?? 'your P&ID'}</h2>
+            <div className="rc-sub">{sub}</div>
           </div>
+          <span className={`ds-pill ds-pill--${chip.cls}`}>{chip.text}</span>
+          <span className="rc-timer"><Icon name="schedule" />{duration(elapsed)}</span>
+          <button aria-label="Minimise" className="rc-x" onClick={onClose} ref={closeRef} type="button"><Icon name="close" /></button>
+        </header>
 
-          <div className="run-dots" role="tablist" aria-label="About Sparrow RMS">
-            {SLIDES.map((s, i) => (
-              <button aria-label={s.title} aria-selected={i === slide} className={i === slide ? 'active' : ''} key={s.title} onClick={() => setSlide(i)} role="tab" type="button" />
-            ))}
+        <div className="rc-prog">
+          <div className="rc-segs">
+            {stages.map(({ def, s }) => <i className={`rc-seg rc-seg-${s.status}`} key={def.key} />)}
           </div>
-
-          <footer className="run-brand-footer">
-            <span>{COMPANY.tagline}</span>
-            <a href={COMPANY.url} rel="noreferrer" target="_blank">Learn more about {COMPANY.name}<Icon name="arrow_outward" /></a>
-          </footer>
-        </aside>
-
-        <div className="run-main">
-          <header className="run-header">
-            <span className={`run-status-icon phase-${run.phase}`}>
-              {run.phase === 'running' && run.queued !== undefined ? <span aria-label="Queued" className="run-spinner" /> : <Icon name={run.phase === 'done' ? 'check' : run.phase === 'failed' ? 'error' : 'auto_awesome'} />}
-            </span>
-            <div>
-              <h2 id="run-title">
-                {run.phase === 'done' ? 'Your HAZOP nodes are ready' : run.phase === 'failed' ? 'The pipeline stopped' : run.queued !== undefined ? 'Waiting for a free slot' : 'Analysing your P&ID'}
-              </h2>
-              <p>
-                {run.phase === 'done'
-                  ? run.followed ? 'Open the drawing from Your analysed drawings.' : 'They are painted on the drawing and listed in the assistant.'
-                  : run.phase === 'failed'
-                    ? run.error
-                    : run.queued !== undefined
-                      ? `Queued: ${run.queued ? `${run.queued} of your organisation's run${run.queued === 1 ? '' : 's'} ahead` : 'waiting for a free slot'}. It starts on its own; you can close this.`
-                      : 'First runs take a few minutes. You can close this; the run keeps going.'}
-              </p>
-            </div>
-            <button aria-label="Close" className="run-close" onClick={onClose} type="button"><Icon name="close" /></button>
-          </header>
-
-          <div className="run-progress">
-            <div className="run-progress-bar"><span className={`phase-${run.phase}`} style={{ width: `${Math.max(progress, run.phase === 'running' ? 4 : 0)}%` }} /></div>
-            <span className="run-elapsed"><Icon name="schedule" />{formatElapsed(elapsed)}</span>
-          </div>
-
-          <ol className="run-stages">
-            {stages.map((stage, i) => {
-              const state = run.steps[stage.key] ? 'done' : run.phase === 'running' && i === firstPending ? 'active' : run.phase === 'failed' && i === firstPending ? 'failed' : 'pending'
-              return (
-                <li className={`stage-${state}`} key={stage.key}>
-                  <span className="run-stage-dot">{state === 'done' ? <Icon name="check" /> : state === 'failed' ? <Icon name="close" /> : null}</span>
-                  <span className="run-stage-copy">
-                    <strong>{stage.label}</strong>
-                    <small>{state === 'done' && run.steps[stage.key] !== 'computed' ? `${stage.detail} · reused` : stage.detail}</small>
-                  </span>
-                </li>
-              )
-            })}
-          </ol>
-
-          <div className="run-log-head"><span className={run.phase === 'running' ? 'live' : ''}><i />Sparrow AI Stream</span><small>{run.lines.length} events</small></div>
-          <div aria-live="polite" className="run-log" ref={logRef}>
-            {run.lines.length === 0 && <div className="run-log-line kind-detail">{run.followed ? 'Waiting for the agent…' : 'Uploading the drawing and warming up the agent…'}</div>}
-            {run.lines.map((line, i) => {
-              const { tag, text, kind } = splitLine(line)
-              return (
-                <div className={`run-log-line kind-${kind}`} key={i}>
-                  {tag && <span className="run-log-tag">{tag}</span>}
-                  {kind === 'result' && <span className="run-log-arrow">→</span>}
-                  <span>{text}</span>
-                </div>
-              )
-            })}
-            {run.phase === 'running' && <div className="run-log-line kind-thinking"><span>thinking</span><span className="run-cursor" /></div>}
-          </div>
-
-          {run.phase !== 'running' && (
-            <footer className="run-actions">
-              <button className={run.phase === 'done' ? 'run-primary' : 'run-secondary'} onClick={onClose} type="button">
-                {run.phase === 'done' && !run.followed ? <>View nodes<Icon name="arrow_forward" /></> : 'Close'}
-              </button>
-            </footer>
-          )}
+          <div className="rc-progmeta"><span>{percent}% complete</span></div>
         </div>
+
+        <div className="rc-b">
+          <div className="rc-left">
+            <DrawingMap summary={summary} />
+            <Counters summary={summary} />
+          </div>
+          <div className="rc-right">
+            <ol className="rc-stages">
+              {stages.map(({ def, s }) => (
+                <li className={`rc-stg rc-stg-${s.status}`} key={def.key}>
+                  <span className="rc-ic">
+                    {s.status === 'done' ? <Icon name="check" /> : s.status === 'failed' ? <Icon name="close" /> : s.status === 'active' ? <Spinner label={`${def.label}, in progress`} showLabel={false} size="md" /> : null}
+                  </span>
+                  <span className="rc-stg-copy">
+                    <strong>{def.label}{s.status === 'done' && s.reused && <span className="rc-reused">reused</span>}</strong>
+                    <small>{def.detail}</small>
+                    {s.status !== 'pending' && (
+                      <span className="rc-tech">
+                        {def.counters.flatMap(([label, key]) => {
+                          const v = summary.counters[key]
+                          if (v === undefined || typeof v === 'boolean') return []
+                          const text = key === 'tilesRead' && summary.counters.tilesTotal ? `${v} of ${summary.counters.tilesTotal}` : String(v)
+                          return [<span className="rc-chip" key={key}>{label} {text}</span>]
+                        })}
+                      </span>
+                    )}
+                  </span>
+                  <span className="rc-dur">{!run.followed && s.durationMs !== undefined && s.status !== 'pending' ? duration(s.durationMs) : ''}</span>
+                </li>
+              ))}
+            </ol>
+
+            <div className="rc-tabs" role="tablist">
+              {([['activity', 'Activity', run.events.length], ['warnings', 'Warnings', summary.warnings.length], ['details', 'Run details', undefined]] as const).map(([id, label, count]) => (
+                <button aria-selected={tab === id} className="rc-tab" key={id} onClick={() => setTab(id)} role="tab" type="button">
+                  {label}{count !== undefined && <span className="rc-count">{count}</span>}
+                </button>
+              ))}
+              <span className="rc-grow" />
+              <button className="ds-btn rc-btn" onClick={copy} type="button">{copied === 'yes' ? 'Copied' : copied === 'no' ? 'Copy failed' : 'Copy log'}</button>
+            </div>
+            <div className="rc-log" ref={logRef}>
+              {tab === 'activity' && (
+                <div aria-live="off" role="log" tabIndex={0} aria-label="Activity log">
+                  {run.events.length === 0
+                    ? <div className="rc-empty"><Spinner label={queued ? 'Waiting for a free slot…' : run.followed ? 'Waiting for the agent…' : 'Uploading the drawing and warming up the agent…'} /></div>
+                    : run.events.map((e, i) => <LogLine e={e} key={i} />)}
+                </div>
+              )}
+              {tab === 'warnings' && (
+                <div tabIndex={0} aria-label="Warnings">
+                  {summary.warnings.length === 0 ? <div className="rc-empty">No warnings so far.</div> : summary.warnings.map((e, i) => <LogLine e={e} key={i} />)}
+                </div>
+              )}
+              {tab === 'details' && (
+                <dl className="rc-kv">
+                  {details.filter(([, v]) => v).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
+                </dl>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <p aria-live="polite" className="ds-sr-only">
+          {queued ? 'Waiting for a free slot. ' : ''}{stages.map(({ def, s }) => `${def.label}: ${STATUS_WORD[s.status]}.`).join(' ')}
+        </p>
+
+        <footer className="rc-f">
+          <span className="rc-msg">{message}</span>
+          {run.phase === 'done' && !run.followed
+            ? <button className="ds-btn ds-btn--primary rc-btn" onClick={onClose} type="button">Review nodes<Icon name="arrow_forward" /></button>
+            : run.phase !== 'running' && <button className="ds-btn rc-btn" onClick={onClose} type="button">Close</button>}
+        </footer>
       </section>
     </div>
   )

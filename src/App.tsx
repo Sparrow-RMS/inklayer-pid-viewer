@@ -9,7 +9,8 @@ import HazopWorksheet from './components/HazopWorksheet'
 import RecommendationsModal from './components/RecommendationsModal'
 import StudyPackage from './components/StudyPackage'
 import BotsPanel from './components/BotsPanel'
-import { BOTS_ENABLED } from './lib/features'
+import { installNodeHoverFade } from './lib/nodeHoverFade'
+import { BOTS_ENABLED, SHELL_V6 } from './lib/features'
 import Plant3DView from './components/Plant3DView'
 import UploadScreen from './components/UploadScreen'
 import ActionToast from './design/ActionToast'
@@ -17,18 +18,19 @@ import Spinner from './design/Spinner'
 import PipelineRunDialog, { type PipelineRun } from './components/PipelineRunDialog'
 // Three.js is only downloaded when the window is first opened.
 const PlantNodes3D = lazy(() => import('./components/PlantNodes3D'))
-import './components/ViewerToolbar.css'
+import ViewerToolbar from './components/ViewerToolbar'
 import { ViewportZoomLabel } from './components/ViewportZoomLabel'
 import { getPackage, type StudyPackage as Package } from './lib/studyApi'
 import { getSummary, studyIdFor, worksheetNodeId } from './lib/hazopApi'
 import { useWorksheetGeneration } from './lib/useWorksheetGeneration'
 import { renderPdfPagesToImages } from './lib/renderPdfPages'
-import { nodeToAnnotation, hazopNodeToAnnotations, pickNodeColor, type Annotation, type PageDimensions } from './lib/annotationFromNode'
+import { nodeToAnnotation, hazopNodeToAnnotations, type Annotation, type PageDimensions } from './lib/annotationFromNode'
 import { pipelineNodesToProposedNodes, isPipelineNodeFile } from './lib/pipelineNodes'
 import { followRun, formatValidation, runPipeline, type ActiveRun } from './lib/runPipeline'
+import { parseRunEvent } from './lib/runModel'
 import { openSavedDrawing, type SavedDrawing, type SavedNodes } from './lib/libraryApi'
 import { describeTool, getChatHistory, sendChat } from './lib/chatApi'
-import { DENIED, useRole } from './lib/role'
+import { useRole } from './lib/role'
 import { agentFailure } from './lib/agentFailure'
 import { cancelHarnessRun, getHarnessRun, getHarnessTrace, matchJobs, runHarness } from './lib/harnessApi'
 import { clearZoom, getActiveZoom, onUserNavigate, subscribeZoom, toggleZoom, zoomToRegion, type ZoomRegion } from './lib/viewportZoom'
@@ -36,189 +38,35 @@ import { addReasoningItem, toReasoningItem, zoomKey, type ReasoningItem } from '
 import { addComment, confirmSavedAnswer, decideCard, estimate, getEntities, getReview, isSendableReviewItem, putAnswer, sendBatch, type AnswerScope, type Box, type ChangeLine, type Entity, type FocusItem, type NodeDrawingPreview, type ReviewState } from './lib/reviewApi'
 import { drawNodeRoutePreview, hideOriginalNodeRoutes } from './lib/drawNodeRoutePreview'
 import { entitiesInRect } from './lib/selection'
+import { useMediaQuery } from './lib/useMediaQuery'
 import { clearFocus, droppedNote, flashNode, markZoom, recall, remember, reviewOutcomeCounts, setFocusOverlayCleanup, zoomViewerTo } from './lib/drawingFocus'
 
-// Room taken by PdfAnnotator's own header controls left of our toolbar.
+// Room taken by PdfAnnotator's own header controls left of our toolbar (old layout only).
 const TOOLBAR_LEADING_PX = 120
 
-// Must match the width baked into ChatPanel.css (.chat-panel). PdfAnnotator's
-// own layout math needs a concrete size up front, so this can't be handed to
-// it as a flex/percentage size — see the layoutStyle comment below.
-const CHAT_WIDTH_PX = 360
+// Docked chat width, at >=1100px. Must match --chat-w in ChatPanel.css. Only dialogs (rightOffset) read it in JS.
+const CHAT_WIDTH_PX = 340
+const WIDE_QUERY = '(min-width: 1100px)'
+// Main-column width classes for the toolbar (data-w on .ds-stage). 'l' all labels (the engine's own search/comment buttons take ~165px of the row, so they do not fit before ~900), 'ml' from 720 Run's label only, 'm' icons, 's' (under 520) adds the More menu.
+const stageClassFor = (w: number) => (w >= 900 ? 'l' : w >= 720 ? 'ml' : w >= 520 ? 'm' : 's')
 const NO_CREDITS = 'OpenAI has no credits left on this key. Add credits (platform.openai.com/settings/organization/billing), then run again; the harness run so far was paid for.'
 
 // "N3 Feed line"; pipeline labels already start with their number.
 const nodeName = (n?: ReviewedNode) => (!n ? 'Node' : /^N\d+/.test(n.label) ? n.label : `N${n.nodeNumber} ${n.label}`)
 
-const ICON = { viewBox: '0 0 16 16', 'aria-hidden': true } as const
-
-function Toolbar(props: {
-  exportToPdf: (fileName?: string) => Promise<void>
-  onExportFailed: (message: string) => void
-  onRunPipeline: () => void
-  /** The paid harness run (Run options menu, admins only). */
-  onRunHarness: () => void
-  onOpenPackage: () => void
-  onOpenBots: () => void
-  onOpenRecommendations: () => void
-  /** False until the drawing's study id is known. */
-  hasStudy: boolean
-  onOpen3d: () => void
-  onOpenNodes3d: () => void
-  /** True while Sparrow is still drawing the 3D view. */
-  is3dBusy: boolean
-  /** e.g. "3/7"; null until the package has loaded. */
-  packageProgress: { provided: number; total: number } | null
-  isAnalyzing: boolean
-  /** Set while a run's progress dialog exists: the busy Run button reopens it. */
-  onShowProgress?: () => void
-  maxWidth: string
-  /** The nodes in the chat, for the jump-to-node list. */
-  nodes: { nodeNumber: number; label: string; colorIndex: number }[]
-  onJumpToNode: (nodeNumber: number) => void
-}) {
-  const { isAdmin } = useRole()
-  const [exporting, setExporting] = useState(false) // Export PDF is running: the icon becomes a spinner, same 16px, so the dock does not move
-  const [menu, setMenu] = useState<'3d' | 'jump' | 'run' | null>(null)
-  const trigger = useRef<HTMLElement | null>(null) // the button that opened the menu: Esc gives focus back to it
-  const [menuPos, setMenuPos] = useState<{ top: number; left?: number; right?: number }>({ top: 0 })
-  const toggle = (which: '3d' | 'jump' | 'run', e: React.MouseEvent<HTMLElement>) => {
-    trigger.current = e.currentTarget
-    const r = e.currentTarget.getBoundingClientRect()
-    setMenuPos(which !== '3d' ? { top: r.bottom + 4, left: r.left } : { top: r.bottom + 4, right: window.innerWidth - r.right })
-    setMenu((m) => (m === which ? null : which))
-  }
-  useEffect(() => {
-    if (!menu) return
-    // A press inside any dock menu is that menu's own business (its button toggles it).
-    const close = (e: MouseEvent | KeyboardEvent) => {
-      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !(e.target as Element).closest('.viewer-toolbar-menu, .viewer-toolbar-menu-list')) {
-        if (e instanceof KeyboardEvent) trigger.current?.focus()
-        setMenu(null)
-      }
-    }
-    document.addEventListener('mousedown', close)
-    document.addEventListener('keydown', close)
-    return () => {
-      document.removeEventListener('mousedown', close)
-      document.removeEventListener('keydown', close)
-    }
-  }, [menu])
-  const missing = props.packageProgress && props.packageProgress.provided < props.packageProgress.total
-  return (
-    // Never scrolls: ViewerToolbar.css drops labels to icons when narrow. The 3D menu is position: fixed so nothing clips it.
-    <div className="viewer-toolbar" style={{ maxWidth: props.maxWidth }}>
-      {/* Runs the step1→2→3 LangGraph agent (agent/, `uv run hazop-agent
-          serve`) on the open PDF and paints its nodes when it finishes. */}
-      {props.isAnalyzing && props.onShowProgress ? (
-        <button className="primary" aria-label="Running, view progress" onClick={props.onShowProgress} title="Show the run's progress">
-          Running…<span className="viewer-toolbar-label"> view progress</span>
-        </button>
-      ) : (
-        <div className="viewer-toolbar-menu viewer-toolbar-split">
-          <button className="primary" aria-label="Run HAZOP pipeline" aria-busy={props.isAnalyzing} onClick={props.onRunPipeline} disabled={props.isAnalyzing || !isAdmin} title={isAdmin ? undefined : DENIED}>
-            <svg {...ICON}><path d="M4.5 3v10l8-5z" /></svg>
-            {props.isAnalyzing ? 'Running…' : <>Run<span className="viewer-toolbar-label"> HAZOP pipeline</span></>}
-          </button>
-          {!props.isAnalyzing && (
-            <button className="primary icon" aria-label="Run options" aria-haspopup="menu" aria-expanded={menu === 'run'} title="Run options" onClick={(e) => toggle('run', e)}>
-              <svg {...ICON}><path d="M4 6l4 4 4-4" /></svg>
-            </button>
-          )}
-          {menu === 'run' && (
-            <div className="viewer-toolbar-menu-list" role="menu" style={menuPos}>
-              <button role="menuitem" disabled={!isAdmin} title={isAdmin ? undefined : DENIED} onClick={() => { setMenu(null); props.onRunPipeline() }}>
-                <span>Workflow<small>The normal pipeline run</small></span>
-              </button>
-              <button role="menuitem" disabled={!isAdmin} title={isAdmin ? undefined : DENIED} onClick={() => { setMenu(null); props.onRunHarness() }}>
-                <span>Harness run (paid)<small>Agents read the drawing and ask questions. Costs money.</small></span>
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-      {props.nodes.length > 0 && (
-        <div className="viewer-toolbar-menu">
-          <button aria-label="Jump to node in chat" aria-haspopup="menu" aria-expanded={menu === 'jump'} onClick={(e) => toggle('jump', e)}>
-            <svg {...ICON}><path d="M3 4h10M3 8h10M3 12h6" /></svg>
-            <span className="viewer-toolbar-label">Nodes</span>
-            <span className="viewer-toolbar-pill viewer-toolbar-count">{props.nodes.length}</span>
-            <svg {...ICON}><path d="M4 6l4 4 4-4" /></svg>
-          </button>
-          {menu === 'jump' && (
-            <div className="viewer-toolbar-menu-list viewer-toolbar-nodes" role="menu" style={menuPos}>
-              {props.nodes.map((n) => (
-                <button key={n.nodeNumber} role="menuitem" onClick={() => { setMenu(null); props.onJumpToNode(n.nodeNumber) }}>
-                  <span className="viewer-toolbar-chip" style={{ '--chip': pickNodeColor(n.colorIndex) } as React.CSSProperties}>N{n.nodeNumber}</span>
-                  <span className="viewer-toolbar-node-name">{n.label.replace(/^N\d+\s+/, '')}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-      <span className="viewer-toolbar-spacer" />
-      {/* Every recommendation of the drawing, with its node and cause. */}
-      <button aria-label="Recommendations" disabled={!props.hasStudy} onClick={props.onOpenRecommendations} title="List every recommendation of this drawing and jump to it in the worksheet">
-        <svg {...ICON}><path d="M3 3.5h10v7H8l-3 3v-3H3zM6 6.5h4" /></svg>
-        <span className="viewer-toolbar-label">Recommendations</span>
-      </button>
-      {/* The documents a HAZOP team asks for before it starts, and how many are in. */}
-      <button aria-label="Study package" onClick={props.onOpenPackage} title="Attach the PFD, layout, C&E, process description, set values and data sheets for this drawing">
-        <svg {...ICON}><path d="M2.5 4.5h4l1.5 1.5h5.5v6.5h-11z" /></svg>
-        <span className="viewer-toolbar-label">Study package</span>
-        {props.packageProgress && <span className={`viewer-toolbar-pill${missing ? ' warn' : ''}`}>{props.packageProgress.provided}/{props.packageProgress.total}</span>}
-      </button>
-      {/* The HAZOP team's members: built-in Bots, your own agents, and what each may use (agent/src/hazop_agent/bots/). Parked: lib/features.ts. */}
-      {BOTS_ENABLED && (
-        <button aria-label="Bots" onClick={props.onOpenBots} title="Make Bots, give them drawing tools and MCP servers, or connect your own agent">
-          <svg {...ICON}><rect x="2.5" y="5" width="11" height="8" rx="1.5" /><path d="M8 5V2.5M6 9v.5M10 9v.5" /></svg>
-          <span className="viewer-toolbar-label">Bots</span>
-        </button>
-      )}
-      <div className="viewer-toolbar-menu">
-        <button aria-label="3D" aria-haspopup="menu" aria-expanded={menu === '3d'} onClick={(e) => toggle('3d', e)}>
-          <svg {...ICON}><path d="M8 1.5l5.5 3v7L8 14.5l-5.5-3v-7zM2.5 4.5L8 8l5.5-3.5M8 8v6.5" /></svg>
-          <span className="viewer-toolbar-label">3D</span>
-          <svg {...ICON}><path d="M4 6l4 4 4-4" /></svg>
-        </button>
-        {menu === '3d' && (
-          <div className="viewer-toolbar-menu-list" role="menu" style={menuPos}>
-            {/* Sparrow draws the drawing as a 3D plant (agent/src/hazop_agent/plant3d.py). */}
-            <button role="menuitem" onClick={() => { setMenu(null); props.onOpen3d() }}>
-              <span>{props.is3dBusy ? '3D view (building…)' : '3D view'}<small>Whole drawing as a plant model, drawn by Sparrow</small></span>
-            </button>
-            {/* The pipeline's own items and pipes in 3D, coloured by HAZOP node (agent/src/hazop_agent/plant_scene.py). */}
-            <button role="menuitem" onClick={() => { setMenu(null); props.onOpenNodes3d() }}>
-              <span>Nodes in 3D<small>HAZOP nodes from the pipeline results</small></span>
-            </button>
-          </div>
-        )}
-      </div>
-      <button
-        className="icon"
-        aria-label={exporting ? 'Exporting PDF' : 'Export PDF'}
-        aria-busy={exporting}
-        title={exporting ? 'Exporting PDF…' : 'Export PDF'}
-        disabled={exporting}
-        onClick={() => {
-          setExporting(true)
-          props.exportToPdf().catch((err: unknown) => props.onExportFailed(err instanceof Error ? err.message : String(err))).finally(() => setExporting(false))
-        }}
-      >
-        {exporting ? <Spinner label="Exporting PDF" size="md" showLabel={false} /> : <svg {...ICON}><path d="M4 1.5h5.5L12.5 4.5v10h-8.5zM9.5 1.5v3h3M8 7v4M6.2 9.3L8 11l1.8-1.7" /></svg>}
-      </button>
-    </div>
-  )
-}
-
-export default function App({ embedded = false, active = true }: { embedded?: boolean; active?: boolean }) {
+export default function App({ embedded = false, active = true, onFileName }: { embedded?: boolean; active?: boolean; onFileName?: (name: string) => void }) {
   // The signed-in person, as the reviewer on the nodes this session paints.
   const { user, canEditWorksheet, isAdmin } = useRole()
   const REVIEWER = useMemo(() => ({ id: user?.id ?? 'unknown', name: user?.name ?? 'Reviewer' }), [user])
   const [pdfData, setPdfData] = useState<ArrayBuffer | null>(null)
   const [fileName, setFileName] = useState('')
   const [chatCollapsed, setChatCollapsed] = useState(false)
+  // Below 1100px the chat is an overlay drawer: closed by default, opened only when an action completes (never on run start).
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const wideQuery = useMediaQuery(WIDE_QUERY)
+  const isWide = !SHELL_V6 || wideQuery
+  const dockW = isWide && !chatCollapsed ? CHAT_WIDTH_PX : 0
+  const [stageClass, setStageClass] = useState('m')
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [isBusy, setIsBusy] = useState(false)
   // The progress dialog for a fresh (uncached) pipeline run; null for cached runs.
@@ -247,7 +95,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
   const [drawingScale, setDrawingScale] = useState('auto')
   const restoreDrawingScroll = useRef<{ left: number; top: number } | null>(null)
   const [annotatorKey, setAnnotatorKey] = useState(0)
-  const annotatorApiRef = useRef<{ getAnnotations: () => Annotation[] } | null>(null)
+  const annotatorApiRef = useRef<{ getAnnotations: () => Annotation[]; exportToPdf: (fileName?: string) => Promise<void> } | null>(null)
   // messageId:nodeIndex -> that node's current annotation(s). A single-shot
   // 'path'/'rect' node paints exactly one; a pipeline-loaded 'hazop' node can
   // paint several (one per traced route it clustered), which is why this is
@@ -456,6 +304,13 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     return null
   }, [])
 
+  // Node chips and shapes fade while hovered so the drawing behind shows (one delegated listener; survives repaints).
+  useEffect(() => {
+    const host = drawingStage.current
+    if (!annotatorReady || !host) return
+    return installNodeHoverFade(host, (id) => !!findKeyForAnnotationId(id))
+  }, [annotatorReady, annotatorKey, findKeyForAnnotationId])
+
   // Re-derives canvasAnnotations from paintedNodes + whatever the human has
   // drawn by hand (identified by id NOT being one of ours, so we don't
   // double-count our own shapes), then remounts to show it. `dropId` leaves
@@ -631,6 +486,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
   }, [messages])
   const jumpToNode = useCallback((nodeNumber: number) => {
     setChatCollapsed(false)
+    setDrawerOpen(true)
     setSidebarTab('chat') // the node cards live on the Chat tab
     // After the panel has had a render to open.
     setTimeout(() => {
@@ -813,6 +669,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     try {
       const outcome: { result?: { document: unknown; source: string; report: string }; failure?: string } = {}
       await runPipeline(pdfData.slice(0), fileName, maxNodes, (event) => {
+        const runEvent = parseRunEvent(event, Date.now())
         if (event.type === 'queued') {
           owner.runId = event.runId
           setStatus(event.ahead
@@ -822,13 +679,11 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
           setStatus('Starting the HAZOP pipeline…')
         } else if (event.type === 'run') {
           if (!event.cached && runOwner.current === owner)
-            setPipelineRun({ open: true, phase: 'running', startedAt: Date.now(), lines: [], steps: {}, consolidating: maxNodes !== null })
+            setPipelineRun({ open: true, phase: 'running', startedAt: Date.now(), events: runEvent ? [runEvent] : [], fileName, runId: owner.runId ?? undefined, consolidating: maxNodes !== null })
         } else if (event.type === 'progress') {
           setStatus(`Pipeline running… ${event.message.trim()}`)
-          updateRun((run) => ({ lines: [...run.lines, event.message].slice(-500) }))
         } else if (event.type === 'step') {
           setStatus(`Pipeline running… ${event.step} ${event.status}`)
-          updateRun((run) => ({ steps: { ...run.steps, [event.step]: event.status } }))
         } else if (event.type === 'error') outcome.failure = event.message
         else if (event.type === 'result')
           outcome.result = {
@@ -838,6 +693,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
               ? formatValidation(event.validation)
               : event.issues.map((i) => `${i.step}${i.page !== undefined ? ` page ${i.page}` : ''}: ${i.problem}`).join('\n'),
           }
+        if (runEvent && event.type !== 'run') updateRun((run) => ({ events: [...run.events, runEvent] }))
       })
 
       if (outcome.failure) throw new Error(outcome.failure)
@@ -845,6 +701,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
       const { document, source, report } = outcome.result
       setStatus(report ? `Pipeline finished.\n${report}` : 'Pipeline finished.')
       await paintPipelineDocument(document, source, true, true)
+      setDrawerOpen(true) // the run is done: show its nodes (below 1100px the chat is a drawer)
       addAssistantText('Tip: see these nodes on a 3D model of your shop floor with "Nodes in 3D", or open "3D view" for a 3D model of the whole plant drawn from this P&ID.')
       updateRun(() => ({ phase: 'done', finishedAt: Date.now() }))
     } catch (err) {
@@ -898,6 +755,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
       addAssistantText(message)
       try {
         await paintHarnessJob(jobId, isCancelled)
+        if (!isCancelled()) setDrawerOpen(true)
       } catch (err) {
         if (!isCancelled()) addAssistantText(`The harness run finished (job ${jobId}) but its nodes couldn't be loaded: ${(err as Error).message}`)
       }
@@ -1480,13 +1338,13 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     const update = (change: (r: PipelineRun) => Partial<PipelineRun>) => {
       if (runOwner.current === owner) setPipelineRun((r) => (r ? { ...r, ...change(r) } : r))
     }
-    setPipelineRun({ open: true, phase: 'running', startedAt: Date.parse(run.startedAt ?? run.queuedAt) || Date.now(), lines: [], steps: {}, consolidating: run.maxNodes !== null, followed: true, queued: run.state === 'queued' ? run.ahead : undefined })
+    setPipelineRun({ open: true, phase: 'running', startedAt: Date.parse(run.startedAt ?? run.queuedAt) || Date.now(), events: [], fileName: run.fileName, runId: run.runId, consolidating: run.maxNodes !== null, followed: true, queued: run.state === 'queued' ? run.ahead : undefined })
     let failure: string | undefined = 'We lost track of this run. Check your analysed drawings; it may have finished.'
     void followRun(run.runId, (event) => {
+      const runEvent = parseRunEvent(event, Date.now())
+      if (runEvent) update((r) => ({ events: [...r.events, runEvent] }))
       if (event.type === 'queued') update(() => ({ queued: event.ahead }))
       else if (event.type === 'started') update(() => ({ queued: undefined }))
-      else if (event.type === 'progress') update((r) => ({ lines: [...r.lines, event.message].slice(-500) }))
-      else if (event.type === 'step') update((r) => ({ steps: { ...r.steps, [event.step]: event.status } }))
       else if (event.type === 'error') failure = event.message
       else if (event.type === 'result') failure = undefined
     }, abort.signal).catch(() => undefined).then(() => {
@@ -1614,6 +1472,24 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
     [getNodeByKey, pageDims, syncCanvas, annotationsForNode],
   )
 
+  // Breadcrumb data for the shell's top bar.
+  useEffect(() => { onFileName?.(pdfData ? fileName : '') }, [onFileName, pdfData, fileName])
+  // The toolbar's width class comes from the stage's own width (a media query would see the viewport, not the room left by the chat).
+  useEffect(() => {
+    const el = drawingStage.current
+    if (!SHELL_V6 || !el) return
+    const ro = new ResizeObserver(([entry]) => setStageClass(stageClassFor(entry.contentRect.width)))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [pdfData])
+  const drawerShown = !isWide && drawerOpen
+  useEffect(() => {
+    if (!drawerShown) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setDrawerOpen(false)
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [drawerShown])
+
   // Every node on the cards, for the 3D nodes window.
   const allNodes = useMemo(() => messages.flatMap((m) => (m.kind === 'nodes' ? m.nodes : [])), [messages])
 
@@ -1642,7 +1518,8 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
       {/* onMouseDownCapture, not onClick: it needs to fire before InkLayer's
           own stage handlers so the coordinates are ready by the time
           onAnnotationSelected fires in the same interaction. */}
-      <div ref={drawingStage} className="ds-stage" onMouseDownCapture={(e) => (lastClickPos.current = { x: e.clientX, y: e.clientY })}>
+      <div className="viewer-shell" data-chat-docked={dockW ? '' : undefined}>
+      <div ref={drawingStage} className="ds-stage" data-w={stageClass} onPointerDownCapture={(e) => (lastClickPos.current = { x: e.clientX, y: e.clientY })}>
         <PdfAnnotator
           // Bumped whenever a node is proposed/accepted/rejected/undone:
           // PdfAnnotator only reads initialAnnotations at mount, so any change
@@ -1660,7 +1537,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
           // percentage of a flex parent (percentages here produced a bad
           // initial scale). The chat panel is fixed-position and overlays on
           // top, so this just needs to leave room for it on the right.
-          layoutStyle={{
+          layoutStyle={SHELL_V6 ? ({ width: '100%', height: '100%' } as const) : {
             width: embedded
               ? chatCollapsed
                 ? 'calc(100vw - var(--viewer-sidebar-width, 0px))'
@@ -1681,9 +1558,9 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
             },
           }}
           actions={(props) => {
-            annotatorApiRef.current = { getAnnotations: props.getAnnotations }
+            annotatorApiRef.current = { getAnnotations: props.getAnnotations, exportToPdf: props.exportToPdf }
             return (
-              <Toolbar
+              <ViewerToolbar
                 {...props}
                 onRunPipeline={runWorkflow}
                 onRunHarness={handleRunHarness}
@@ -1701,7 +1578,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
                 nodes={chatNodes}
                 onJumpToNode={jumpToNode}
                 // Viewer width minus the search/comment icons on the header's left.
-                maxWidth={`calc(${chatCollapsed ? '100vw' : `100vw - ${CHAT_WIDTH_PX}px`} - var(--viewer-sidebar-width, 0px) - ${TOOLBAR_LEADING_PX}px)`}
+                maxWidth={SHELL_V6 ? undefined : `calc(${chatCollapsed ? '100vw' : `100vw - ${CHAT_WIDTH_PX}px`} - var(--viewer-sidebar-width, 0px) - ${TOOLBAR_LEADING_PX}px)`}
               />
             )
           }}
@@ -1724,6 +1601,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
             Nodes
           </button>
         </div>
+      </div>
       </div>
       {pipelineRun?.open && (
         <PipelineRunDialog run={pipelineRun} onClose={() => setPipelineRun((run) => run && { ...run, open: false })} />
@@ -1749,8 +1627,8 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
         entities={review?.entities ?? []}
         tab={sidebarTab}
         onTabChange={setSidebarTab}
-        collapsed={chatCollapsed}
-        onToggleCollapsed={() => setChatCollapsed((c) => !c)}
+        collapsed={isWide ? chatCollapsed : !drawerOpen}
+        onToggleCollapsed={() => (isWide ? setChatCollapsed((c) => !c) : setDrawerOpen((o) => !o))}
         messages={messages}
         isSending={isBusy}
         status={checkingRun ? 'Checking whether this file already has a run…' : opening ? 'Opening this drawing…' : loadingTrace ? 'Loading…' : null}
@@ -1778,11 +1656,12 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
         onFocus={handleFocusEntities}
         nodeFilter={nodeFilter}
       />
+      {drawerShown && <div className="chat-scrim" onPointerDown={() => setDrawerOpen(false)} />}
       {recsOpen && studyId && (
         <RecommendationsModal
           studyId={studyId}
           nodes={reviewedNodes}
-          rightOffset={chatCollapsed ? 0 : CHAT_WIDTH_PX}
+          rightOffset={dockW}
           onClose={() => setRecsOpen(false)}
           onShow={(node, recommendationId) => {
             setRecsOpen(false)
@@ -1797,7 +1676,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
           key={`${studyId}|${worksheetNodeId(worksheetNode)}`}
           node={worksheetNode}
           studyId={studyId}
-          rightOffset={chatCollapsed ? 0 : CHAT_WIDTH_PX}
+          rightOffset={dockW}
           onClose={() => {
             setWorksheetNode(null)
             setWorksheetFocus(null)
@@ -1812,7 +1691,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
           onDeleteFailed={(message) => {
             if (studyId && studyIdRef.current === studyId) setWorksheetDeleteError(message)
           }}
-          escapeEnabled={active && !packageOpen && !botsOpen && !plant3dOpen && !nodes3dOpen && !recsOpen && !pipelineRun?.open}
+          escapeEnabled={active && !drawerShown && !packageOpen && !botsOpen && !plant3dOpen && !nodes3dOpen && !recsOpen && !pipelineRun?.open}
           refreshKey={worksheetVersion}
           generate={worksheetGeneration.stateOf(worksheetNodeId(worksheetNode))}
           onGenerate={() => void worksheetGeneration.start(worksheetNodeId(worksheetNode), worksheetNode.nodeUuid)}
@@ -1843,7 +1722,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
         fileName={fileName}
         open={plant3dOpen && !!studyId}
         studyId={studyId}
-        rightOffset={chatCollapsed ? 0 : CHAT_WIDTH_PX}
+        rightOffset={dockW}
         onClose={closePlant3d}
         onBusyChange={setPlant3dBusy}
       />
@@ -1854,7 +1733,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
             jobId={studyId}
             fileName={fileName}
             nodes={allNodes}
-            rightOffset={chatCollapsed ? 0 : CHAT_WIDTH_PX}
+            rightOffset={dockW}
             onClose={closeNodes3d}
           />
         </Suspense>
@@ -1863,7 +1742,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
         <StudyPackage
           studyId={studyId}
           fileName={fileName}
-          rightOffset={chatCollapsed ? 0 : CHAT_WIDTH_PX}
+          rightOffset={dockW}
           onClose={() => setPackageOpen(false)}
           onChanged={setStudyPackage}
         />
@@ -1871,7 +1750,7 @@ export default function App({ embedded = false, active = true }: { embedded?: bo
       {BOTS_ENABLED && botsOpen && (
         <BotsPanel
           studyId={studyId}
-          rightOffset={chatCollapsed ? 0 : CHAT_WIDTH_PX}
+          rightOffset={dockW}
           onClose={() => setBotsOpen(false)}
           onNodesChanged={handleBotNodesChanged}
         />

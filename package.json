@@ -15,9 +15,11 @@
     "e2e:ui": "playwright test -c e2e/ui/ui.config.ts"
   },
   "dependencies": {
+    "@cantoo/pdf-lib": "^2.11.1",
     "@fontsource/ibm-plex-mono": "^5.3.2",
     "@fontsource/ibm-plex-sans": "^5.3.1",
     "@fontsource/inter": "^5.3.0",
+    "@fontsource/poppins": "^5.3.1",
     "inklayer-react": "^1.2.3",
     "konva": "^9.3.22",
     "material-symbols": "^0.48.1",
