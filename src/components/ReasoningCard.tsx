@@ -2,7 +2,7 @@ import { useState, useSyncExternalStore } from 'react'
 import { buildTimeline, plural, zoomKey, type ReasoningItem, type ZoomItem } from '../lib/reasoningTimeline'
 import { formatElapsed } from '../lib/drawingFocus'
 import { getActiveZoom, subscribeZoom, type ZoomRegion } from '../lib/viewportZoom'
-import Icon from './Icon'
+import { Accordion, Button, Chip, Icon } from '../design'
 
 export interface ReasoningRun {
   /** Empty until the stream's `started` event. */
@@ -38,10 +38,10 @@ function ZoomChips({ runId, zooms, activeId, onZoom }: { runId: string; zooms: Z
   return (
     <div className="reasoning-chips">
       {shown.map((z) => (
-        <button key={z.id} type="button" className="reasoning-chip" aria-pressed={activeId === zoomKey(runId, z.id)} onClick={() => onZoom({ ...z, id: zoomKey(runId, z.id) })}>{z.label}</button>
+        <Chip key={z.id} className="reasoning-chip" pressed={activeId === zoomKey(runId, z.id)} data-tip={`${z.region ?? z.label}||Zoom the drawing to where the assistant looked. Tap again to go back.`} onClick={() => onZoom({ ...z, id: zoomKey(runId, z.id) })}>{z.label}</Chip>
       ))}
       {zooms.length > MAX_CHIPS && (
-        <button type="button" className="reasoning-morechips" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `+${hidden} more`}</button>
+        <Chip more className="reasoning-morechips" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `+${hidden} more`}</Chip>
       )}
     </div>
   )
@@ -53,14 +53,16 @@ const RunCost = ({ elapsedS = 0, costUsd = 0 }: { elapsedS?: number; costUsd?: n
 )
 
 /** One card per harness run: the agent's steps and zoom points in order, folded once the run has ended. */
-export default function ReasoningCard({ run, isAdmin, onStop, onZoom }: {
+export default function ReasoningCard({ run, isAdmin, onStop, onZoom, defaultOpen }: {
   run: ReasoningRun
+  /** Starts open or closed; by default open while running. (The review page uses it.) */
+  defaultOpen?: boolean
   isAdmin: boolean
   onStop: (runId: string) => void
   onZoom: (zoom: ZoomRegion) => void
 }) {
   const running = run.status === 'running'
-  const [open, setOpen] = useState(running)
+  const [open, setOpen] = useState(defaultOpen ?? running)
   const [wasRunning, setWasRunning] = useState(running)
   if (wasRunning !== running) { // the run ended: fold the card
     setWasRunning(running)
@@ -73,41 +75,36 @@ export default function ReasoningCard({ run, isAdmin, onStop, onZoom }: {
   const latest = steps[steps.length - 1]?.heading
   const state = { running: 'Working', done: 'Done', stopped: 'Stopped', failed: 'Stopped' }[run.status]
 
+  const tile = running ? <span className="reasoning-dots"><i /><i /><i /></span>
+    : run.status === 'done' ? undefined
+    : <svg className="sp-i" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none" /></svg>
+
   return (
     <section className={`reasoning reasoning-${run.status}`} aria-label="Reasoning">
-      <button type="button" className="reasoning-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="reasoning-icon" aria-hidden="true">
-          {running ? <span className="reasoning-dots"><i /><i /><i /></span>
-            : run.status === 'done' ? <Icon name="check" />
-            : <svg className="ds-icon" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1" /></svg>}
-        </span>
-        <span className="reasoning-title">
-          <b>Reasoning</b>
-          <small>{`${state} · ${plural(steps.length, 'step')} · ${plural(zooms, 'zoom point')}`}</small>
-        </span>
-        <Icon name="arrow" className="reasoning-chev" />
-      </button>
-      <ol className="reasoning-timeline" aria-live="polite" hidden={!open}>
-        {rows.map((row) => row.kind === 'step' ? (
-          <li key={row.key} className={`reasoning-step${row.depth ? ' reasoning-nested' : ''}`}>
-            <span className="reasoning-n">{row.n}</span>
-            <span className="reasoning-body">
-              <span>{row.heading}</span>
-              {row.text && <StepText text={row.text} />}
-            </span>
-          </li>
-        ) : (
-          <li key={row.key} className={`reasoning-zoomgroup${row.depth ? ' reasoning-nested' : ''}`}>
-            <span className="reasoning-zoomhead">{row.label}</span>
-            <ZoomChips runId={run.runId} zooms={row.zooms} activeId={activeZoom?.id} onZoom={onZoom} />
-          </li>
-        ))}
-      </ol>
+      <Accordion variant="card" open={open} onOpenChange={setOpen} title="Reasoning" sub={`${state} · ${plural(steps.length, 'step')} · ${plural(zooms, 'zoom point')}`}
+        icon={run.status === 'done' ? 'check' : undefined} iconNode={tile} tone={run.status === 'done' ? 'ok' : undefined}>
+        <ol className="reasoning-timeline" aria-live="polite">
+          {rows.map((row) => row.kind === 'step' ? (
+            <li key={row.key} className={`reasoning-step${row.depth ? ' reasoning-nested' : ''}`}>
+              <span className="reasoning-n">{row.n}</span>
+              <span className="reasoning-body">
+                <span>{row.heading}</span>
+                {row.text && <StepText text={row.text} />}
+              </span>
+            </li>
+          ) : (
+            <li key={row.key} className={`reasoning-zoomgroup${row.depth ? ' reasoning-nested' : ''}`}>
+              <span className="reasoning-zoomhead"><Icon name="search" />{row.label}</span>
+              <ZoomChips runId={run.runId} zooms={row.zooms} activeId={activeZoom?.id} onZoom={onZoom} />
+            </li>
+          ))}
+        </ol>
+      </Accordion>
       <div className="reasoning-foot">
         {running ? (
           <div className="reasoning-live">
             <span>{latest ?? 'Starting the harness run…'}</span>
-            {isAdmin && run.runId && <button type="button" className="ds-btn" onClick={() => onStop(run.runId)}>Stop</button>}
+            {isAdmin && run.runId && <Button size="sm" onClick={() => onStop(run.runId)}>Stop</Button>}
           </div>
         ) : run.status === 'done' ? (
           <>

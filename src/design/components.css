@@ -220,9 +220,17 @@
 @media (prefers-reduced-motion: reduce) { .ds-action-toast, .ds-action-toast.is-out { animation-duration: .01s; } }
 
 /* Stage: the drawing area, positioned so a dock can sit on it */
-.ds-stage { position: relative; }
+.ds-stage { position: relative; display: flex; flex-direction: column; background: var(--stage, var(--ds-page)); }
+/* The drawing fills what the node dock leaves; the floating cards (StageOverlay) are positioned inside it. */
+.ds-stage-draw { position: relative; flex: 1 1 0; min-height: 0; min-width: 0; }
 /* Radix's theme wrapper around the library is min-height 100vh, which pushed the stage a bar-height below the window (and the dock out of sight). */
 .ds-stage .radix-themes { min-height: 0; height: 100%; }
+/* The drawing surface (set by trackViewer): one finger pans, two pinch, so the browser must not scroll, bounce or zoom the page there (viewerGestures.ts does the work). */
+.ds-stage [data-sp-surface] { touch-action: none; overscroll-behavior: contain; -webkit-touch-callout: none; background: var(--stage, #EFF1F0); }
+.ds-stage [data-sp-surface]:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+/* Mouse drag-to-pan (viewerGestures.ts sets data-pan): grab where a press would pan, grabbing and no text selection while dragging. */
+.ds-stage [data-sp-surface][data-pan], .ds-stage [data-sp-surface][data-pan] * { cursor: grab !important; }
+.ds-stage [data-sp-surface][data-pan='drag'], .ds-stage [data-sp-surface][data-pan='drag'] * { cursor: grabbing !important; user-select: none; }
 
 /* Shell layout (SHELL_V6): the viewer fills its parent; the docked chat (>=1100px) takes a right margin, below that it is an overlay drawer. Needs a parent with a definite height (Portal's .application-workspace). */
 .viewer-shell { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; min-width: 0; }
@@ -246,7 +254,7 @@
 
 /* Worksheet: replaces the drawing area (App sets data-view on the stage; the drawing stays mounted underneath, hidden) */
 .ds-stage[data-view='worksheet'] > :not(.ds-ws) { visibility: hidden; }
-body:has(.ds-ws) [data-focus-overlay] { display: none; }
+body:has(.ds-ws) [data-focus-overlay], body:has(.ds-ws) [data-region-box] { display: none; }
 .ds-ws { position: absolute; inset: 0; z-index: 15; display: flex; flex-direction: column; overflow: auto; overscroll-behavior: contain; background: var(--ds-panel); color: var(--ds-ink); font: 400 var(--ds-fs-body)/1.45 var(--ds-font); }
 .ds-ws *, .ds-ws *::before, .ds-ws *::after { box-sizing: border-box; }
 .ds-ws > * { flex-shrink: 0; }

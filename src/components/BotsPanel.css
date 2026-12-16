@@ -1,16 +1,16 @@
 .bots-backdrop {
-  --bots-bg: #ffffff;
-  --bots-border: #e2e2e6;
-  --bots-text: #1a1a1f;
-  --bots-muted: #75757e;
-  --bots-subtle: #f6f6f8;
-  --bots-accent: #5b5cf6;
-  --bots-accent-bg: #efefff;
-  --bots-ok: #11663a;
-  --bots-warn: #7a5600;
-  --bots-warn-bg: #fdf3d1;
-  --bots-error-bg: #fdecea;
-  --bots-error-text: #b42318;
+  --bots-bg: var(--card);
+  --bots-border: var(--line);
+  --bots-text: var(--ink);
+  --bots-muted: var(--mut);
+  --bots-subtle: var(--bg);
+  --bots-accent: var(--brand-btn);
+  --bots-accent-bg: var(--brand-t);
+  --bots-ok: var(--green);
+  --bots-warn: var(--amber);
+  --bots-warn-bg: var(--amber-t);
+  --bots-error-bg: var(--red-t);
+  --bots-error-text: var(--red);
 
   position: fixed;
   top: 0;
@@ -24,8 +24,9 @@
   padding: 16px;
 }
 
+/* UNUSED: light only; applies only under data-theme="dark", which nothing sets. */
 @media (prefers-color-scheme: dark) {
-  .bots-backdrop {
+  :root[data-theme='dark'] .bots-backdrop {
     --bots-bg: #17181d;
     --bots-border: #2b2c33;
     --bots-text: #f0f0f2;

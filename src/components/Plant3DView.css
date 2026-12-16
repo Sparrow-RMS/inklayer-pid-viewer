@@ -1,12 +1,12 @@
 .p3d-backdrop {
-  --p3d-bg: #ffffff;
-  --p3d-border: #e2e2e6;
-  --p3d-text: #1a1a1f;
-  --p3d-muted: #75757e;
-  --p3d-subtle: #f6f6f8;
-  --p3d-accent: #2563eb;
-  --p3d-error-bg: #fdecea;
-  --p3d-error-text: #b42318;
+  --p3d-bg: var(--card);
+  --p3d-border: var(--line);
+  --p3d-text: var(--ink);
+  --p3d-muted: var(--mut);
+  --p3d-subtle: var(--bg);
+  --p3d-accent: var(--brand-btn);
+  --p3d-error-bg: var(--red-t);
+  --p3d-error-text: var(--red);
 
   position: fixed;
   top: 0;
@@ -24,8 +24,9 @@
   display: none;
 }
 
+/* UNUSED: light only; applies only under data-theme="dark", which nothing sets. */
 @media (prefers-color-scheme: dark) {
-  .p3d-backdrop {
+  :root[data-theme='dark'] .p3d-backdrop {
     --p3d-bg: #17181d;
     --p3d-border: #2b2c33;
     --p3d-text: #f0f0f2;
@@ -190,7 +191,7 @@
 
 .p3d-thought {
   margin-bottom: 8px;
-  color: #8f97ab;
+  color: var(--run-muted);
 }
 
 .p3d-thought > span {
@@ -198,7 +199,7 @@
 }
 
 .p3d-thought-latest {
-  color: #f4f6fb;
+  color: var(--run-ink);
 }
 
 @keyframes p3d-rise {

@@ -22,6 +22,8 @@ function install(tip: HTMLElement) {
   let current: HTMLElement | null = null
   let showTimer: number | undefined, hideTimer: number | undefined, holdTimer: number | undefined
   let suppressClick = false, touch = false, holdX = 0, holdY = 0
+  let suppressTimer: number | undefined
+  let autoHide = false // set only by a touch hold, so a stale touch never auto-hides a keyboard-focus tip
 
   const hide = () => {
     clearTimeout(showTimer); clearTimeout(hideTimer)
@@ -45,7 +47,8 @@ function install(tip: HTMLElement) {
     tip.style.setProperty('--ax', Math.max(14, Math.min(w - 14, r.left + r.width / 2 - left)) + 'px')
     tip.dataset.side = above ? 'top' : 'bottom'
     void tip.offsetWidth; tip.classList.add('on'); el.setAttribute('aria-describedby', 'tip')
-    if (touch) hideTimer = window.setTimeout(hide, 4000)
+    if (autoHide) hideTimer = window.setTimeout(hide, 4000)
+    autoHide = false
   }
 
   const on = <K extends keyof DocumentEventMap>(type: K, fn: (e: DocumentEventMap[K]) => void, capture = false) => {
@@ -68,13 +71,15 @@ function install(tip: HTMLElement) {
     on('scroll', hide, true),
     on('pointerdown', (e) => {
       touch = e.pointerType !== 'mouse'
+      suppressClick = false; clearTimeout(suppressTimer) // a hold that no click followed must not swallow this tap
       if (!touch) { if (!isHelp()) hide(); return }
       const el = closestTip(e.target)
       if (!el) return hide()
       if (isHelp() && !isToggle(el)) return
       holdX = e.clientX; holdY = e.clientY; clearTimeout(holdTimer)
       holdTimer = window.setTimeout(() => {
-        show(el); suppressClick = true; window.setTimeout(() => { suppressClick = false }, 1200); navigator.vibrate?.(8)
+        autoHide = true; show(el); suppressClick = true
+        suppressTimer = window.setTimeout(() => { suppressClick = false }, 1200); navigator.vibrate?.(8)
       }, 400)
     }),
     on('pointermove', (e) => { if (holdTimer && Math.hypot(e.clientX - holdX, e.clientY - holdY) > 8) { clearTimeout(holdTimer); holdTimer = undefined } }),
@@ -85,7 +90,7 @@ function install(tip: HTMLElement) {
     on('click', (e) => {
       const el = closestTip(e.target)
       if (suppressClick) { e.preventDefault(); e.stopImmediatePropagation(); suppressClick = false; return }
-      if (isHelp() && el && !isToggle(el)) { e.preventDefault(); e.stopImmediatePropagation(); show(el) }
+      if (isHelp() && el && !isToggle(el)) { e.preventDefault(); e.stopImmediatePropagation(); autoHide = touch; show(el) }
     }, true),
   ]
   return () => { offs.forEach((off) => off()); hide(); clearTimeout(holdTimer) }

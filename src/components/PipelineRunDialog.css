@@ -1,11 +1,11 @@
 /* The 3D view's build panel reuses this look (header, progress, stages, log) and takes the tokens. */
 .run-theme {
-  --run-ink: #0b1020;
-  --run-muted: #6b7286;
-  --run-line: #e7e9f2;
-  --run-accent: #5b5cf6;
-  --run-teal: #12b5a3;
-  --run-danger: #e5484d;
+  --run-ink: var(--ink);
+  --run-muted: var(--mut);
+  --run-line: var(--line);
+  --run-accent: var(--brand-btn);
+  --run-teal: var(--node-4);
+  --run-danger: var(--red);
 }
 
 .run-symbol {
@@ -31,8 +31,8 @@
   place-items: center;
   border-radius: 12px;
   color: #fff;
-  background: linear-gradient(135deg, #6b6cff, var(--run-teal));
-  box-shadow: 0 8px 18px -8px rgba(91, 92, 246, 0.7);
+  background: linear-gradient(135deg, var(--brand), var(--run-teal));
+  box-shadow: 0 8px 18px -8px rgba(31, 154, 85, 0.7);
 }
 .run-status-icon.phase-running .run-symbol { animation: run-twinkle 1.6s ease-in-out infinite; }
 .run-status-icon.phase-done { background: linear-gradient(135deg, #22c55e, var(--run-teal)); }
@@ -54,7 +54,7 @@
 
 .run-progress { display: flex; align-items: center; gap: 12px; margin-top: 20px; }
 .run-progress-bar { position: relative; flex: 1; height: 6px; overflow: hidden; border-radius: 999px; background: #eef0f6; }
-.run-progress-bar span { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: linear-gradient(90deg, #6b6cff, var(--run-teal)); transition: width 0.6s ease; }
+.run-progress-bar span { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: linear-gradient(90deg, var(--brand), var(--run-teal)); transition: width 0.6s ease; }
 .run-progress-bar span.phase-running::after {
   position: absolute;
   inset: 0;
@@ -104,26 +104,26 @@
   padding: 12px 14px;
   overflow-y: auto;
   border-radius: 12px;
-  color: #c9cfdc;
-  background: #0b1020;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+  color: var(--run-ink);
+  background: #f6f8f7;
+  border: 1px solid var(--run-line);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   line-height: 1.7;
-  scrollbar-color: #2a3047 transparent;
+  scrollbar-color: #c3c7d4 transparent;
   scrollbar-width: thin;
 }
 .run-log-line { display: flex; gap: 8px; animation: run-line-in 0.25s ease-out; }
 .run-log-line > span:last-child { min-width: 0; overflow-wrap: anywhere; }
-.run-log-tag { flex: 0 0 auto; padding: 0 6px; border-radius: 4px; color: #c9d4ff; background: rgba(124, 156, 255, 0.18); font-size: 11px; font-weight: 600; }
-.kind-head { margin-top: 6px; color: #f4f6fb; }
+.run-log-tag { flex: 0 0 auto; padding: 0 6px; border-radius: 4px; color: #0f6b3a; background: rgba(31, 154, 85, 0.12); font-size: 11px; font-weight: 600; }
+.kind-head { margin-top: 6px; color: var(--run-ink); font-weight: 600; }
 .kind-head:first-child { margin-top: 0; }
-.kind-detail { padding-left: 14px; color: #8f97ab; }
-.kind-result { padding-left: 14px; color: #8ff0de; }
-.run-log-arrow { color: #5eead4; }
-.kind-error { padding-left: 14px; color: #ff9a9d; }
-.kind-thinking { align-items: center; gap: 4px; color: #a5b8ff; }
-.run-cursor { width: 7px; height: 13px; background: #a5b8ff; animation: run-blink 1s steps(2, start) infinite; }
+.kind-detail { padding-left: 14px; color: var(--run-muted); }
+.kind-result { padding-left: 14px; color: #0f6b3a; }
+.run-log-arrow { color: #1f9a55; }
+.kind-error { padding-left: 14px; color: var(--run-danger); }
+.kind-thinking { align-items: center; gap: 4px; color: var(--run-muted); }
+.run-cursor { width: 7px; height: 13px; background: var(--run-muted); animation: run-blink 1s steps(2, start) infinite; }
 
 @keyframes run-line-in { from { opacity: 0; transform: translateX(-4px); } }
 @keyframes run-spin { to { transform: rotate(360deg); } }

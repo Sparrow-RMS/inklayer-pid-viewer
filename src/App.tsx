@@ -10,7 +10,9 @@ import RecommendationsModal from './components/RecommendationsModal'
 import StudyPackage from './components/StudyPackage'
 import BotsPanel from './components/BotsPanel'
 import { installNodeHoverFade } from './lib/nodeHoverFade'
-import { BOTS_ENABLED, SHELL_V6 } from './lib/features'
+import { backdropClose } from './lib/backdropClose'
+import { BOTS_ENABLED, ENGINE_A11Y_PATCH, SHELL_V6 } from './lib/features'
+import { patchEngineButtonNames } from './lib/engineA11y'
 import Plant3DView from './components/Plant3DView'
 import UploadScreen from './components/UploadScreen'
 import ActionToast from './design/ActionToast'
@@ -19,7 +21,8 @@ import PipelineRunDialog, { type PipelineRun } from './components/PipelineRunDia
 // Three.js is only downloaded when the window is first opened.
 const PlantNodes3D = lazy(() => import('./components/PlantNodes3D'))
 import ViewerToolbar from './components/ViewerToolbar'
-import { ViewportZoomLabel } from './components/ViewportZoomLabel'
+import DrawingDock from './components/DrawingDock'
+import StageOverlay from './components/StageOverlay'
 import { getPackage, type StudyPackage as Package } from './lib/studyApi'
 import { getSummary, studyIdFor, worksheetNodeId } from './lib/hazopApi'
 import { useWorksheetGeneration } from './lib/useWorksheetGeneration'
@@ -33,7 +36,9 @@ import { describeTool, getChatHistory, sendChat } from './lib/chatApi'
 import { useRole } from './lib/role'
 import { agentFailure } from './lib/agentFailure'
 import { cancelHarnessRun, getHarnessRun, getHarnessTrace, matchJobs, runHarness } from './lib/harnessApi'
-import { clearZoom, getActiveZoom, onUserNavigate, subscribeZoom, toggleZoom, zoomToRegion, type ZoomRegion } from './lib/viewportZoom'
+import { clearZoom, getActiveZoom, isZoomed, onUserNavigate, subscribeZoom, toggleZoom, trackViewer, zoomToRegion, type ZoomRegion } from './lib/viewportZoom'
+import { installViewerGestures } from './lib/viewerGestures'
+import { nodeRegion } from './lib/nodeRegion'
 import { addReasoningItem, toReasoningItem, zoomKey, type ReasoningItem } from './lib/reasoningTimeline'
 import { addComment, confirmSavedAnswer, decideCard, estimate, getEntities, getReview, isSendableReviewItem, putAnswer, sendBatch, type AnswerScope, type Box, type ChangeLine, type Entity, type FocusItem, type NodeDrawingPreview, type ReviewState } from './lib/reviewApi'
 import { drawNodeRoutePreview, hideOriginalNodeRoutes } from './lib/drawNodeRoutePreview'
@@ -47,8 +52,8 @@ const TOOLBAR_LEADING_PX = 120
 // Docked chat width, at >=1100px. Must match --chat-w in ChatPanel.css. Only dialogs (rightOffset) read it in JS.
 const CHAT_WIDTH_PX = 340
 const WIDE_QUERY = '(min-width: 1100px)'
-// Main-column width classes for the toolbar (data-w on .ds-stage). 'l' all labels (the engine's own search/comment buttons take ~165px of the row, so they do not fit before ~900), 'ml' from 720 Run's label only, 'm' icons, 's' (under 520) adds the More menu.
-const stageClassFor = (w: number) => (w >= 900 ? 'l' : w >= 720 ? 'ml' : w >= 520 ? 'm' : 's')
+// Stage width class for the toolbar (data-w on .ds-stage): 's' (under 520) moves the actions into More. Labels are a container query in ViewerToolbar.css.
+const stageClassFor = (w: number) => (w >= 520 ? 'm' : 's')
 const NO_CREDITS = 'OpenAI has no credits left on this key. Add credits (platform.openai.com/settings/organization/billing), then run again; the harness run so far was paid for.'
 
 // "N3 Feed line"; pipeline labels already start with their number.
@@ -92,7 +97,8 @@ export default function App({ embedded = false, active = true, onFileName }: { e
   const annotatorReadyRef = useRef(false)
   const humanAnnotations = useRef<Annotation[]>([])
   const drawingStage = useRef<HTMLDivElement>(null)
-  const [drawingScale, setDrawingScale] = useState('auto')
+  const drawHost = useRef<HTMLDivElement>(null)
+  const [drawingScale, setDrawingScale] = useState('page-fit') // the readout is against the fitted sheet, so the drawing opens fitted (pdf.js's "auto" is wider than the sheet)
   const restoreDrawingScroll = useRef<{ left: number; top: number } | null>(null)
   const [annotatorKey, setAnnotatorKey] = useState(0)
   const annotatorApiRef = useRef<{ getAnnotations: () => Annotation[]; exportToPdf: (fileName?: string) => Promise<void> } | null>(null)
@@ -334,7 +340,7 @@ export default function App({ embedded = false, active = true, onFileName }: { e
   const toggleDrawingNodes = async () => {
     if (!annotatorReadyRef.current) return
     // The zoom's padding and scale are not the user's view: drop them before reading the scroll and scale to restore.
-    if (getActiveZoom()) await clearZoom({ animate: false })
+    if (isZoomed()) await clearZoom({ animate: false })
     if (!annotatorReadyRef.current) return // a second click got in while the zoom was being cleared
     const viewer = drawingStage.current?.querySelector<HTMLElement>('.pdfViewer')
     const scroller = viewer?.parentElement
@@ -485,6 +491,8 @@ export default function App({ embedded = false, active = true, onFileName }: { e
     return [...byNumber.values()].sort((a, b) => a.nodeNumber - b.nodeNumber)
   }, [messages])
   const jumpToNode = useCallback((nodeNumber: number) => {
+    const node = reviewedNodes.find((n) => n.nodeNumber === nodeNumber)
+    if (node) void zoomToRegion(nodeRegion(node)) // the Nodes menu shares the dock's active node
     setChatCollapsed(false)
     setDrawerOpen(true)
     setSidebarTab('chat') // the node cards live on the Chat tab
@@ -493,7 +501,7 @@ export default function App({ embedded = false, active = true, onFileName }: { e
       const cards = document.querySelectorAll(`[data-node-number="${nodeNumber}"]`)
       cards[cards.length - 1]?.scrollIntoView({ block: 'start', behavior: 'smooth' })
     }, 0)
-  }, [])
+  }, [reviewedNodes])
 
   const addAssistantText = useCallback((text: string, action?: { label: string; onClick: () => void }, display?: string) => {
     setMessages((prev) => [...prev, { id: makeMessageId(), role: 'assistant', kind: 'text', text, ...(action && { action }), ...(display && { display }) }])
@@ -782,6 +790,19 @@ export default function App({ embedded = false, active = true, onFileName }: { e
     followRef.current = false
     void toggleZoom({ id: zoom.id, label: zoom.label, page: zoom.page, bbox: zoom.bbox })
   }, [])
+  /** A node chip in the chat, a dock button or a box label: fly to the node, or back to the sheet when it is the one shown. */
+  const showNode = useCallback((node: ReviewedNode) => {
+    followRef.current = false
+    setMergeMenu(null)
+    void toggleZoom(nodeRegion(node))
+  }, [])
+  // The live zoom readout, the user's scrolls and the touch and key handlers (the drawing is rebuilt on every node change: attach again each time).
+  useEffect(() => installViewerGestures(), [])
+  useEffect(() => {
+    if (!annotatorReady) return
+    if (drawingScale === 'page-fit') void clearZoom({ animate: false }) // the opening view lands on exactly the fitted sheet the readout counts from
+    return trackViewer()
+  }, [annotatorReady, annotatorKey]) // eslint-disable-line react-hooks/exhaustive-deps -- drawingScale is only read at the moment the drawing is (re)built
 
   // The card of a recorded run, rebuilt from its trace; polled while it is still running.
   const followTrace = useCallback(async (runId: string, isCancelled: () => boolean, messageId = `reasoning-${runId}`) => {
@@ -1482,10 +1503,25 @@ export default function App({ embedded = false, active = true, onFileName }: { e
     ro.observe(el)
     return () => ro.disconnect()
   }, [pdfData])
+  useEffect(() => {
+    const el = drawingStage.current
+    return ENGINE_A11Y_PATCH && el ? patchEngineButtonNames(el) : undefined
+  }, [pdfData])
   const drawerShown = !isWide && drawerOpen
+  // Closing the drawer (Esc, scrim, collapse) hands focus back to the edge tab.
+  const drawerWasShown = useRef(false)
+  useEffect(() => {
+    if (drawerWasShown.current && !drawerShown) document.querySelector<HTMLElement>('.chat-edge-tab')?.focus()
+    drawerWasShown.current = drawerShown
+  }, [drawerShown])
   useEffect(() => {
     if (!drawerShown) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setDrawerOpen(false)
+    // Esc belongs to whatever is open on top (a dialog or menu); only then does the drawer close.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return
+      e.preventDefault()
+      setDrawerOpen(false)
+    }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [drawerShown])
@@ -1520,6 +1556,7 @@ export default function App({ embedded = false, active = true, onFileName }: { e
           onAnnotationSelected fires in the same interaction. */}
       <div className="viewer-shell" data-chat-docked={dockW ? '' : undefined}>
       <div ref={drawingStage} className="ds-stage" data-w={stageClass} onPointerDownCapture={(e) => (lastClickPos.current = { x: e.clientX, y: e.clientY })}>
+        <div ref={drawHost} className="ds-stage-draw">
         <PdfAnnotator
           // Bumped whenever a node is proposed/accepted/rejected/undone:
           // PdfAnnotator only reads initialAnnotations at mount, so any change
@@ -1577,6 +1614,9 @@ export default function App({ embedded = false, active = true, onFileName }: { e
                 onShowProgress={pipelineRun ? () => setPipelineRun((run) => run && { ...run, open: true }) : undefined}
                 nodes={chatNodes}
                 onJumpToNode={jumpToNode}
+                onOpenChat={(isWide ? chatCollapsed : !drawerOpen) ? () => (isWide ? setChatCollapsed(false) : setDrawerOpen(true)) : undefined}
+                is3dOpen={plant3dOpen || nodes3dOpen}
+                on2d={() => { setPlant3dOpen(false); setNodes3dOpen(false) }}
                 // Viewer width minus the search/comment icons on the header's left.
                 maxWidth={SHELL_V6 ? undefined : `calc(${chatCollapsed ? '100vw' : `100vw - ${CHAT_WIDTH_PX}px`} - var(--viewer-sidebar-width, 0px) - ${TOOLBAR_LEADING_PX}px)`}
               />
@@ -1595,12 +1635,9 @@ export default function App({ embedded = false, active = true, onFileName }: { e
           onAnnotationDeleted={(id) => console.log('[pid-viewer] annotation deleted', id)}
           onAnnotationSelected={handleAnnotationClicked}
         />
-        <ViewportZoomLabel />
-        <div className="ds-dock" role="toolbar" aria-label="Drawing tools">
-          <button type="button" className="ds-btn" aria-pressed={nodesVisible} disabled={!annotatorReady} onClick={toggleDrawingNodes}>
-            Nodes
-          </button>
+        <StageOverlay host={drawHost} ready={annotatorReady ? annotatorKey : -1} nodes={reviewedNodes} />
         </div>
+        <DrawingDock nodes={reviewedNodes} onShowNode={showNode} marksOn={nodesVisible} marksDisabled={!annotatorReady} onToggleMarks={toggleDrawingNodes} />
       </div>
       </div>
       {pipelineRun?.open && (
@@ -1636,6 +1673,7 @@ export default function App({ embedded = false, active = true, onFileName }: { e
         onSendMessage={handleSend}
         onStopRun={stopRun}
         onZoomPoint={handleZoomPoint}
+        onShowNode={showNode}
         onNodeStatusChange={handleNodeStatusChange}
         onOpenWorksheet={openWorksheet}
         worksheetCounts={worksheetCounts}
@@ -1656,7 +1694,7 @@ export default function App({ embedded = false, active = true, onFileName }: { e
         onFocus={handleFocusEntities}
         nodeFilter={nodeFilter}
       />
-      {drawerShown && <div className="chat-scrim" onPointerDown={() => setDrawerOpen(false)} />}
+      {drawerShown && <div className="chat-scrim" {...backdropClose(() => setDrawerOpen(false))} />}
       {recsOpen && studyId && (
         <RecommendationsModal
           studyId={studyId}

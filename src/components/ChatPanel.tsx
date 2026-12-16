@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { pickNodeColor } from '../lib/annotationFromNode'
 import type { ZoomRegion } from '../lib/viewportZoom'
+import { nodeNumberOf } from '../lib/nodeRegion'
+import { useViewSnapshot } from '../lib/useViewSnapshot'
 import { worksheetNodeId } from '../lib/hazopApi'
 import { DENIED, useRole } from '../lib/role'
 import Spinner from '../design/Spinner'
-import Icon from './Icon'
+import { Accordion, Button, Composer, EmptyState, Icon, IconButton, NodeChip, Pill } from '../design'
+import ValidationReport from './ValidationReport'
 import ReasoningCard, { type ReasoningRun } from './ReasoningCard'
 import { tip } from '../design/tooltipCopy'
 import './ChatPanel.css'
@@ -167,6 +170,8 @@ export interface ChatPanelProps {
   /** A zoom point chip was clicked. */
   onZoomPoint: (zoom: ZoomRegion) => void
   onNodeStatusChange: (messageId: string, nodeIndex: number, node: ReviewedNode, status: NodeStatus) => void
+  /** The node chip on a node card was pressed: show that node on the drawing. Without it the chip is plain text (the drawing work wires it). */
+  onShowNode?: (node: ReviewedNode) => void
   collapsed: boolean
   /** Open questions + pending changes, shown on the edge tab while the chat is closed. */
   badge?: number
@@ -216,8 +221,7 @@ function HazopSheet({ h }: { h: HazopDetails }) {
   if (h.unverified.length) rows.push(['UNVERIFIED', list(h.unverified)])
 
   return (
-    <details className="hazop-sheet">
-      <summary>HAZOP node sheet</summary>
+    <Accordion className="hazop-sheet" title="HAZOP node sheet">
       <dl>
         {rows.map(([k, v]) => (
           <div key={k} className="hazop-sheet-row">
@@ -263,7 +267,7 @@ function HazopSheet({ h }: { h: HazopDetails }) {
           </ul>
         </>
       )}
-    </details>
+    </Accordion>
   )
 }
 
@@ -271,6 +275,7 @@ function NodeCard({
   node,
   onStatusChange,
   onOpenWorksheet,
+  onShowNode,
   canReview,
   worksheetCount,
   needsReview,
@@ -278,23 +283,25 @@ function NodeCard({
   node: ReviewedNode
   onStatusChange: (status: NodeStatus) => void
   onOpenWorksheet: () => void
+  /** Makes the node chip a button that shows the node on the drawing. */
+  onShowNode?: () => void
   canReview: boolean
   worksheetCount: number
   needsReview: number
 }) {
+  const shown = nodeNumberOf(useViewSnapshot().active?.id) === node.nodeNumber // the node the drawing is zoomed to
   return (
-    <div className={`node-card node-card-${node.status}`} data-node-number={node.nodeNumber}>
+    <article className={`node-card sp-card sp-card--chat node-card-${node.status}`} data-node-number={node.nodeNumber} aria-label={`Node ${node.nodeNumber}: ${node.label}`}>
       <div className="node-card-header">
-        <span className="ds-node-chip" style={{ '--c': pickNodeColor(node.colorIndex) } as CSSProperties}>N{node.nodeNumber}</span>
-        <span className="node-card-label">{node.label}</span>
+        <NodeChip color={pickNodeColor(node.colorIndex)} pressed={shown} onClick={onShowNode} aria-label={`Show node ${node.nodeNumber} on the drawing`} data-tip={onShowNode ? tip('node.zoom') : undefined}>N{node.nodeNumber}</NodeChip>
+        <b className="node-card-label">{node.label}</b>
         <span className="node-card-page">page {node.pageIndex + 1}</span>
-        {node.status !== 'pending' && (
-          <span className={`ds-pill ds-pill--${node.status}`}>
-            <Icon name={node.status === 'accepted' ? 'check' : 'x'} />
-            {node.status === 'accepted' ? 'Accepted' : 'Rejected'}
-          </span>
-        )}
       </div>
+      {node.status !== 'pending' && (
+        <div className="node-card-state">
+          <Pill tone={node.status === 'accepted' ? 'ok' : 'bad'} icon={node.status === 'accepted' ? 'check' : 'x'}>{node.status === 'accepted' ? 'Accepted' : 'Rejected'}</Pill>
+        </div>
+      )}
       {node.shapeType === 'hazop' && node.hazop && (node.hazop.revisedScope || node.hazop.typicalOf) && (
         <div className="node-card-badges">
           {node.hazop.revisedScope && <span className="node-badge node-badge-revised">New / modified scope</span>}
@@ -321,21 +328,23 @@ function NodeCard({
       </div>
       {node.shapeType === 'hazop' && node.hazop && <HazopSheet h={node.hazop} />}
       <div className="node-card-actions">
-        {node.status !== 'accepted' && <button onClick={() => onStatusChange('accepted')} disabled={!canReview} data-tip={canReview ? tip('node.accept') : DENIED}>Accept</button>}
-        {node.status !== 'rejected' && <button onClick={() => onStatusChange('rejected')} disabled={!canReview} data-tip={canReview ? tip('node.reject') : DENIED}>Reject</button>}
-        {node.status !== 'pending' && <button onClick={() => onStatusChange('pending')} disabled={!canReview} data-tip={canReview ? tip('node.undo') : DENIED}>Undo</button>}
+        {node.status !== 'accepted' && <Button variant="acc" icon="check" onClick={() => onStatusChange('accepted')} disabled={!canReview} tip={canReview ? tip('node.accept') : DENIED}>Accept</Button>}
+        {node.status !== 'rejected' && <Button icon="x" onClick={() => onStatusChange('rejected')} disabled={!canReview} tip={canReview ? tip('node.reject') : DENIED}>Reject</Button>}
+        {node.status !== 'pending' && <Button variant="flat" onClick={() => onStatusChange('pending')} disabled={!canReview} tip={canReview ? tip('node.undo') : DENIED}>Undo</Button>}
         {node.status !== 'rejected' && (
-          <button
+          <Button
             className="node-card-worksheet"
             onClick={onOpenWorksheet}
+            tip={tip('node.worksheet')}
             aria-label={`HAZOP worksheet${worksheetCount ? ` (${worksheetCount})` : ''}${needsReview > 0 ? `, ${needsReview} need${needsReview === 1 ? 's' : ''} review` : ''}`}
           >
             HAZOP worksheet{worksheetCount ? ` (${worksheetCount})` : ''}
             {needsReview > 0 && <span className="node-badge node-badge-review">{needsReview} need{needsReview === 1 ? 's' : ''} review</span>}
-          </button>
+            <Icon name="chev-r" />
+          </Button>
         )}
       </div>
-    </div>
+    </article>
   )
 }
 
@@ -347,6 +356,7 @@ export default function ChatPanel({
   onStopRun,
   onZoomPoint,
   onNodeStatusChange,
+  onShowNode,
   collapsed,
   badge = 0,
   onToggleCollapsed,
@@ -360,7 +370,6 @@ export default function ChatPanel({
   const { isAdmin } = useRole()
   const [draft, setDraft] = useState('')
   const listRef = useRef<HTMLDivElement>(null)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   // Follow new messages only while the reader is at the bottom, so an opened heading can be read during a live run.
   const atBottom = useRef(true)
@@ -373,10 +382,11 @@ export default function ChatPanel({
     }
     atBottom.current = true // a list that has just appeared is scrolled to the bottom
     el.addEventListener('scroll', track, { passive: true })
-    el.addEventListener('toggle', track, true) // a heading opened or closed (toggle doesn't bubble: capture)
+    const afterClick = () => requestAnimationFrame(track) // an accordion opened or closed: measure once it has re-rendered
+    el.addEventListener('click', afterClick)
     return () => {
       el.removeEventListener('scroll', track)
-      el.removeEventListener('toggle', track, true)
+      el.removeEventListener('click', afterClick)
     }
   }, [chatHidden, collapsed])
   useEffect(() => {
@@ -388,12 +398,7 @@ export default function ChatPanel({
   }, [messages, isSending, chatHidden])
 
   if (collapsed) {
-    return (
-      <button className="chat-edge-tab" onClick={onToggleCollapsed} data-tip={tip('chat.open')} aria-label="Open chat">
-        <span>Chat</span>
-        {badge > 0 && <em aria-label={`${badge} to review`}>{badge}</em>}
-      </button>
-    )
+    return <IconButton round icon="comment" className="chat-edge-tab" label={badge > 0 ? `Open chat, ${badge} to review` : 'Open chat'} tip={tip('chat.open')} badge={badge > 0 ? badge : undefined} onClick={onToggleCollapsed} />
   }
 
   const submit = () => {
@@ -406,18 +411,16 @@ export default function ChatPanel({
   return (
     <aside className="chat-panel ds-sidebar" aria-label="Sidebar">
       <div className="chat-panel-header">
-        {tabs ?? <span>Assistant</span>}
-        <button className="chat-panel-icon-btn" onClick={onToggleCollapsed} data-tip={tip('chat.collapse')} aria-label="Collapse chat">
-          ›
-        </button>
+        {tabs ?? <span className="chat-panel-title">Assistant</span>}
+        <IconButton icon="panel" label="Collapse chat" tip={tip('chat.collapse')} onClick={onToggleCollapsed} />
       </div>
 
       {children}
-      {!chatHidden && <div className="chat-panel-messages" ref={listRef}>
+      {!chatHidden && <div className="chat-panel-messages" ref={listRef} role="tabpanel" id="rail-panel-chat" aria-labelledby="rail-tab-chat">
         {messages.length === 0 && (
-          <div className="chat-panel-empty">
+          <EmptyState icon="comment" title="No messages yet">
             Run the HAZOP pipeline to get this drawing's nodes, then ask about them here: merge, rename or inspect nodes.
-          </div>
+          </EmptyState>
         )}
         {messages.map((m) => {
           if (m.kind === 'nodes') {
@@ -429,6 +432,7 @@ export default function ChatPanel({
                     node={node}
                     onStatusChange={(status) => onNodeStatusChange(m.id, i, node, status)}
                     onOpenWorksheet={() => onOpenWorksheet(node)}
+                    onShowNode={onShowNode && (() => onShowNode(node))}
                     canReview={isAdmin}
                     worksheetCount={worksheetCounts[worksheetNodeId(node)] ?? 0}
                     needsReview={worksheetFlagged[worksheetNodeId(node)] ?? 0}
@@ -438,38 +442,43 @@ export default function ChatPanel({
             )
           }
           if (m.kind === 'reasoning') return <ReasoningCard key={m.id} run={m} isAdmin={isAdmin} onStop={onStopRun} onZoom={onZoomPoint} />
+          const isTip = m.role === 'assistant' && !m.tone && !m.display && m.text.startsWith('Tip: ')
+          const report = m.role === 'assistant' && m.text.startsWith('Pipeline finished.\n') ? <ValidationReport text={m.text} /> : null
           return (
-            <div key={m.id} role={m.tone === 'error' ? 'alert' : undefined} className={`chat-bubble chat-bubble-${m.role}${m.tone === 'error' ? ' chat-bubble-error' : ''}${m.display ? ' chat-bubble-folded' : ''}`}>
+            <div key={m.id} role={m.tone === 'error' ? 'alert' : undefined} className={`chat-bubble chat-bubble-${m.role}${m.tone === 'error' ? ' chat-bubble-error' : ''}${m.display ? ' chat-bubble-folded' : ''}${isTip ? ' chat-bubble-tip' : ''}${report ? ' chat-bubble-report' : ''}`}>
               {m.display ? (
-                <details>
-                  <summary>{m.display}</summary>
+                <Accordion title={m.display} sub="Row context for the assistant">
                   <pre>{m.text}</pre>
-                </details>
+                </Accordion>
               ) : m.tone === 'error' ? (
                 <>
                   <Icon name="warn" />
                   <span>{m.text}</span>
                 </>
+              ) : isTip ? (
+                <>
+                  <Icon name="bulb" />
+                  <span>{m.text}</span>
+                </>
               ) : (
-                m.text
+                report ?? m.text
               )}
               {m.detail && (
-                <details className="chat-error-detail">
-                  <summary>Details</summary>
+                <Accordion className="chat-error-detail" title="Details">
                   <pre>{m.detail}</pre>
-                </details>
+                </Accordion>
               )}
               {m.action && (
-                <button type="button" className="ds-btn" onClick={m.action.onClick} disabled={!isAdmin || isSending} data-tip={isAdmin ? undefined : DENIED}>
+                <Button size="sm" onClick={m.action.onClick} disabled={!isAdmin || isSending} tip={isAdmin ? undefined : DENIED}>
                   {m.action.label}
-                </button>
+                </Button>
               )}
             </div>
           )
         })}
         {status && <Spinner label={status} />}
         {isSending && !status && (
-          <div className="chat-bubble chat-bubble-assistant chat-bubble-typing">
+          <div className="chat-bubble chat-bubble-assistant chat-bubble-typing" role="status" aria-label="The assistant is typing">
             <span />
             <span />
             <span />
@@ -478,26 +487,8 @@ export default function ChatPanel({
       </div>}
 
       {!chatHidden && !isAdmin && <div className="chat-panel-readonly ds-callout" role="note">Read-only: only admins can chat with the assistant or accept and reject nodes.</div>}
-      {!chatHidden && <div className="chat-panel-input-row ds-field">
-        <textarea
-          ref={textareaRef}
-          value={draft}
-          disabled={!isAdmin}
-          data-tip={isAdmin ? undefined : DENIED}
-          aria-label="Message the assistant"
-          placeholder="Message the assistant…"
-          rows={1}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault()
-              submit()
-            }
-          }}
-        />
-        <button className="ds-btn ds-btn--primary" onClick={submit} disabled={!draft.trim() || isSending || !isAdmin} data-tip={isAdmin ? tip('chat.send') : DENIED} aria-label="Send message">
-          ↑
-        </button>
+      {!chatHidden && <div className="sp-comp chat-panel-composer" data-tip={isAdmin ? undefined : DENIED}>
+        <Composer value={draft} onChange={setDraft} onSend={submit} label="Message the assistant" placeholder="Message the assistant…" sendLabel="Send message" sendTip={tip('chat.send')} disabled={!isAdmin} sendDisabled={isSending} />
       </div>}
     </aside>
   )

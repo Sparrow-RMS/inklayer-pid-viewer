@@ -3,18 +3,19 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 8px;
-  font-family: "IBM Plex Sans", "Source Sans 3", "Segoe UI", sans-serif;
+  padding: 4px 0;
+  container: tbar / inline-size;
+  font-family: var(--font-ui);
 }
 .viewer-toolbar > * { flex: 0 0 auto; }
 .viewer-toolbar-spacer { flex: 1 1 auto !important; }
 
-.viewer-toolbar button {
+/* Top-level controls are the shared sp-btn pills (34px, 44px on touch, see ui.css). Only the buttons inside menus are styled here. */
+.viewer-toolbar-menu-list button, .viewer-toolbar .ds-popover button {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 44px;
-  min-width: 44px;
+  min-height: 44px;
   padding: 0 12px;
   justify-content: center;
   border: 1px solid var(--ds-hairline);
@@ -27,30 +28,30 @@
   cursor: pointer;
   transition: background-color 0.12s, border-color 0.12s;
 }
-.viewer-toolbar button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--ds-ink) 20%, var(--ds-hairline)); background: var(--ds-neutral-f); }
-.viewer-toolbar button:focus-visible { outline: 2px solid var(--ds-accent); outline-offset: 2px; }
-.viewer-toolbar button:disabled { color: var(--ds-disabled); background: var(--ds-paper); cursor: not-allowed; }
-.viewer-toolbar button.icon { width: 44px; padding: 0; }
-.viewer-toolbar svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.viewer-toolbar-menu-list button:hover:not(:disabled), .viewer-toolbar .ds-popover button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--ds-ink) 20%, var(--ds-hairline)); background: var(--ds-neutral-f); }
+.viewer-toolbar button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.viewer-toolbar-menu-list button:disabled, .viewer-toolbar .ds-popover button:disabled { color: var(--ds-disabled); background: var(--ds-paper); cursor: not-allowed; }
+.viewer-toolbar .sp-i { width: 16px; height: 16px; }
+.viewer-toolbar svg:not(.sp-i) { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 
-.viewer-toolbar button.primary { border-color: var(--ds-accent); color: var(--ds-on-accent); background: var(--ds-accent); font-weight: 600; }
-.viewer-toolbar button.primary:hover:not(:disabled) { border-color: var(--ds-accent-hover); background: var(--ds-accent-hover); }
-.viewer-toolbar button.primary:disabled { border-color: var(--ds-hairline); color: var(--ds-disabled); background: var(--ds-paper); }
+/* 2D | 3D (v5 .seg): a pressed segment is a white chip on a grey track. */
+.tb-seg { display: inline-flex; gap: 2px; padding: 2px; background: var(--seg); border-radius: 7px; }
+.tb-seg button { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 11px; border: 0; border-radius: 5px; background: none; color: var(--mut); font: 500 12.5px var(--font-ui); cursor: pointer; }
+.tb-seg button[aria-pressed='true'] { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(15, 42, 67, .15); }
+.tb-seg button::after { content: ''; position: absolute; inset: -8px 0; } /* 44px hit area */
 
 .viewer-toolbar-pill {
   padding: 2px 8px;
   border-radius: 999px;
   color: var(--ds-neutral-t);
   background: var(--ds-neutral-f);
-  font: 500 12px/1.4 "IBM Plex Mono", Consolas, monospace;
+  font: 500 12px/1.4 var(--mono);
 }
 .viewer-toolbar-pill.warn { color: var(--ds-pending-t); background: var(--ds-pending-f); }
 
 .viewer-toolbar-menu { position: relative; }
-/* Run and its options arrow, joined. */
+/* Run and its options arrow, joined (the shared SplitButton). */
 .viewer-toolbar-split { display: flex; }
-.viewer-toolbar-split > button:first-child:not(:only-of-type) { padding-right: 8px; border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.viewer-toolbar-split > button.icon { width: 44px; border-top-left-radius: 0; border-bottom-left-radius: 0; border-left-color: color-mix(in srgb, var(--ds-on-accent) 35%, transparent); }
 .viewer-toolbar-menu-list {
   position: fixed; /* top / right set from the button's position; escapes the row's scroll clip */
   z-index: 100;
@@ -64,6 +65,7 @@
   box-shadow: 0 4px 12px rgba(31, 29, 26, 0.12);
 }
 .viewer-toolbar-menu-list button { width: 100%; height: auto; min-height: 44px; border: 0; justify-content: flex-start; text-align: left; }
+.viewer-toolbar-menu-list .ds-popover button { width: 100%; }
 .viewer-toolbar-menu-list span:not([class]) { display: flex; flex-direction: column; gap: 2px; }
 .viewer-toolbar-menu-list small { color: var(--ds-muted); font-size: 12px; font-weight: 400; line-height: 1.3; }
 
@@ -87,18 +89,21 @@
   border-radius: 999px;
   color: var(--ds-ink);
   background: color-mix(in srgb, var(--chip) 22%, var(--ds-surface));
-  font: 500 12px/1.4 "IBM Plex Mono", Consolas, monospace;
+  font: 500 12px/1.4 var(--mono);
   text-align: center;
 }
 
-/* Labels by the room the stage has (data-w from App's ResizeObserver, see stageClassFor), not by the screen: icons first, labels from 720, "More" under 520. */
+/* Labels by the room the toolbar has (container query on the toolbar itself, which shares its row with the engine's own ~170px of sidebar/search/comment buttons), not by the screen:
+   icons first, then Run's label, then every label; under 620px only Nodes, Run and "More" are left (the rest are in the More menu). */
 .viewer-toolbar-label { display: none; }
-.ds-stage[data-w='l'] .viewer-toolbar-label, .ds-stage[data-w='ml'] .tb-run-label { display: inline; }
-.ds-stage:not([data-w='l']) .viewer-toolbar { padding: 4px 0; }
-.ds-stage[data-w='s'] .viewer-toolbar { gap: 4px; }
 .tb-more { display: none; }
-.ds-stage[data-w='s'] .tb-hide-s, .ds-stage[data-w='s'] .viewer-toolbar-spacer, .ds-stage[data-w='s'] .tb-nodes-caret { display: none; }
-.ds-stage[data-w='s'] .tb-more { display: block; }
+@container tbar (min-width: 780px) { .tb-run-label { display: inline; } }
+@container tbar (min-width: 1180px) { .viewer-toolbar-label { display: inline; } }
+@container tbar (max-width: 619px) {
+  .tb-hide-s, .viewer-toolbar-spacer, .tb-nodes-caret { display: none !important; }
+  .tb-more { display: block; }
+}
+.ds-stage[data-w='s'] .viewer-toolbar { gap: 4px; }
 
 /* The engine's header row (hashed class names, matched by substring): the toolbar takes all the room right of the engine's own controls.
    If a selector stops matching after an inklayer-react upgrade the toolbar falls back to its natural width. */
@@ -107,3 +112,7 @@
 .ds-stage [class*='_viewerHeader-title-actions_'] { flex: 1 1 0; min-width: 0; }
 .ds-stage [class*='_viewerHeader-title-actions_'] > .rt-Flex { width: 100%; }
 .ds-stage .viewer-toolbar { flex: 1 1 auto; min-width: 0; }
+
+/* The engine's own small buttons (24-42px): an invisible 44px hit area, the look is the engine's. */
+.ds-stage .rt-BaseButton { position: relative; }
+.ds-stage .rt-BaseButton::after { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }

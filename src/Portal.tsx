@@ -3,6 +3,7 @@ import { Navigate, Outlet, Route, Routes, useLocation, useNavigate, useSearchPar
 import PidViewer from './App'
 import OperatorConsole from './Operator'
 import InviteForm from './components/InviteForm'
+import Popover from './components/Popover'
 import Symbol from './components/Symbol'
 import SparrowLockup, { AboutDialog } from './components/SparrowLockup'
 import Spinner from './design/Spinner'
@@ -337,11 +338,14 @@ function DashboardFrame({ children, fileName, memberCount, user, section, onSect
       <span className="nav-icon"><Symbol>{item.icon}</Symbol></span><span className="nav-label">{item.label}</span>{item.hint && <span className="nav-hint">{item.hint}</span>}
     </button>
 
-  // The overlay closes on a route change and on Esc (focus goes back to the menu button).
+  // The overlay closes on a route change, Esc, a tap outside or a rail item; focus goes back to the menu button each time.
   useEffect(closeNav, [location.pathname, closeNav])
+  const navWasOpen = useRef(false)
   useEffect(() => {
+    if (navWasOpen.current && !navOpen) menuButton.current?.focus()
+    navWasOpen.current = navOpen
     if (!navOpen) return
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { setNavOpen(false); menuButton.current?.focus() } }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setNavOpen(false) }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [navOpen])
@@ -376,9 +380,16 @@ function DashboardFrame({ children, fileName, memberCount, user, section, onSect
           <span>Open a P&amp;ID and let the agent divide it into HAZOP nodes, then see them on a 3D model of your shop floor.</span>
           <button onClick={() => onSectionChange('Application')} type="button">Open viewer<Symbol>arrow_forward</Symbol></button>
         </div>}
-        <nav aria-label="Help" className="sidebar-nav sidebar-foot">{railItem({ id: 'help', icon: 'help', label: 'Help', tipId: 'rail.help', onClick: () => setAboutOpen(true) })}</nav>
+        <nav aria-label="Help" className="sidebar-nav sidebar-foot">
+          <Popover fixed label="Help and tour" trigger={({ open, toggle, ref }) =>
+            <button aria-expanded={open} aria-haspopup="menu" aria-label="Help and tour" data-tip={iconOnly ? tip('rail.help') : undefined} onClick={toggle} ref={ref} type="button">
+              <span className="nav-icon"><Symbol>help</Symbol></span><span className="nav-label">Help and tour</span>
+            </button>}>
+            <button onClick={() => { closeNav(); setAboutOpen(true) }} role="menuitem" type="button">About Sparrow RMS</button>
+          </Popover>
+        </nav>
       </aside>
-      {navOpen && <div className="nav-scrim" onPointerDown={closeNav} />}
+      {navOpen && <div className="nav-scrim" {...backdropClose(closeNav)} />}
       <div className="dashboard-main">{children}</div>
     </div>
     {aboutOpen && <AboutDialog onClose={() => setAboutOpen(false)} />}

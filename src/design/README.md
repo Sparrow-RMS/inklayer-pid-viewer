@@ -3,7 +3,8 @@
 Warm paper, ink text, one accent. Dense, calm, built for process engineers doing repeated review work.
 Dials: DENSITY high · MOTION near zero (120ms colour change only) · VARIANCE low.
 
-- **Tokens:** `tokens.css` (light, dark, type, space). The viewer starts with `<html data-theme="light">`. Design-system QA can set `data-theme="dark"` explicitly.
+- **Tokens:** `tokens.css` is the single source (Sparrow v5 green: brand, ink, status, node colours, radii, shadows, control heights, type). The older `--ds-*`, `--bots-*`, `--p3d-*`, `--p3n-*`, `--run-*` and Portal shell variables point at it. Light only: `<html data-theme="light">`; the dark blocks are kept but unused.
+- **Shared v5 pieces (pre-complete):** `ui.css` + `index.ts` export `Button` `SplitButton` `IconButton` `Chip` `NodeChip` `Pill` `NeedChip` `Card` `EmptyState` `Tabs` `Accordion` `Composer` `Icon` (classes `sp-*`). Review page: `npm run dev`, open `/dev-components.html` (dev only, not in the build). Fonts: Poppins, Inter, JetBrains Mono.
 - **Components:** `components.css`, every class prefixed `ds-`.
 - **Icons:** `icons.svg` sprite (stroke, 16px).
 - **Living style guide:** `.lavish/design-system/index.html` (shows every component, light and dark). It holds copies of these CSS files: refresh them after a change.

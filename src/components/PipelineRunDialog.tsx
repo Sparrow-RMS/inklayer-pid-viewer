@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import Spinner from '../design/Spinner'
 import { backdropClose } from '../lib/backdropClose'
 import { summarize, type RunCounters, type RunEvent, type RunStage, type RunSummary, type StageStatus } from '../lib/runModel'
@@ -127,14 +127,31 @@ function LogLine({ e }: { e: RunEvent }) {
   )
 }
 
-// Shown over the viewer while a pipeline run is going: stages, counters, a map of the tiles read and the
-// activity log, all from the one event list. Closing minimises it; the run goes on.
-export default function PipelineRunDialog({ run, onClose }: { run: PipelineRun; onClose: () => void }) {
+export type RunMode = 'workflow' | 'harness'
+
+const isQueued = (run: PipelineRun) => run.phase === 'running' && run.queued !== undefined
+
+interface RunShellProps {
+  mode: RunMode
+  run: PipelineRun
+  onClose: () => void
+  /** One progress segment per stage. */
+  segments: { key: string; status: StageStatus }[]
+  percent: number
+  sub: string
+  message: string
+  /** Screen-reader text announced as the run moves. */
+  srText: string
+  children?: ReactNode
+}
+
+// The card's frame: header, progress bar, footer, and the minimise / modal-sheet behaviour. The body is a slot.
+function RunShell({ mode, run, onClose, segments, percent, sub, message, srText, children }: RunShellProps) {
   const [now, setNow] = useState(() => Date.now())
-  const [tab, setTab] = useState<LogTab>('activity')
-  const [copied, setCopied] = useState<'' | 'yes' | 'no'>('')
-  const logRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
+  // App passes a new inline onClose every render: the key listener reads the latest one without re-running the focus effect.
+  const onCloseRef = useRef(onClose)
+  useEffect(() => { onCloseRef.current = onClose })
 
   useEffect(() => {
     if (run.phase !== 'running') return
@@ -143,36 +160,62 @@ export default function PipelineRunDialog({ run, onClose }: { run: PipelineRun; 
   }, [run.phase])
 
   useEffect(() => {
+    closeRef.current?.focus()
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onCloseRef.current() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const elapsed = (run.finishedAt ?? now) - run.startedAt
+  const chip = run.phase === 'done' ? { cls: 'accepted', text: 'Done' } : run.phase === 'failed' ? { cls: 'rejected', text: 'Failed' } : { cls: 'pending', text: isQueued(run) ? 'Queued' : 'Running' }
+
+  return (
+    <div className="rc-backdrop" {...backdropClose(onClose)}>
+      <section aria-labelledby="rc-title" aria-modal="true" className="rc" data-mode={mode} role="dialog">
+        <header className="rc-h">
+          <div className="rc-h-copy">
+            <h2 id="rc-title">Analysing {run.fileName ?? 'your P&ID'}</h2>
+            <div className="rc-sub">{sub}</div>
+          </div>
+          <span className={`ds-pill ds-pill--${chip.cls}`}>{chip.text}</span>
+          <span className="rc-timer"><Icon name="schedule" />{duration(elapsed)}</span>
+          <button aria-label="Minimise" className="rc-x" onClick={onClose} ref={closeRef} type="button"><Icon name="close" /></button>
+        </header>
+
+        <div className="rc-prog">
+          <div className="rc-segs">
+            {segments.map((seg) => <i className={`rc-seg rc-seg-${seg.status}`} key={seg.key} />)}
+          </div>
+          <div className="rc-progmeta"><span>{percent}% complete</span></div>
+        </div>
+
+        <div className="rc-b">{children}</div>
+
+        <p aria-live="polite" className="ds-sr-only">{srText}</p>
+
+        <footer className="rc-f">
+          <span className="rc-msg">{message}</span>
+          {run.phase === 'done' && !run.followed
+            ? <button className="ds-btn ds-btn--primary rc-btn" onClick={onClose} type="button">Review nodes<Icon name="arrow_forward" /></button>
+            : run.phase !== 'running' && <button className="ds-btn rc-btn" onClick={onClose} type="button">Close</button>}
+        </footer>
+      </section>
+    </div>
+  )
+}
+
+type StageRow = { def: (typeof STAGES)[number]; s: RunSummary['stages'][number] }
+
+// The workflow run's body: stage list, counters, drawing map, tabs and Copy log, all from the one event list.
+function WorkflowBody({ run, summary, stages, queued, warningCount }: { run: PipelineRun; summary: RunSummary; stages: StageRow[]; queued: boolean; warningCount: number }) {
+  const [tab, setTab] = useState<LogTab>('activity')
+  const [copied, setCopied] = useState<'' | 'yes' | 'no'>('')
+  const logRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
     const log = logRef.current
     if (log) log.scrollTop = log.scrollHeight
   }, [run.events.length, tab])
-
-  useEffect(() => {
-    closeRef.current?.focus()
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
-
-  const summary = summarize(run.events, run.consolidating)
-  const queued = run.phase === 'running' && run.queued !== undefined
-  const stages = STAGES.map((def) => ({ def, s: summary.stages.find((x) => x.stage === def.key)! }))
-    .map(({ def, s }) => ({ def, s: s.status === 'active' && (queued || run.phase === 'failed') ? { ...s, status: queued ? 'pending' as const : 'failed' as const } : s }))
-    .filter(({ def }) => def.key !== 'consolidate' || run.consolidating || summary.stages.find((x) => x.stage === 'consolidate')?.status !== 'pending')
-  const doneCount = stages.filter(({ s }) => s.status === 'done').length
-  const percent = run.phase === 'done' ? 100 : Math.round((doneCount / stages.length) * 100)
-  const elapsed = (run.finishedAt ?? now) - run.startedAt
-  const chip = run.phase === 'done' ? { cls: 'accepted', text: 'Done' } : run.phase === 'failed' ? { cls: 'rejected', text: 'Failed' } : { cls: 'pending', text: queued ? 'Queued' : 'Running' }
-  const current = stages.findIndex(({ s }) => s.status === 'active')
-  const sub = run.phase === 'done' ? 'Your HAZOP nodes are ready'
-    : run.phase === 'failed' ? 'The pipeline stopped'
-      : queued ? 'Waiting for a free slot'
-        : `Stage ${Math.max(current, 0) + 1} of ${stages.length}: you can close this, the run continues`
-  const message = run.phase === 'done'
-    ? run.followed ? 'Open the drawing from Your analysed drawings.' : 'The nodes are painted on the drawing and listed in the assistant.'
-    : run.phase === 'failed' ? run.error ?? 'The run stopped.'
-      : queued ? `Queued: ${run.queued ? `${run.queued} of your organisation's run${run.queued === 1 ? '' : 's'} ahead` : 'waiting for a free slot'}. It starts on its own.`
-        : 'Runs in the background. A message in the Chat tab says when the nodes are ready.'
 
   const logText = () => run.events.map((e) => `${clock(e.time)} ${e.tag} ${e.text}`).join('\n')
   const copy = () => navigator.clipboard.writeText(logText()).then(() => setCopied('yes'), () => setCopied('no')).then(() => window.setTimeout(() => setCopied(''), 2500))
@@ -189,98 +232,100 @@ export default function PipelineRunDialog({ run, onClose }: { run: PipelineRun; 
   ]
 
   return (
-    <div className="rc-backdrop" {...backdropClose(onClose)}>
-      <section aria-labelledby="rc-title" aria-modal="true" className="rc" role="dialog">
-        <header className="rc-h">
-          <div className="rc-h-copy">
-            <h2 id="rc-title">Analysing {run.fileName ?? 'your P&ID'}</h2>
-            <div className="rc-sub">{sub}</div>
-          </div>
-          <span className={`ds-pill ds-pill--${chip.cls}`}>{chip.text}</span>
-          <span className="rc-timer"><Icon name="schedule" />{duration(elapsed)}</span>
-          <button aria-label="Minimise" className="rc-x" onClick={onClose} ref={closeRef} type="button"><Icon name="close" /></button>
-        </header>
-
-        <div className="rc-prog">
-          <div className="rc-segs">
-            {stages.map(({ def, s }) => <i className={`rc-seg rc-seg-${s.status}`} key={def.key} />)}
-          </div>
-          <div className="rc-progmeta"><span>{percent}% complete</span></div>
-        </div>
-
-        <div className="rc-b">
-          <div className="rc-left">
-            <DrawingMap summary={summary} />
-            <Counters summary={summary} />
-          </div>
-          <div className="rc-right">
-            <ol className="rc-stages">
-              {stages.map(({ def, s }) => (
-                <li className={`rc-stg rc-stg-${s.status}`} key={def.key}>
-                  <span className="rc-ic">
-                    {s.status === 'done' ? <Icon name="check" /> : s.status === 'failed' ? <Icon name="close" /> : s.status === 'active' ? <Spinner label={`${def.label}, in progress`} showLabel={false} size="md" /> : null}
+    <>
+      <div className="rc-left">
+        <DrawingMap summary={summary} />
+        <Counters summary={summary} />
+      </div>
+      <div className="rc-right">
+        <ol className="rc-stages">
+          {stages.map(({ def, s }) => (
+            <li className={`rc-stg rc-stg-${s.status}`} key={def.key}>
+              <span className="rc-ic">
+                {s.status === 'done' ? <Icon name="check" /> : s.status === 'failed' ? <Icon name="close" /> : s.status === 'active' ? <Spinner label={`${def.label}, in progress`} showLabel={false} size="md" /> : null}
+              </span>
+              <span className="rc-stg-copy">
+                <strong>{def.label}{s.status === 'done' && s.reused && <span className="rc-reused">reused</span>}</strong>
+                <small>{def.detail}</small>
+                {s.status !== 'pending' && (
+                  <span className="rc-tech">
+                    {def.counters.flatMap(([label, key]) => {
+                      const v = summary.counters[key]
+                      if (v === undefined || typeof v === 'boolean') return []
+                      const text = key === 'tilesRead' && summary.counters.tilesTotal ? `${v} of ${summary.counters.tilesTotal}` : String(v)
+                      return [<span className="rc-chip" key={key}>{label} {text}</span>]
+                    })}
                   </span>
-                  <span className="rc-stg-copy">
-                    <strong>{def.label}{s.status === 'done' && s.reused && <span className="rc-reused">reused</span>}</strong>
-                    <small>{def.detail}</small>
-                    {s.status !== 'pending' && (
-                      <span className="rc-tech">
-                        {def.counters.flatMap(([label, key]) => {
-                          const v = summary.counters[key]
-                          if (v === undefined || typeof v === 'boolean') return []
-                          const text = key === 'tilesRead' && summary.counters.tilesTotal ? `${v} of ${summary.counters.tilesTotal}` : String(v)
-                          return [<span className="rc-chip" key={key}>{label} {text}</span>]
-                        })}
-                      </span>
-                    )}
-                  </span>
-                  <span className="rc-dur">{!run.followed && s.durationMs !== undefined && s.status !== 'pending' ? duration(s.durationMs) : ''}</span>
-                </li>
-              ))}
-            </ol>
+                )}
+              </span>
+              <span className="rc-dur">{!run.followed && s.durationMs !== undefined && s.status !== 'pending' ? duration(s.durationMs) : ''}</span>
+            </li>
+          ))}
+        </ol>
 
-            <div className="rc-tabs" role="tablist">
-              {([['activity', 'Activity', run.events.length], ['warnings', 'Warnings', summary.warnings.length], ['details', 'Run details', undefined]] as const).map(([id, label, count]) => (
-                <button aria-selected={tab === id} className="rc-tab" key={id} onClick={() => setTab(id)} role="tab" type="button">
-                  {label}{count !== undefined && <span className="rc-count">{count}</span>}
-                </button>
-              ))}
-              <span className="rc-grow" />
-              <button className="ds-btn rc-btn" onClick={copy} type="button">{copied === 'yes' ? 'Copied' : copied === 'no' ? 'Copy failed' : 'Copy log'}</button>
-            </div>
-            <div className="rc-log" ref={logRef}>
-              {tab === 'activity' && (
-                <div aria-live="off" role="log" tabIndex={0} aria-label="Activity log">
-                  {run.events.length === 0
-                    ? <div className="rc-empty"><Spinner label={queued ? 'Waiting for a free slot…' : run.followed ? 'Waiting for the agent…' : 'Uploading the drawing and warming up the agent…'} /></div>
-                    : run.events.map((e, i) => <LogLine e={e} key={i} />)}
-                </div>
-              )}
-              {tab === 'warnings' && (
-                <div tabIndex={0} aria-label="Warnings">
-                  {summary.warnings.length === 0 ? <div className="rc-empty">No warnings so far.</div> : summary.warnings.map((e, i) => <LogLine e={e} key={i} />)}
-                </div>
-              )}
-              {tab === 'details' && (
-                <dl className="rc-kv">
-                  {details.filter(([, v]) => v).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
-                </dl>
-              )}
-            </div>
-          </div>
+        <div className="rc-tabs" role="tablist">
+          {([['activity', 'Activity', run.events.length], ['warnings', 'Warnings', warningCount], ['details', 'Run details', undefined]] as const).map(([id, label, count]) => (
+            <button aria-selected={tab === id} className="rc-tab" key={id} onClick={() => setTab(id)} role="tab" type="button">
+              {label}{count !== undefined && <span className="rc-count">{count}</span>}
+            </button>
+          ))}
+          <span className="rc-grow" />
+          <button className="ds-btn rc-btn" onClick={copy} type="button">{copied === 'yes' ? 'Copied' : copied === 'no' ? 'Copy failed' : 'Copy log'}</button>
         </div>
+        <div className="rc-log" ref={logRef}>
+          {tab === 'activity' && (
+            <div aria-live="off" role="log" tabIndex={0} aria-label="Activity log">
+              {run.events.length === 0
+                ? <div className="rc-empty"><Spinner label={queued ? 'Waiting for a free slot…' : run.followed ? 'Waiting for the agent…' : 'Uploading the drawing and warming up the agent…'} /></div>
+                : run.events.map((e, i) => <LogLine e={e} key={i} />)}
+            </div>
+          )}
+          {tab === 'warnings' && (
+            <div tabIndex={0} aria-label="Warnings">
+              {summary.counters.warnings !== undefined && <div className="rc-empty">Node-rule checks: {summary.counters.errors ?? 0} errors, {summary.counters.warnings} warnings. The chat lists them.</div>}
+              {summary.warnings.length === 0 && summary.counters.warnings === undefined ? <div className="rc-empty">No warnings so far.</div> : summary.warnings.map((e, i) => <LogLine e={e} key={i} />)}
+            </div>
+          )}
+          {tab === 'details' && (
+            <dl className="rc-kv">
+              {details.filter(([, v]) => v).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
+            </dl>
+          )}
+        </div>
+      </div>
+    </>
+  )
+}
 
-        <p aria-live="polite" className="ds-sr-only">
-          {queued ? 'Waiting for a free slot. ' : ''}{stages.map(({ def, s }) => `${def.label}: ${STATUS_WORD[s.status]}.`).join(' ')}
-        </p>
+// Shown over the viewer while a pipeline run is going. Closing minimises it; the run goes on.
+// mode="harness" is a typed placeholder: the same frame with an empty body.
+export default function PipelineRunDialog({ run, onClose, mode = 'workflow' }: { run: PipelineRun; onClose: () => void; mode?: RunMode }) {
+  const summary = summarize(run.events, run.consolidating)
+  // One "Warnings" number for the tile and the tab: the node-rule checks' count once the result has it (what the chat reports), the warning lines until then.
+  const warningCount = summary.counters.warnings ?? summary.warnings.length
+  const queued = isQueued(run)
+  const stages: StageRow[] = STAGES.map((def) => ({ def, s: summary.stages.find((x) => x.stage === def.key)! }))
+    .map(({ def, s }) => ({ def, s: s.status === 'active' && (queued || run.phase === 'failed') ? { ...s, status: queued ? 'pending' as const : 'failed' as const } : s }))
+    .filter(({ def }) => def.key !== 'consolidate' || run.consolidating || summary.stages.find((x) => x.stage === 'consolidate')?.status !== 'pending')
+  if (mode === 'harness') return <RunShell mode={mode} run={run} onClose={onClose} segments={[]} percent={0} sub="" message="" srText="" />
+  const doneCount = stages.filter(({ s }) => s.status === 'done').length
+  const percent = run.phase === 'done' ? 100 : Math.round((doneCount / stages.length) * 100)
+  const current = stages.findIndex(({ s }) => s.status === 'active')
+  const sub = run.phase === 'done' ? 'Your HAZOP nodes are ready'
+    : run.phase === 'failed' ? 'The pipeline stopped'
+      : queued ? 'Waiting for a free slot'
+        : `Stage ${Math.max(current, 0) + 1} of ${stages.length}: you can close this, the run continues`
+  const message = run.phase === 'done'
+    ? run.followed ? 'Open the drawing from Your analysed drawings.' : 'The nodes are painted on the drawing and listed in the assistant.'
+    : run.phase === 'failed' ? run.error ?? 'The run stopped.'
+      : queued ? `Queued: ${run.queued ? `${run.queued} of your organisation's run${run.queued === 1 ? '' : 's'} ahead` : 'waiting for a free slot'}. It starts on its own.`
+        : 'Runs in the background. A message in the Chat tab says when the nodes are ready.'
+  const srText = `${queued ? 'Waiting for a free slot. ' : ''}${stages.map(({ def, s }) => `${def.label}: ${STATUS_WORD[s.status]}.`).join(' ')}`
 
-        <footer className="rc-f">
-          <span className="rc-msg">{message}</span>
-          {run.phase === 'done' && !run.followed
-            ? <button className="ds-btn ds-btn--primary rc-btn" onClick={onClose} type="button">Review nodes<Icon name="arrow_forward" /></button>
-            : run.phase !== 'running' && <button className="ds-btn rc-btn" onClick={onClose} type="button">Close</button>}
-        </footer>
-      </section>
-    </div>
+  return (
+    <RunShell mode={mode} run={run} onClose={onClose} percent={percent} sub={sub} message={message} srText={srText}
+      segments={stages.map(({ def, s }) => ({ key: def.key, status: s.status }))}>
+      <WorkflowBody run={run} summary={summary} stages={stages} queued={queued} warningCount={warningCount} />
+    </RunShell>
   )
 }

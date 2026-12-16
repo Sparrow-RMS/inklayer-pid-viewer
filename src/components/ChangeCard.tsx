@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import Icon from './Icon'
+import { Button, Icon } from '../design'
 import { cardPreview, type Card, type CardPreview, type Entity, type FocusDrawing, type FocusItem } from '../lib/reviewApi'
 import { changeLines, plainChanges } from '../lib/changeDiff'
 import { focusSequence, nextFocus } from '../lib/focusSequence'
@@ -57,7 +57,7 @@ export default function ChangeCard({ jobId, card, entities, cards, focusIds, onF
   const [focusedNode, setFocusedNode] = useState<string | null>(null)
   const headline = cardHeadline(card)
   if (card.change.type === 'no_change') {
-    return <article className="ds-card ds-card--quiet" data-card={card.id} tabIndex={-1} aria-label={headline}>
+    return <article className="sp-card sp-card--chat ds-card--quiet" data-card={card.id} tabIndex={-1} aria-label={headline}>
       <div className="ds-card-top"><p className="ds-headline">{headline}</p><CardPill card={card} /></div>
       <p className="ds-where">{cardReason(card)}</p>
     </article>
@@ -160,7 +160,7 @@ export default function ChangeCard({ jobId, card, entities, cards, focusIds, onF
   }
   const nameOf = (kind: 'entities' | 'nodes' | 'interlocks', id: string) => kind === 'nodes' ? `Node ${id}` : kind === 'interlocks' ? `Interlock ${id}` : `Item ${entities.find(e => e.id === id || e.agentId === id)?.tag ?? ''}`.trim()
   const changes = preview ? plainChanges(preview, nameOf) : []
-  return <article className={quiet ? 'ds-card ds-card--quiet' : 'ds-card'} data-card={card.id} tabIndex={-1} aria-label={nodeId ? `Changes for ${nodeId}` : headline}>
+  return <article className={quiet ? 'sp-card sp-card--chat ds-card--quiet' : 'sp-card sp-card--chat'} data-card={card.id} tabIndex={-1} aria-label={nodeId ? `Changes for ${nodeId}` : headline}>
     <div className="ds-card-top"><p className="ds-headline">{headline}</p><CardPill card={card} /></div>
     {where && <p className="ds-where">{where}</p>}
     {card.change.reason && <p className={quiet ? 'ds-where' : 'ds-why'}>{card.change.reason}</p>}
@@ -201,10 +201,10 @@ export default function ChangeCard({ jobId, card, entities, cards, focusIds, onF
     {decideError && <p className="ds-callout" role="alert"><Icon name="warn" />{decideError}</p>}
     <div className="ds-actions">
       {busy && <Spinner label="Saving…" />}
-      {canEditWorksheet && card.status === 'pending' && card.change.type !== 'unresolved' && <button type="button" className="ds-btn ds-btn--primary" disabled={busy || !open || !preview || !!error} data-tip={!preview ? tip('change.needPreview') : undefined} onClick={() => decide('accept')}>{nodeId ? `Accept ${nodeId}` : moving ? 'Accept move' : 'Accept'}</button>}
-      {canEditWorksheet && card.status === 'pending' && <button type="button" className="ds-btn" disabled={busy} onClick={() => decide('reject')}>{nodeId ? `Reject ${nodeId}` : moving ? 'Reject move' : 'Reject proposal'}</button>}
-      {canEditWorksheet && card.status === 'accepted' && <button type="button" className="ds-btn ds-btn--text" disabled={busy} onClick={() => decide('undo')}>{nodeId ? `Undo ${nodeId}` : moving ? 'Undo move' : 'Undo'}</button>}
-      <button type="button" className="ds-btn ds-btn--text" onClick={toggle} aria-expanded={open}>{open ? 'Hide from drawing' : 'Show on drawing'}</button>
+      {canEditWorksheet && card.status === 'pending' && card.change.type !== 'unresolved' && <Button variant="acc" icon="check" disabled={busy || !open || !preview || !!error} tip={!preview ? tip('change.needPreview') : undefined} onClick={() => decide('accept')}>{nodeId ? `Accept ${nodeId}` : moving ? 'Accept move' : 'Accept'}</Button>}
+      {canEditWorksheet && card.status === 'pending' && <Button icon="x" disabled={busy} onClick={() => decide('reject')}>{nodeId ? `Reject ${nodeId}` : moving ? 'Reject move' : 'Reject proposal'}</Button>}
+      {canEditWorksheet && card.status === 'accepted' && <Button variant="flat" disabled={busy} onClick={() => decide('undo')}>{nodeId ? `Undo ${nodeId}` : moving ? 'Undo move' : 'Undo'}</Button>}
+      <Button variant="flat" onClick={toggle} aria-expanded={open}>{open ? 'Hide from drawing' : 'Show on drawing'}</Button>
       {card.status === 'pending' && card.change.type !== 'unresolved' && <label className="ds-check"><input type="checkbox" checked={selected} onChange={e => onSelect(e.target.checked)} /> Check with others</label>}
     </div>
   </article>

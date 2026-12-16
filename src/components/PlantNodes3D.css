@@ -1,13 +1,13 @@
 .p3n-backdrop {
-  --p3n-bg: #ffffff;
-  --p3n-border: #e2e2e6;
-  --p3n-text: #1a1a1f;
-  --p3n-muted: #75757e;
-  --p3n-subtle: #f6f6f8;
-  --p3n-accent: #2563eb;
-  --p3n-info-bg: #fdf3d1;
-  --p3n-error-bg: #fdecea;
-  --p3n-error-text: #b42318;
+  --p3n-bg: var(--card);
+  --p3n-border: var(--line);
+  --p3n-text: var(--ink);
+  --p3n-muted: var(--mut);
+  --p3n-subtle: var(--bg);
+  --p3n-accent: var(--brand-btn);
+  --p3n-info-bg: var(--amber-t);
+  --p3n-error-bg: var(--red-t);
+  --p3n-error-text: var(--red);
 
   position: fixed;
   top: 0;
@@ -20,8 +20,9 @@
   padding: 16px;
 }
 
+/* UNUSED: light only; applies only under data-theme="dark", which nothing sets. */
 @media (prefers-color-scheme: dark) {
-  .p3n-backdrop {
+  :root[data-theme='dark'] .p3n-backdrop {
     --p3n-bg: #17181d;
     --p3n-border: #2b2c33;
     --p3n-text: #f0f0f2;

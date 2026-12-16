@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { cardHeadline, cardReason } from '../lib/cardText'
 import { useRole } from '../lib/role'
 import { isEditableReviewItem, isSendableReviewItem, MAX_TRIES, type AnswerScope, type Card, type Question, type ReviewItem } from '../lib/reviewApi'
-import Icon from './Icon'
+import { Accordion, Button, Icon } from '../design'
 import Pill from './Pill'
 import { CardPill } from './CardPill'
 import { ITEM_STATE, itemState } from './itemState'
@@ -23,8 +23,7 @@ function ReuseScope({ scope, saved, onSave }: {
   const [targetIds, setTargets] = useState(saved?.targetIds ?? [])
 
   return (
-    <details className="ds-more">
-      <summary>{saved ? 'Answer scope saved' : 'Make this answer available for reuse'}</summary>
+    <Accordion className="qrow-more" title={saved ? 'Answer scope saved' : 'Make this answer available for reuse'}>
       <div className="ds-field">
         <label>Source document and revision <input type="text" value={source} onChange={e => setSource(e.target.value)} /></label>
         <label>Operating mode <input type="text" value={mode} onChange={e => setMode(e.target.value)} /></label>
@@ -40,10 +39,10 @@ function ReuseScope({ scope, saved, onSave }: {
             </label>
           ))}
         </fieldset>
-        <button type="button" className="ds-btn" disabled={!source.trim() || !mode.trim() || !targetIds.length}
-          onClick={() => onSave({ source: source.trim(), mode: mode.trim(), targetIds })}>Confirm answer scope</button>
+        <Button disabled={!source.trim() || !mode.trim() || !targetIds.length}
+          onClick={() => onSave({ source: source.trim(), mode: mode.trim(), targetIds })}>Confirm answer scope</Button>
       </div>
-    </details>
+    </Accordion>
   )
 }
 
@@ -135,14 +134,9 @@ export default function QuestionRow({ item, question, cards, passRunning, droppe
   }
 
   return (
-    <section aria-label={`Question ${item.id}`}>
-      <details className="ds-disclosure" open={open} onToggle={(e) => onToggle(e.currentTarget.open)}>
-        <summary>
-          <Icon name="arrow" className="ds-chev" />
-          <span className="ds-tag">{item.id}</span>
-          <span className="ds-disclosure-title">{title}</span>
-          <Pill tone={state.tone} icon={state.icon}>{state.label}</Pill>
-        </summary>
+    <section className="sp-card sp-card--chat qrow" aria-label={`Question ${item.id}`}>
+      <Accordion open={open} onOpenChange={onToggle} headSlot={<Pill tone={state.tone} icon={state.icon}>{state.label}</Pill>}
+        title={<><span className="ds-tag">{item.id}</span><span className="ds-disclosure-title">{title}</span></>}>
         <div className="ds-thread">
           {(question?.effect || question?.whyItMatters || question?.assumedMeanwhile) && <div className="ds-turn">
             {question.effect && <p className="ds-body"><b>What it changes:</b> {question.effect}</p>}
@@ -170,7 +164,7 @@ export default function QuestionRow({ item, question, cards, passRunning, droppe
                 <div className="ds-field" style={{ width: '100%' }}>
                   <textarea aria-label="Suggested saved answer" value={suggestion.answer} rows={3} readOnly />
                 </div>
-                <button type="button" className="ds-btn" disabled={confirming} onClick={() => void confirmReuse()}>Use saved answer</button>
+                <Button disabled={confirming} onClick={() => void confirmReuse()}>Use saved answer</Button>
                 {confirming && <Spinner label="Saving…" />}
               </div>
             </div>
@@ -204,10 +198,10 @@ export default function QuestionRow({ item, question, cards, passRunning, droppe
                 />
               )}
               <div className="ds-savebar">
-                <button type="button" className="ds-btn ds-btn--primary" disabled={!canSave} onClick={save}>Save answer</button>
+                <Button variant="pri" disabled={!canSave} onClick={save}>Save answer</Button>
                 <span role="status">{status}</span>
                 {saveError && <p className="ds-callout" role="alert"><Icon name="warn" />Couldn't save the answer: {saveError}</p>}
-                {(submitted.answer.trim() !== '' || submitted.dontKnow) && <button type="button" className="ds-btn ds-btn--text" onClick={() => void clear()}>Clear response</button>}
+                {(submitted.answer.trim() !== '' || submitted.dontKnow) && <Button variant="flat" onClick={() => void clear()}>Clear response</Button>}
               </div>
             </div>
           )}
@@ -218,10 +212,10 @@ export default function QuestionRow({ item, question, cards, passRunning, droppe
           {item.reuseNeedsReview && <p className="ds-callout"><Icon name="warn" />The source answer or question scope changed. Review or replace this response before sending it.</p>}
           <p className="ds-meta">
             {tries}{!located && ' No location on the drawing.'}
-            {canEditWorksheet && item.status === 'locked' && <> <button type="button" className="ds-btn" onClick={() => onEditByHand(item.id)}>Edit by hand</button></>}
+            {canEditWorksheet && item.status === 'locked' && <> <Button size="sm" onClick={() => onEditByHand(item.id)}>Edit by hand</Button></>}
           </p>
         </div>
-      </details>
+      </Accordion>
     </section>
   )
 }

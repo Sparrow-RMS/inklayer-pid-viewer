@@ -33,7 +33,8 @@ const TAP_PX = 6
 const TAP_MS = 400
 
 function isDark() {
-  return typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-color-scheme: dark)').matches
+  // Light only: the OS preference no longer switches the scene (data-theme is always light).
+  return typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark'
 }
 
 const BASE_COLORS = {

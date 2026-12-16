@@ -3,7 +3,7 @@ import { plainCheck } from '../lib/cardText'
 import { previewSelection, type Card, type Entity, type FocusDrawing, type ReviewItem, type ReviewState } from '../lib/reviewApi'
 import Spinner from '../design/Spinner'
 import ChangeCard from './ChangeCard'
-import Icon from './Icon'
+import { Button, EmptyState, Icon } from '../design'
 import ManualChangeForm from './ManualChangeForm'
 
 /** Cards that share one answer and one node each are decided node by node, inside their question's group. */
@@ -84,7 +84,7 @@ export default function ChangesTab({ loading, jobId, review, entities, cards, ma
   }, [jumpTo])
 
   if (!review && loading) return <p className="ds-empty"><Spinner label="Loading changes…" /></p>
-  if (!review || !jobId) return <p className="ds-empty">Run the analysis to get proposed changes.</p>
+  if (!review || !jobId) return <EmptyState icon="sheet" title="No changes yet">Run the analysis to get proposed changes.</EmptyState>
   const groups = groupReviewCards(allCards)
   const n = (f: Filter) => cards.filter(c => f === 'all' || categoryOf(c) === f).length
   const visible = cards.filter(c => filter === 'all' || categoryOf(c) === filter)
@@ -105,16 +105,16 @@ export default function ChangesTab({ loading, jobId, review, entities, cards, ma
     <div ref={root}>
       {manual && <ManualChangeForm key={manual.id} jobId={jobId} item={manual} entities={entities} nodeIds={review.nodeIds} onDone={onCloseManual} />}
       {cards.length === 0 ? (
-        <p className="ds-empty">No changes yet. Send answers and the proposed changes appear here.</p>
+        <EmptyState icon="sheet" title="No pending changes">Send answers and the proposed changes appear here.</EmptyState>
       ) : (
         <>
           <p className="ds-summary"><b>{n('pend')} pending</b> · {n('acc')} accepted · {n('rej')} rejected · {n('nc')} no change</p>
           <div className="ds-seg" role="group" aria-label="Filter changes">
             {FILTERS.map(([key, label]) => <button type="button" key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label} <span className="ds-count">{n(key)}</span></button>)}
           </div>
-          {chosen.length > 1 && <div className="ds-actions"><button type="button" className="ds-btn" onClick={checkTogether}>Check {chosen.length} selected together</button></div>}
+          {chosen.length > 1 && <div className="ds-actions"><Button onClick={checkTogether}>Check {chosen.length} selected together</Button></div>}
           {chosen.length > 1 && check?.key === selectionKey && <div className="ds-callout"><Icon name="warn" /><div>{check.lines.map((line, i) => <p key={i}>{line}</p>)}</div></div>}
-          {visible.length === 0 && <p className="ds-empty">No changes in this filter.</p>}
+          {visible.length === 0 && <EmptyState icon="sheet" title="No changes in this filter.">Pick another filter to see the rest.</EmptyState>}
           {[...byItem].map(([itemId, itemCards]) => {
             const item = itemOf(itemId)
             return (

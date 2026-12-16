@@ -5,7 +5,7 @@ import { isSendableReviewItem, type Box, type Entity, type FocusDrawing, type Re
 import type { ZoomRegion } from '../lib/viewportZoom'
 import ChatPanel, { type ChatMessage, type NodeStatus, type ReviewedNode } from './ChatPanel'
 import ChangesTab from './ChangesTab'
-import Icon from './Icon'
+import { Button, Icon, Tabs } from '../design'
 import type { AnswerHandler, ReuseHandler } from './QuestionRow'
 import QuestionsTab from './QuestionsTab'
 import { tip } from '../design/tooltipCopy'
@@ -40,6 +40,8 @@ export interface ReviewSidebarProps {
   onStopRun: (runId: string) => void
   onZoomPoint: (zoom: ZoomRegion) => void
   onNodeStatusChange: (messageId: string, nodeIndex: number, node: ReviewedNode, status: NodeStatus) => void
+  /** Optional: makes a node card's chip show that node on the drawing. */
+  onShowNode?: (node: ReviewedNode) => void
   onOpenWorksheet: (node: ReviewedNode) => void
   worksheetCounts: Record<string, number>
   worksheetFlagged: Record<string, number>
@@ -65,8 +67,6 @@ export interface ReviewSidebarProps {
   onFocus: FocusDrawing
   nodeFilter: NodeFilter | null
 }
-
-const TABS: [SidebarTab, string][] = [['chat', 'Chat'], ['questions', 'Questions'], ['changes', 'Changes']]
 
 /** Bots' chat panel with the review's Questions and Changes tabs: the panel owns the container, this fills it. */
 export default function ReviewSidebar(props: ReviewSidebarProps) {
@@ -107,7 +107,7 @@ export default function ReviewSidebar(props: ReviewSidebarProps) {
   const openQuestion = (itemId: string) => {
     props.onTabChange('questions')
     setOpenId(itemId) // the row's own toggle event then focuses its items on the drawing
-    window.setTimeout(() => questionsRef.current?.querySelector<HTMLElement>(`section[aria-label="Question ${itemId}"] summary`)?.focus(), 0)
+    window.setTimeout(() => questionsRef.current?.querySelector<HTMLElement>(`section[aria-label="Question ${itemId}"] button.sp-acc-head`)?.focus(), 0)
   }
   const jumpToCard = (cardId: string) => {
     props.onTabChange('changes')
@@ -119,14 +119,8 @@ export default function ReviewSidebar(props: ReviewSidebarProps) {
   }
 
   const tabs = (
-    <div className="ds-tabs" role="tablist" aria-label="Sidebar tabs">
-      {TABS.map(([key, label]) => (
-        <button key={key} type="button" role="tab" id={`rail-tab-${key}`} aria-selected={tab === key} aria-controls={`rail-panel-${key}`} className="ds-tab" onClick={() => props.onTabChange(key)}>
-          {label}
-          {key !== 'chat' && <span className="ds-count">{key === 'questions' ? questionCount : cards.length}</span>}
-        </button>
-      ))}
-    </div>
+    <Tabs idBase="rail" label="Sidebar tabs" value={tab} onChange={(id) => props.onTabChange(id as SidebarTab)}
+      tabs={[{ id: 'chat', label: 'Chat' }, { id: 'questions', label: 'Questions', count: questionCount }, { id: 'changes', label: 'Changes', count: cards.length }]} />
   )
 
   return (
@@ -138,6 +132,7 @@ export default function ReviewSidebar(props: ReviewSidebarProps) {
       onStopRun={props.onStopRun}
       onZoomPoint={props.onZoomPoint}
       onNodeStatusChange={props.onNodeStatusChange}
+      onShowNode={props.onShowNode}
       collapsed={props.collapsed}
       badge={questionCount + cards.filter((c) => c.status === 'pending').length}
       onToggleCollapsed={props.onToggleCollapsed}
@@ -150,7 +145,7 @@ export default function ReviewSidebar(props: ReviewSidebarProps) {
       {nodeFilter && (
         <div className="ds-notice">
           <span>Showing questions and changes for {nodeFilter.label}</span>
-          <button type="button" className="ds-btn ds-btn--text" onClick={nodeFilter.onClear}>Show all</button>
+          <Button variant="flat" size="sm" onClick={nodeFilter.onClear}>Show all</Button>
         </div>
       )}
       {props.selecting && <SelectionPrompt selection={props.selection} onAddComment={props.onAddComment} onCancel={props.onCancelSelection} />}
@@ -158,15 +153,7 @@ export default function ReviewSidebar(props: ReviewSidebarProps) {
       <div ref={questionsRef} className="ds-panel ds-sidebar" role="tabpanel" id="rail-panel-questions" aria-labelledby="rail-tab-questions" hidden={tab !== 'questions'}>
         {review && canEditWorksheet && (
           <div className="ds-actions">
-            <button
-              type="button"
-              className="ds-btn"
-              aria-pressed={props.selecting}
-              data-tip={tip('sidebar.askSelection')}
-              onClick={props.onToggleSelecting}
-            >
-              <Icon name="rect" />Ask about selection
-            </button>
+            <Button icon="rect" aria-pressed={props.selecting} tip={tip('sidebar.askSelection')} onClick={props.onToggleSelecting}>Ask about selection</Button>
           </div>
         )}
         <QuestionsTab loading={props.reviewLoading} review={review} items={items} filtered={!!nodeFilter} openId={openId} onToggle={toggle}
@@ -180,15 +167,14 @@ export default function ReviewSidebar(props: ReviewSidebarProps) {
       {tab === 'questions' && review && review.openCount > 0 && (
         <div className="ds-bar" role="region" aria-label="Send answers">
           <span>{saved ? `${saved} saved answer${saved === 1 ? '' : 's'} will be sent.` : anySent ? 'Sent. Replies appear under each question.' : 'No saved answers to send.'}</span>
-          <button
-            type="button"
-            className="ds-btn ds-btn--primary"
+          <Button
+            variant="pri"
             disabled={saved === 0 || !isAdmin}
-            data-tip={isAdmin ? undefined : DENIED}
+            tip={isAdmin ? undefined : DENIED}
             onClick={() => { setSendError(''); setSending(true); props.onSendAnswers().catch(e => setSendError((e as Error).message)).finally(() => setSending(false)) }}
           >
             Send answers
-          </button>
+          </Button>
           {sending && <Spinner label="Sending…" />}
           {sendError && <p className="ds-callout" role="alert"><Icon name="warn" />Couldn't send the answers: {sendError}</p>}
         </div>

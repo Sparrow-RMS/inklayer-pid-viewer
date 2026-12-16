@@ -71,7 +71,7 @@ const cssVar = (name: string) => (typeof document === 'undefined' ? '' : getComp
 function addChip(group: Konva.Group, chip: { x: number; y: number; text: string }, color: string) {
   const label = new Konva.Label({ x: chip.x, y: chip.y, listening: false })
   label.add(new Konva.Tag({ fill: cssVar('--ds-surface') ?? 'white', stroke: color, strokeWidth: 2, cornerRadius: 4, strokeScaleEnabled: false }))
-  label.add(new Konva.Text({ text: chip.text, fontFamily: 'IBM Plex Mono, monospace', fontSize: 13, fontStyle: '500', fill: cssVar('--ds-ink') ?? 'black', padding: 4 }))
+  label.add(new Konva.Text({ text: chip.text, fontFamily: 'JetBrains Mono, monospace', fontSize: 13, fontStyle: '500', fill: cssVar('--ds-ink') ?? 'black', padding: 4 }))
   group.add(label)
 }
 
