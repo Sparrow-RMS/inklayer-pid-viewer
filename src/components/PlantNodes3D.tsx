@@ -4,6 +4,7 @@ import { pickNodeColor } from '../lib/annotationFromNode'
 import { getPlantScene, SceneNotReadyError, sizePlantScene, type PlantScene } from '../lib/plantSceneApi'
 import { DENIED, useRole } from '../lib/role'
 import { PlantSceneView, type PickedObject, type SceneNode } from '../lib/plantScene3d'
+import { tip } from '../design/tooltipCopy'
 import './PlantNodes3D.css'
 
 export interface PlantNodes3DProps {
@@ -186,12 +187,12 @@ export default function PlantNodes3D({ jobId, fileName, nodes, rightOffset, onCl
           <button
             className="p3n-button"
             disabled={!scene || sizing === 'running' || !isAdmin}
-            title={isAdmin ? undefined : DENIED}
+            data-tip={isAdmin ? undefined : DENIED}
             onClick={() => window.confirm('Have Sparrow size the equipment again? This replaces the current sizes.') && void resize(true)}
           >
             Re-size equipment
           </button>
-          <button className="p3n-close" onClick={onClose} aria-label="Close" title="Close (Esc)">
+          <button className="p3n-close" onClick={onClose} aria-label="Close" data-tip={tip('dialog.close')}>
             ×
           </button>
         </header>
@@ -200,7 +201,7 @@ export default function PlantNodes3D({ jobId, fileName, nodes, rightOffset, onCl
         {sizing === 'failed' && (
           <div className="p3n-banner p3n-banner-error">
             Couldn't size the equipment ({sizingError}). Showing default sizes.{' '}
-            <button className="p3n-link" onClick={() => void resize(false)} disabled={!isAdmin} title={isAdmin ? undefined : DENIED}>
+            <button className="p3n-link" onClick={() => void resize(false)} disabled={!isAdmin} data-tip={isAdmin ? undefined : DENIED}>
               Try again
             </button>
           </div>
@@ -233,6 +234,12 @@ export default function PlantNodes3D({ jobId, fileName, nodes, rightOffset, onCl
 
           <div className="p3n-stage">
             <div ref={canvasRef} className="p3n-canvas" />
+            <div className="p3n-view-buttons">
+              <button type="button" aria-label="Top view" onClick={() => viewRef.current?.topView()}>⬒</button>
+              <button type="button" aria-label="Reset view" onClick={() => viewRef.current?.resetView()}>⟲</button>
+              <button type="button" aria-label="Zoom in" onClick={() => viewRef.current?.zoomBy(0.8)}>+</button>
+              <button type="button" aria-label="Zoom out" onClick={() => viewRef.current?.zoomBy(1.25)}>−</button>
+            </div>
             {notReady && <div className="p3n-overlay">{notReady}</div>}
             {error && <div className="p3n-overlay p3n-error">{error}</div>}
             {!scene && !notReady && !error && <div className="p3n-overlay">Loading the plant…</div>}

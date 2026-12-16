@@ -216,6 +216,8 @@
 
 .p3n-canvas canvas {
   display: block;
+  /* Every touch on the canvas is the 3D view's: one finger rotates, two pinch and pan, the page never scrolls. */
+  touch-action: none;
 }
 
 .p3n-labels {
@@ -232,6 +234,48 @@
   color: #1a1a1f;
   font: 600 11px/1.4 system-ui, sans-serif;
   white-space: nowrap;
+}
+
+.p3n-hover {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: 260px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(26, 26, 31, 0.9);
+  color: #fff;
+  font: 600 12px/1.4 system-ui, sans-serif;
+  white-space: nowrap;
+  /* The label sits under the cursor: it must never take the press from the canvas. */
+  pointer-events: none;
+}
+
+.p3n-hover[hidden] {
+  display: none;
+}
+
+.p3n-view-buttons {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  display: flex;
+  gap: 8px;
+}
+
+.p3n-view-buttons button {
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--p3n-border);
+  border-radius: 10px;
+  background: var(--p3n-bg);
+  color: var(--p3n-text);
+  font: 600 18px/1 system-ui, sans-serif;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
 }
 
 .p3n-overlay {
