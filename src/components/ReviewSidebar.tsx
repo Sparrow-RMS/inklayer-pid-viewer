@@ -8,6 +8,7 @@ import ChangesTab from './ChangesTab'
 import Icon from './Icon'
 import type { AnswerHandler, ReuseHandler } from './QuestionRow'
 import QuestionsTab from './QuestionsTab'
+import { tip } from '../design/tooltipCopy'
 import SelectionPrompt from './SelectionPrompt'
 
 /** Set by the node menu's "Show its questions and changes": only items for that node are listed. */
@@ -160,7 +161,7 @@ export default function ReviewSidebar(props: ReviewSidebarProps) {
               type="button"
               className="ds-btn"
               aria-pressed={props.selecting}
-              title="Then draw a rectangle with the rectangle tool: the items it touches are attached to your question"
+              data-tip={tip('sidebar.askSelection')}
               onClick={props.onToggleSelecting}
             >
               <Icon name="rect" />Ask about selection
@@ -182,7 +183,7 @@ export default function ReviewSidebar(props: ReviewSidebarProps) {
             type="button"
             className="ds-btn ds-btn--primary"
             disabled={saved === 0 || !isAdmin}
-            title={isAdmin ? undefined : DENIED}
+            data-tip={isAdmin ? undefined : DENIED}
             onClick={() => { setSendError(''); setSending(true); props.onSendAnswers().catch(e => setSendError((e as Error).message)).finally(() => setSending(false)) }}
           >
             Send answers

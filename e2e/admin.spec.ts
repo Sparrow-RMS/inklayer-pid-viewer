@@ -8,7 +8,7 @@ test('admin: every control is enabled, worksheet is editable, team page has invi
   await page.getByRole('button', { name: /HAZOP worksheet/ }).click()
   await expect(page.getByRole('button', { name: 'Generate worksheet' })).toBeEnabled()
   await expect(page.getByRole('button', { name: 'Add deviation' })).toBeVisible()
-  await expect(page.getByTitle('Click to edit').first()).toBeVisible()
+  await expect(page.locator('.ws-text[role="button"]').first()).toBeVisible()
   await expect(page.getByRole('button', { name: 'Export Excel' })).toBeEnabled()
 
   await page.getByRole('button', { name: 'Back to drawing' }).click()

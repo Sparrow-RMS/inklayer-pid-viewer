@@ -152,7 +152,7 @@ def test_billing_adds_up_each_organisation_for_the_month(billing):
 def test_billing_exports_as_a_spreadsheet(billing):
     op, _, _ = billing
     r = client.get('/agent/operator/billing.csv', params={'month': '2026-11'}, headers=op)
-    assert r.status_code == 200 and 'inklayer-billing-2026-11.csv' in r.headers['content-disposition']
+    assert r.status_code == 200 and 'sparrow-billing-2026-11.csv' in r.headers['content-disposition']
     table = list(csv.DictReader(io.StringIO(r.text)))
     assert [(row['organisation'], row['cost (USD)'], row['3d-view (USD)']) for row in table][:2] == [('Acme', '0.2160', '0.2000'), ('Zenith', '0.0006', '0.0000')]
 

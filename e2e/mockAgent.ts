@@ -254,8 +254,8 @@ export async function checkAdminOnlyControls(page: Page, isAdmin: boolean) {
     if (isAdmin) await expect(locator).toBeEnabled()
     else {
       await expect(locator).toBeDisabled()
-      // The nearest title is what the browser shows on hover (Bots puts it on a fieldset around its forms).
-      expect(await locator.evaluate((el) => el.closest('[title]')?.getAttribute('title'))).toBe("Viewers/Members can't do this")
+      // The nearest data-tip is what the tooltip engine shows on hover (Bots puts it on a fieldset around its forms).
+      expect(await locator.evaluate((el) => el.closest('[data-tip]')?.getAttribute('data-tip'))).toBe("Viewers/Members can't do this")
     }
   }
 

@@ -350,7 +350,7 @@ def billing_csv(month: str | None = Query(None, pattern=r'^\d{4}-\d{2}$'), opera
                          t['tokens']['input'], t['tokens']['output'], t['tokens']['cacheRead'], t['tokens']['cacheWrite'],
                          f"{t['cost']:.4f}", t['unpricedCalls'],
                          *[f"{t['byFeature'].get(f, {}).get('cost', 0):.4f}" for f in usage.FEATURES]])
-    name = f"inklayer-billing-{report['month']}.csv"
+    name = f"sparrow-billing-{report['month']}.csv"
     return Response(out.getvalue(), media_type='text/csv', headers={'Content-Disposition': f'attachment; filename="{name}"'})
 
 

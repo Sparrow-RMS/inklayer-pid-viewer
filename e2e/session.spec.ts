@@ -54,3 +54,11 @@ test('signing out tells the agent to end the session, with the token it had', as
   expect(await stored(page)).toBeNull()
   expect(calls).toContain('POST /agent/auth/logout')
 })
+
+test('header shows the Sparrow lockup and the page title', async ({ page }) => {
+  await mockAgent(page, 'member')
+  await signIn(page)
+  await expect(page.locator('.sparrow-lockup')).toContainText('Sparrow RMS')
+  await expect(page.locator('.sparrow-lockup')).toContainText('P&ID Viewer')
+  await expect(page).toHaveTitle('P&ID Viewer · Sparrow RMS')
+})

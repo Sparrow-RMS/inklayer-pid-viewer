@@ -4,10 +4,13 @@ import PidViewer from './App'
 import OperatorConsole from './Operator'
 import InviteForm from './components/InviteForm'
 import Symbol from './components/Symbol'
+import SparrowLockup, { AboutDialog } from './components/SparrowLockup'
 import Spinner from './design/Spinner'
+import { tip } from './design/tooltipCopy'
 import { checkInvitation, listUsers, login, logout, refreshUser, removeUser, setUserRole, signup, storedSession, type AuthUser, type Role } from './lib/authApi'
 import { FORBIDDEN_EVENT } from './lib/agentClient'
 import { RoleContext, useRole } from './lib/role'
+import { backdropClose } from './lib/backdropClose'
 import './Portal.css'
 
 type Section = 'Team' | 'Application'
@@ -20,11 +23,8 @@ function initialsForName(name: string) {
   return name.split(/\s+/).filter(Boolean).map((part) => part[0]).join('').slice(0, 2).toUpperCase()
 }
 
-function Brand({ compact = false }: { compact?: boolean }) {
-  return <div className={`brand${compact ? ' brand-compact' : ''}`}>
-    <span className="brand-mark"><Symbol>account_tree</Symbol></span>
-    <span className="brand-copy"><strong>Inklayer</strong><small>P&amp;ID VIEWER V4.2</small></span>
-  </div>
+function Brand() {
+  return <SparrowLockup module="P&ID Viewer" />
 }
 
 /** The showcase panel on the left, with a page's own form on the right. */
@@ -41,7 +41,7 @@ function AuthShell({ children }: { children: ReactNode }) {
       <div className="login-showcase-copy">
         <p className="showcase-kicker">Process safety · HAZOP</p>
         <h2>HAZOP studies,<br /><span>drafted in hours.</span></h2>
-        <p>Drop in a P&amp;ID. Inklayer divides it into nodes, drafts every worksheet, turns the drawing into a 3D model of your shop floor and keeps your team reviewing in one place.</p>
+        <p>Drop in a P&amp;ID. Sparrow divides it into nodes, drafts every worksheet, turns the drawing into a 3D model of your shop floor and keeps your team reviewing in one place.</p>
       </div>
 
       <figure aria-hidden="true" className="showcase-preview">
@@ -197,7 +197,7 @@ function Avatar({ name, className = '' }: { name: string; className?: string }) 
 }
 
 function InviteDialog({ onClose }: { onClose: () => void }) {
-  return <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+  return <div className="dialog-backdrop" {...backdropClose(onClose)}>
     <section aria-labelledby="add-member-title" aria-modal="true" className="member-dialog" role="dialog">
       <header className="dialog-header">
         <span className="dialog-icon"><Symbol>person_add</Symbol></span>
@@ -311,15 +311,16 @@ function Dashboard({ user, onSignOut }: { user: AuthUser; onSignOut: () => void 
 }
 
 function DashboardFrame({ children, memberCount, user, section, onSectionChange, onSignOut, profileOpen, setProfileOpen }: { children: ReactNode; memberCount: string; user: AuthUser; section: Section; onSectionChange: (section: Section) => void; onSignOut: () => void; profileOpen: boolean; setProfileOpen: (open: boolean) => void }) {
+  const [aboutOpen, setAboutOpen] = useState(false)
   const navItems: { id: Section; icon: string; label: string; hint: string }[] = [
     { id: 'Team', icon: 'groups', label: 'Team', hint: memberCount },
     { id: 'Application', icon: 'schema', label: 'P&ID Viewer', hint: 'App' },
   ]
   return <div className="dashboard-shell">
     <header className="dashboard-header">
-      <div className="header-product"><Brand compact /><span className="header-divider" /><nav aria-label="Breadcrumb" className="breadcrumb"><span>Workspace</span><Symbol>chevron_right</Symbol>{section === 'Team' ? <strong>Team</strong> : <button className="breadcrumb-link" onClick={() => window.dispatchEvent(new Event('inklayer:new-file'))} title="Back to the upload page" type="button"><strong>P&amp;ID Viewer</strong></button>}</nav></div>
+      <div className="header-product"><Brand /><span className="header-divider" /><nav aria-label="Breadcrumb" className="breadcrumb"><span>Workspace</span><Symbol>chevron_right</Symbol>{section === 'Team' ? <strong>Team</strong> : <button className="breadcrumb-link" onClick={() => window.dispatchEvent(new Event('inklayer:new-file'))} data-tip={tip('shell.upload')} type="button"><strong>P&amp;ID Viewer</strong></button>}</nav></div>
       <div className="profile-wrap"><button aria-expanded={profileOpen} className="profile-button" onClick={() => setProfileOpen(!profileOpen)} type="button"><Avatar className="profile-avatar" name={user.name} /><span><strong>{user.name}</strong><small>{roleLabel(user.role)}{user.organisation ? ` · ${user.organisation.name}` : ''}</small></span><Symbol>expand_more</Symbol></button>
-        {profileOpen && <div className="profile-menu"><div className="profile-menu-head"><Avatar name={user.name} /><span><strong>{user.name}</strong><small>{user.email}</small>{user.organisation && <small>{user.organisation.name}</small>}</span></div><button onClick={() => { setProfileOpen(false); onSignOut() }} type="button"><Symbol>logout</Symbol>Sign out</button></div>}
+        {profileOpen && <div className="profile-menu"><div className="profile-menu-head"><Avatar name={user.name} /><span><strong>{user.name}</strong><small>{user.email}</small>{user.organisation && <small>{user.organisation.name}</small>}</span></div><button onClick={() => { setProfileOpen(false); setAboutOpen(true) }} type="button"><Symbol>info</Symbol>About Sparrow RMS</button><button onClick={() => { setProfileOpen(false); onSignOut() }} type="button"><Symbol>logout</Symbol>Sign out</button></div>}
       </div>
     </header>
     <div className="dashboard-body">
@@ -339,6 +340,7 @@ function DashboardFrame({ children, memberCount, user, section, onSectionChange,
       </aside>
       <div className="dashboard-main">{children}</div>
     </div>
+    {aboutOpen && <AboutDialog onClose={() => setAboutOpen(false)} />}
   </div>
 }
 

@@ -53,6 +53,8 @@
   color: var(--ds-muted);
   padding: 2px 6px;
   border-radius: 4px;
+  min-width: 44px;
+  min-height: 44px;
 }
 
 .chat-panel-icon-btn:hover,
@@ -63,6 +65,7 @@
 .chat-panel-messages {
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 14px;
   display: flex;
   flex-direction: column;
@@ -189,6 +192,7 @@
   align-items: flex-end;
   gap: 8px;
   padding: 10px;
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
   border-top: 1px solid var(--ds-hairline);
   flex-shrink: 0;
 }
@@ -203,8 +207,8 @@
 
 .chat-panel-input-row > .ds-btn {
   flex-shrink: 0;
-  width: 34px;
-  height: 34px;
+  width: 44px;
+  height: 44px;
   min-height: 0;
   padding: 0;
   font-size: var(--ds-fs-title);
@@ -222,7 +226,7 @@
   cursor: pointer;
   position: fixed;
   right: 20px;
-  bottom: 20px;
+  bottom: calc(20px + env(safe-area-inset-bottom));
   box-shadow: 0 4px 14px color-mix(in srgb, var(--ds-ink) 15%, transparent);
 }
 
@@ -297,6 +301,7 @@
 
 .node-card-actions button {
   font-size: var(--ds-fs-meta);
+  min-height: 44px;
   padding: 4px 10px;
   border-radius: var(--ds-r-control);
   border: 1px solid var(--ds-hairline);

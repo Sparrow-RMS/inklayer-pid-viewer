@@ -28,6 +28,7 @@ import {
 import { buildCommentMessage } from "../lib/commentPrompt";
 import type { Deviation } from "../lib/hazopApi";
 import { useRole } from "../lib/role";
+import { tip } from "../design/tooltipCopy";
 import "./WorksheetComments.css";
 
 /** The threads of one node, kept in step with what the server sends back after each change. */
@@ -293,7 +294,7 @@ function CommentView({
             aria-label={
               thread.status === "open" ? "Resolve thread" : "Reopen thread"
             }
-            title={thread.status === "open" ? "Resolve" : "Reopen"}
+            data-tip={tip(thread.status === "open" ? "comment.resolve" : "comment.reopen")}
             disabled={ctl.busy}
             onClick={() =>
               ctl.run(async () =>
@@ -742,7 +743,7 @@ export function CommentsLayer({
 
   /** A press outside the table and the popovers drops an unsent draft. */
   useEffect(() => {
-    const onDown = (e: MouseEvent) => {
+    const onDown = (e: PointerEvent) => {
       const t = e.target as Element;
       if (
         drafts.length &&
@@ -751,8 +752,8 @@ export function CommentsLayer({
       )
         clearDrafts();
     };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
   });
 
   /** Tints the blocks a draft, or the hovered / open thread, points at. */

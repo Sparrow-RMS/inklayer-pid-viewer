@@ -21,7 +21,7 @@ export function Notes({ notes, busy, readOnly, onDismiss }: { notes?: RowNote[];
           <p key={n.id} className="ds-callout ds-ws-note">
             <Icon name="warn" />
             <span>
-              <strong title={n.decides || undefined}>{label}: </strong>
+              <strong data-tip={n.decides ? `${label}||${n.decides}` : undefined}>{label}: </strong>
               {n.item}
               {n.blocks && <span> · blocks: {n.blocks}</span>}
               {n.source && <span> · source: {n.source}</span>}

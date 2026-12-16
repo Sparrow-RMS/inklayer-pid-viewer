@@ -6,6 +6,7 @@ import { DENIED, useRole } from '../lib/role'
 import Spinner from '../design/Spinner'
 import Icon from './Icon'
 import ReasoningCard, { type ReasoningRun } from './ReasoningCard'
+import { tip } from '../design/tooltipCopy'
 import './ChatPanel.css'
 
 export interface BBox {
@@ -318,9 +319,9 @@ function NodeCard({
       </div>
       {node.shapeType === 'hazop' && node.hazop && <HazopSheet h={node.hazop} />}
       <div className="node-card-actions">
-        {node.status !== 'accepted' && <button onClick={() => onStatusChange('accepted')} disabled={!canReview} title={canReview ? undefined : DENIED}>Accept</button>}
-        {node.status !== 'rejected' && <button onClick={() => onStatusChange('rejected')} disabled={!canReview} title={canReview ? undefined : DENIED}>Reject</button>}
-        {node.status !== 'pending' && <button onClick={() => onStatusChange('pending')} disabled={!canReview} title={canReview ? undefined : DENIED}>Undo</button>}
+        {node.status !== 'accepted' && <button onClick={() => onStatusChange('accepted')} disabled={!canReview} data-tip={canReview ? tip('node.accept') : DENIED}>Accept</button>}
+        {node.status !== 'rejected' && <button onClick={() => onStatusChange('rejected')} disabled={!canReview} data-tip={canReview ? tip('node.reject') : DENIED}>Reject</button>}
+        {node.status !== 'pending' && <button onClick={() => onStatusChange('pending')} disabled={!canReview} data-tip={canReview ? tip('node.undo') : DENIED}>Undo</button>}
         {node.status !== 'rejected' && (
           <button
             className="node-card-worksheet"
@@ -385,7 +386,7 @@ export default function ChatPanel({
 
   if (collapsed) {
     return (
-      <button className="chat-panel-collapsed" onClick={onToggleCollapsed} title="Open chat" aria-label="Open chat">
+      <button className="chat-panel-collapsed" onClick={onToggleCollapsed} data-tip={tip('chat.open')} aria-label="Open chat">
         💬
       </button>
     )
@@ -402,7 +403,7 @@ export default function ChatPanel({
     <aside className="chat-panel ds-sidebar" aria-label="Sidebar">
       <div className="chat-panel-header">
         {tabs ?? <span>Assistant</span>}
-        <button className="chat-panel-icon-btn" onClick={onToggleCollapsed} title="Collapse chat" aria-label="Collapse chat">
+        <button className="chat-panel-icon-btn" onClick={onToggleCollapsed} data-tip={tip('chat.collapse')} aria-label="Collapse chat">
           ›
         </button>
       </div>
@@ -455,7 +456,7 @@ export default function ChatPanel({
                 </details>
               )}
               {m.action && (
-                <button type="button" className="ds-btn" onClick={m.action.onClick} disabled={!isAdmin || isSending} title={isAdmin ? undefined : DENIED}>
+                <button type="button" className="ds-btn" onClick={m.action.onClick} disabled={!isAdmin || isSending} data-tip={isAdmin ? undefined : DENIED}>
                   {m.action.label}
                 </button>
               )}
@@ -478,7 +479,8 @@ export default function ChatPanel({
           ref={textareaRef}
           value={draft}
           disabled={!isAdmin}
-          title={isAdmin ? undefined : DENIED}
+          data-tip={isAdmin ? undefined : DENIED}
+          aria-label="Message the assistant"
           placeholder="Message the assistant…"
           rows={1}
           onChange={(e) => setDraft(e.target.value)}
@@ -489,7 +491,7 @@ export default function ChatPanel({
             }
           }}
         />
-        <button className="ds-btn ds-btn--primary" onClick={submit} disabled={!draft.trim() || isSending || !isAdmin} title={isAdmin ? undefined : DENIED} aria-label="Send message">
+        <button className="ds-btn ds-btn--primary" onClick={submit} disabled={!draft.trim() || isSending || !isAdmin} data-tip={isAdmin ? tip('chat.send') : DENIED} aria-label="Send message">
           ↑
         </button>
       </div>}

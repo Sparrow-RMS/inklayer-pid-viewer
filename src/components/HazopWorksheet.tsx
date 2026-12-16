@@ -41,6 +41,7 @@ import { ordered, without, type DeletedItem } from './worksheet/model'
 import ProposalCard from './worksheet/ProposalCard'
 import { CommentsLayer, Pins, useThreads } from './WorksheetComments'
 import RecommendationAdder, { type RecommendationSuggestion } from './RecommendationAdder'
+import { tip } from '../design/tooltipCopy'
 import './HazopWorksheet.css'
 
 export interface HazopWorksheetProps {
@@ -98,7 +99,7 @@ function EditableText({ value, placeholder, onSave, className }: { value: string
         className={`ws-text ${value ? '' : 'ws-placeholder'} ${className ?? ''}`}
         role="button"
         tabIndex={0}
-        title="Click to edit"
+        data-tip={tip('worksheet.edit')}
         onClick={start}
         onKeyDown={(e) => e.key === 'Enter' && start()}
       >
@@ -562,11 +563,11 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, es
           type="button"
           onClick={onGenerate}
           disabled={busy || generating || !studyId || loading || !isAdmin}
-          title={isAdmin ? "Draft this node's deviations, causes (with their valve / line tags), consequences, safeguards and recommendations from the drawing, the C&E table and the study package. Deviations already here are kept." : DENIED}
+          data-tip={isAdmin ? tip('worksheet.generate') : DENIED}
         >
           {generating ? 'Generating…' : 'Generate worksheet'}
         </button>
-        <button className="ds-btn" type="button" onClick={() => { if (!studyId) return; setExporting(true); downloadWorksheetXlsx(studyId).catch((e) => setError(e.message)).finally(() => setExporting(false)) }} disabled={!studyId || hidden.length > 0} title="Every node of this drawing, one sheet each">
+        <button className="ds-btn" type="button" onClick={() => { if (!studyId) return; setExporting(true); downloadWorksheetXlsx(studyId).catch((e) => setError(e.message)).finally(() => setExporting(false)) }} disabled={!studyId || hidden.length > 0} data-tip={tip('worksheet.exportExcel')}>
           {exporting ? 'Exporting…' : 'Export Excel'}
         </button>
         {busy && <Spinner label="Saving…" />}
@@ -606,7 +607,7 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, es
           </button>
         )}
         {missing.length > 0 && onOpenPackage && (
-          <button className="ds-chipbtn" type="button" onClick={onOpenPackage} title={`Missing: ${missing.join(', ')}`}>
+          <button className="ds-chipbtn" type="button" onClick={onOpenPackage} data-tip={tip('worksheet.missing', { body: `Missing: ${missing.join(', ')}` })}>
             <span className="ds-pill ds-pill--pending"><Icon name="warn" />Study package: {missing.length} missing</span>
           </button>
         )}
@@ -653,9 +654,9 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, es
               <th>Cause</th>
               <th>Consequence</th>
               <th>Safeguards</th>
-              <th title="Severity, 1–5">S</th>
-              <th title="Likelihood, 1–5">L</th>
-              <th title="Risk rating, S × L (example 5×5 matrix)">Risk</th>
+              <th data-tip={tip('worksheet.severity')}>S</th>
+              <th data-tip={tip('worksheet.likelihood')}>L</th>
+              <th data-tip={tip('worksheet.risk')}>Risk</th>
               <th>Recommendations</th>
             </tr>
           </thead>
@@ -696,7 +697,7 @@ export default function HazopWorksheet({ node, studyId, rightOffset, onClose, es
                             <EditableText value={dev.deviation} placeholder="Describe the deviation" onSave={(v) => edit('deviations', dev.id, { deviation: v })} />
                             <OriginPill origin={dev.origin} edited={dev.edited} />
                             {dev.needsReview && (
-                              <span className="ds-pill ds-pill--pending" title={dev.needsReview}>
+                              <span className="ds-pill ds-pill--pending" data-tip={tip('worksheet.needsReview', { body: dev.needsReview })}>
                                 <Icon name="warn" />
                                 Needs review
                               </span>

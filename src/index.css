@@ -29,8 +29,16 @@ body,
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
+}
+
+/* 16px stops iOS Safari zooming the page when a field is focused. */
+input:not([type='checkbox']):not([type='radio']):not([type='range']),
+select,
+textarea {
+  font-size: 16px !important;
 }
 
 button {

@@ -40,7 +40,7 @@ test('run options menu: a member sees the harness run disabled with the reason',
   await page.getByRole('button', { name: 'Run options' }).click()
   const harness = page.getByRole('menuitem', { name: /Harness run \(paid\)/ })
   await expect(harness).toBeDisabled()
-  await expect(harness).toHaveAttribute('title', /can't do this/)
+  await expect(harness).toHaveAttribute('data-tip', /can't do this/)
 })
 
 test('dock never scrolls at 1280 while a run is in progress', async ({ page }) => {

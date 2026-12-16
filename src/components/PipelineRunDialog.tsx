@@ -28,8 +28,11 @@ const COMPANY = {
   url: 'https://infinity.sparrowrms.in/',
 }
 
+// Kept as a constant: the promo panel that shows it is removed in the processing-card rework (item f).
+export const RUN_PROMO_TEXT = 'Sparrow traces whole pipe runs and marks each HAZOP node directly on your drawing.'
+
 const SLIDES = [
-  { icon: 'account_tree', title: 'Nodes, not guesswork', text: 'Inklayer traces whole pipe runs and paints each HAZOP node directly on your drawing.' },
+  { icon: 'account_tree', title: 'Nodes, not guesswork', text: RUN_PROMO_TEXT },
   { icon: 'table_chart', title: 'Worksheets in minutes', text: 'Deviations, causes, consequences, safeguards and recommendations, drafted for every node.' },
   { icon: 'view_in_ar', title: 'Your shop floor in 3D', text: 'Open 3D view to walk the plant drawn from this P&ID, or Nodes in 3D to see every HAZOP node on it.' },
   { icon: 'forum', title: 'Your team stays in charge', text: 'Accept, merge and rename nodes by hand or just ask the assistant.' },
@@ -112,7 +115,7 @@ export default function PipelineRunDialog({ run, onClose }: { run: PipelineRun; 
             <p>{current.text}</p>
           </div>
 
-          <div className="run-dots" role="tablist" aria-label="About Inklayer">
+          <div className="run-dots" role="tablist" aria-label="About Sparrow RMS">
             {SLIDES.map((s, i) => (
               <button aria-label={s.title} aria-selected={i === slide} className={i === slide ? 'active' : ''} key={s.title} onClick={() => setSlide(i)} role="tab" type="button" />
             ))}

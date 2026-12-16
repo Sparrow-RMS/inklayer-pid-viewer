@@ -26,16 +26,16 @@ export default function NodeMergeMenu({ x, y, sourceLabel, targets, onSelect, on
   const { isAdmin } = useRole()
 
   useEffect(() => {
-    const handlePointerDown = (e: MouseEvent) => {
+    const handlePointerDown = (e: PointerEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) onClose()
     }
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
     }
-    document.addEventListener('mousedown', handlePointerDown, true)
+    document.addEventListener('pointerdown', handlePointerDown, true)
     document.addEventListener('keydown', handleKeyDown)
     return () => {
-      document.removeEventListener('mousedown', handlePointerDown, true)
+      document.removeEventListener('pointerdown', handlePointerDown, true)
       document.removeEventListener('keydown', handleKeyDown)
     }
   }, [onClose])
@@ -59,7 +59,7 @@ export default function NodeMergeMenu({ x, y, sourceLabel, targets, onSelect, on
         <div className="node-merge-menu-empty">No other nodes to merge into yet.</div>
       ) : (
         targets.map((t) => (
-          <button key={t.nodeNumber} className="node-merge-menu-item" onClick={() => onSelect(t)} disabled={!isAdmin} title={isAdmin ? undefined : DENIED}>
+          <button key={t.nodeNumber} className="node-merge-menu-item" onClick={() => onSelect(t)} disabled={!isAdmin} data-tip={isAdmin ? undefined : DENIED}>
             <span className="node-merge-menu-swatch" style={{ background: pickNodeColor(t.colorIndex) }} />
             <span className="node-merge-menu-label">
               Node {t.nodeNumber} — {t.label}

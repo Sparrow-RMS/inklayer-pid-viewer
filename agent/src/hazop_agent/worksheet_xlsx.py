@@ -293,6 +293,7 @@ def build_xlsx(study_id, deviations, out, template=DEFAULT):
     if not nodes:
         raise ValueError('no deviations to export')
     wb = Workbook()
+    wb.properties.creator, wb.properties.title = 'Sparrow RMS', t['title']
     wb.remove(wb.active)
     used = set()
     for label, devs in nodes.values():

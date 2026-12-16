@@ -54,7 +54,7 @@
 .recs button:hover { border-color: color-mix(in srgb, var(--ds-ink) 20%, var(--ds-hairline)); background: var(--ds-neutral-f); }
 .recs button:focus-visible,
 .recs select:focus-visible { outline: 2px solid var(--ds-accent); outline-offset: 2px; }
-.recs-body { overflow-y: auto; }
+.recs-body { overflow-y: auto; overscroll-behavior: contain; }
 .recs-empty { margin: 0; padding: 24px 16px; color: var(--ds-muted); }
 .recs-group h3 {
   position: sticky;

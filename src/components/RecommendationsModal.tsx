@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { getWorksheet, worksheetNodeId, type Deviation, type Recommendation } from '../lib/hazopApi'
 import type { ReviewedNode } from './ChatPanel'
 import NodeChip from './NodeChip'
+import { backdropClose } from '../lib/backdropClose'
 import './RecommendationsModal.css'
 
 type Filter = 'active' | 'all' | 'closed'
@@ -71,7 +72,7 @@ export default function RecommendationsModal(props: {
   const total = groups.reduce((n, g) => n + g.rows.length, 0)
 
   return (
-    <div className="recs-backdrop" style={{ right: props.rightOffset }} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="recs-backdrop" style={{ right: props.rightOffset }} {...backdropClose(onClose)}>
       <div className="recs" role="dialog" aria-modal="true" aria-label="Recommendations">
         <header className="recs-header">
           <h2>Recommendations</h2>

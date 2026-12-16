@@ -40,7 +40,7 @@ export default function UploadScreen({ onFile, onOpenSaved, openingSaved = null,
           <section
             className={`ds-drop${dragging && isAdmin ? ' is-dragging' : ''}`}
             aria-labelledby="upload-title"
-            title={isAdmin ? undefined : DENIED}
+            data-tip={isAdmin ? undefined : DENIED}
             onDragEnter={() => { if (isAdmin) setDragging(true) }}
             onDragLeave={(e) => {
               if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false)
@@ -53,7 +53,7 @@ export default function UploadScreen({ onFile, onOpenSaved, openingSaved = null,
               className="ds-btn ds-btn--primary"
               type="button"
               disabled={!isAdmin}
-              title={isAdmin ? undefined : DENIED}
+              data-tip={isAdmin ? undefined : DENIED}
               onClick={() => inputRef.current?.click()}
             >
               Choose PDF

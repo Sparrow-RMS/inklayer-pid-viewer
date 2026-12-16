@@ -18,11 +18,13 @@ import './design/components.css'
 import './index.css'
 import { BrowserRouter } from 'react-router-dom'
 import Portal from './Portal.tsx'
+import { TooltipHost } from './design/Tooltip.tsx'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>
       <Portal />
+      <TooltipHost />
     </BrowserRouter>
   </StrictMode>,
 )

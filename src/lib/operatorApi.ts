@@ -117,7 +117,7 @@ export async function downloadBillingCsv(month: string): Promise<void> {
   const response = await fetch(agentUrl(`/agent/operator/billing.csv?month=${encodeURIComponent(month)}`), { headers })
   if (!response.ok) throw new Error(`Couldn't download the spreadsheet (${response.status})`)
   const url = URL.createObjectURL(await response.blob())
-  const link = Object.assign(document.createElement('a'), { href: url, download: `inklayer-billing-${month}.csv` })
+  const link = Object.assign(document.createElement('a'), { href: url, download: `sparrow-billing-${month}.csv` })
   document.body.appendChild(link)
   link.click()
   link.remove()

@@ -21,7 +21,7 @@
 .ds-tab:hover { color: var(--ds-ink); }
 .ds-tab[aria-selected='true'] { color: var(--ds-ink); font-weight: 600; border-bottom-color: var(--ds-accent); }
 .ds-count { font: 400 var(--ds-fs-meta) var(--ds-mono); color: var(--ds-muted); margin-left: var(--ds-s1); }
-.ds-panel { background: var(--ds-panel); padding: var(--ds-s4); overflow: auto; }
+.ds-panel { background: var(--ds-panel); padding: var(--ds-s4); overflow: auto; overscroll-behavior: contain; }
 .ds-panel[hidden] { display: none; }
 .ds-bar { background: var(--ds-paper); border-top: 1px solid var(--ds-hairline); padding: var(--ds-s3) var(--ds-s4);
   display: flex; justify-content: space-between; align-items: center; gap: var(--ds-s3); flex-wrap: wrap; color: var(--ds-ink-2); }
@@ -163,9 +163,9 @@
 .ds-more > summary::-webkit-details-marker { display: none; }
 
 /* Dock: drawing tools, bottom-left of the drawing */
-.ds-dock { position: absolute; left: var(--ds-s3); bottom: var(--ds-s3); z-index: 20; display: flex; align-items: center; gap: var(--ds-s1); flex-wrap: wrap; padding: var(--ds-s1);
+.ds-dock { position: absolute; left: var(--ds-s3); bottom: calc(var(--ds-s3) + env(safe-area-inset-bottom)); z-index: 20; display: flex; align-items: center; gap: var(--ds-s1); flex-wrap: wrap; padding: var(--ds-s1);
   background: var(--ds-surface); border: 1px solid var(--ds-hairline); border-radius: var(--ds-r-card); box-shadow: 0 2px 8px color-mix(in srgb, var(--ds-ink) 12%, transparent); }
-.ds-dock .ds-btn { min-width: var(--ds-target); padding: 0 var(--ds-s3); border-color: transparent; background: none; }
+.ds-dock .ds-btn { min-width: 44px; min-height: 44px; padding: 0 var(--ds-s3); border-color: transparent; background: none; }
 .ds-dock .ds-btn:hover { background: var(--ds-neutral-f); }
 .ds-dock .ds-btn[aria-pressed='true'] { background: var(--ds-selected-f); color: var(--ds-selected-t); border-color: var(--ds-accent); }
 .ds-dock-sep { width: 1px; align-self: stretch; background: var(--ds-hairline); margin: var(--ds-s1); }
@@ -194,7 +194,7 @@
 .ds-gw { font: 500 var(--ds-fs-meta) var(--ds-mono); background: var(--ds-neutral-f); color: var(--ds-neutral-t); border-radius: var(--ds-s1); padding: 0 var(--ds-s2); }
 
 /* Toast: bottom-left message with an Undo button */
-.ds-toast { position: fixed; left: var(--ds-s4); bottom: var(--ds-s4); z-index: 40; display: flex; align-items: center; gap: var(--ds-s3); max-width: calc(100vw - var(--ds-s5) - var(--ds-s4));
+.ds-toast { position: fixed; left: var(--ds-s4); bottom: calc(var(--ds-s4) + env(safe-area-inset-bottom)); z-index: 40; display: flex; align-items: center; gap: var(--ds-s3); max-width: calc(100vw - var(--ds-s5) - var(--ds-s4));
   padding: var(--ds-s2) var(--ds-s2) var(--ds-s2) var(--ds-s4); background: var(--ds-ink); color: var(--ds-paper); border-radius: var(--ds-r-card);
   box-shadow: 0 4px 16px color-mix(in srgb, var(--ds-ink) 25%, transparent); font: 400 var(--ds-fs-body)/1.45 var(--ds-font); }
 .ds-toast .ds-btn { border-color: transparent; background: none; color: inherit; text-decoration: underline; }
@@ -241,7 +241,7 @@
 /* Worksheet: replaces the drawing area (App sets data-view on the stage; the drawing stays mounted underneath, hidden) */
 .ds-stage[data-view='worksheet'] > :not(.ds-ws) { visibility: hidden; }
 body:has(.ds-ws) [data-focus-overlay] { display: none; }
-.ds-ws { position: absolute; inset: 0; z-index: 15; display: flex; flex-direction: column; overflow: auto; background: var(--ds-panel); color: var(--ds-ink); font: 400 var(--ds-fs-body)/1.45 var(--ds-font); }
+.ds-ws { position: absolute; inset: 0; z-index: 15; display: flex; flex-direction: column; overflow: auto; overscroll-behavior: contain; background: var(--ds-panel); color: var(--ds-ink); font: 400 var(--ds-fs-body)/1.45 var(--ds-font); }
 .ds-ws *, .ds-ws *::before, .ds-ws *::after { box-sizing: border-box; }
 .ds-ws > * { flex-shrink: 0; }
 .ds-ws-head { display: flex; align-items: center; gap: var(--ds-s3); flex-wrap: wrap; padding: var(--ds-s3) var(--ds-s4); background: var(--ds-paper); border-bottom: 1px solid var(--ds-hairline); }
@@ -300,7 +300,7 @@ body:has(.ds-ws) [data-focus-overlay] { display: none; }
 /* Review rail: the sidebar beside the drawing (fixed to the right edge), or under it at phone width */
 .ds-rail { position: fixed; top: 0; right: 0; bottom: 0; z-index: 10; display: flex; flex-direction: column; border-width: 0 0 0 1px; border-radius: 0; }
 .ds-rail > .ds-panel { flex: 1 1 0; min-height: 0; }
-.ds-rail--stacked { position: relative; width: 100%; height: 100vh; border-width: 1px 0 0; }
+.ds-rail--stacked { position: relative; width: 100%; height: 100dvh; border-width: 1px 0 0; }
 .ds-rail-head { display: flex; align-items: stretch; background: var(--ds-paper); border-bottom: 1px solid var(--ds-hairline); }
 .ds-rail-head .ds-tabs { flex: 1; border-bottom: 0; }
 .ds-rail-head .ds-btn { border-radius: 0; min-height: var(--ds-target); }
@@ -336,4 +336,4 @@ body:has(.ds-ws) [data-focus-overlay] { display: none; }
 }
 
 /* A Spinner standing alone in the corner of the viewport (a lazy window's Suspense fallback). */
-.ds-corner-loading { position: fixed; left: var(--ds-s4); bottom: var(--ds-s4); z-index: 30; padding: var(--ds-s2) var(--ds-s3); background: var(--ds-paper); border: 1px solid var(--ds-hairline); border-radius: var(--ds-r-control); }
+.ds-corner-loading { position: fixed; left: var(--ds-s4); bottom: calc(var(--ds-s4) + env(safe-area-inset-bottom)); z-index: 30; padding: var(--ds-s2) var(--ds-s3); background: var(--ds-paper); border: 1px solid var(--ds-hairline); border-radius: var(--ds-r-control); }

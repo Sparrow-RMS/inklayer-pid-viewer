@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { listSavedDrawings, type SavedDrawing } from '../lib/libraryApi'
 import Icon from './Icon'
 import Spinner from '../design/Spinner'
+import { tip } from '../design/tooltipCopy'
 import { listActiveRuns, type ActiveRun } from '../lib/runPipeline'
 import './RecentDrawings.css'
 
@@ -127,7 +128,7 @@ export default function RecentDrawings({ onOpen, opening, openError, onFollow, r
         <ul className="recent-list">
           {shownRuns.map((r) => (
             <li className="ds-group" key={r.runId}>
-              <button className="recent-row" type="button" onClick={() => onFollow(r)} title={`Follow the analysis of ${r.fileName}`}>
+              <button className="recent-row" type="button" onClick={() => onFollow(r)} data-tip={tip('recent.follow')}>
                 <Icon name="doc" className="recent-icon" />
                 <span className="recent-text">
                   <strong>{r.fileName}</strong>
@@ -144,7 +145,7 @@ export default function RecentDrawings({ onOpen, opening, openError, onFollow, r
             const date = formatDate(d.updatedAt)
             return (
               <li className="ds-group" key={d.jobId}>
-                <button className="recent-row" type="button" onClick={() => onOpen(d)} disabled={opening !== null} aria-busy={busy} title={`Open ${d.fileName} with its nodes and worksheets`}>
+                <button className="recent-row" type="button" onClick={() => onOpen(d)} disabled={opening !== null} aria-busy={busy} data-tip={tip('recent.open')}>
                   <Icon name="doc" className="recent-icon" />
                   <span className="recent-text">
                     <strong>{d.fileName}</strong>

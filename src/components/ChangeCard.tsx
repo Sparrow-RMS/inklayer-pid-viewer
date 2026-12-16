@@ -7,6 +7,7 @@ import { cardHeadline, cardReason, plainCheck } from '../lib/cardText'
 import { CardPill } from './CardPill'
 import { useRole } from '../lib/role'
 import Spinner from '../design/Spinner'
+import { tip } from '../design/tooltipCopy'
 
 type Props = {
   jobId: string; card: Card; entities: Entity[]
@@ -200,7 +201,7 @@ export default function ChangeCard({ jobId, card, entities, cards, focusIds, onF
     {decideError && <p className="ds-callout" role="alert"><Icon name="warn" />{decideError}</p>}
     <div className="ds-actions">
       {busy && <Spinner label="Saving…" />}
-      {canEditWorksheet && card.status === 'pending' && card.change.type !== 'unresolved' && <button type="button" className="ds-btn ds-btn--primary" disabled={busy || !open || !preview || !!error} title={!preview ? 'Show it on the drawing first, to review its preview' : undefined} onClick={() => decide('accept')}>{nodeId ? `Accept ${nodeId}` : moving ? 'Accept move' : 'Accept'}</button>}
+      {canEditWorksheet && card.status === 'pending' && card.change.type !== 'unresolved' && <button type="button" className="ds-btn ds-btn--primary" disabled={busy || !open || !preview || !!error} data-tip={!preview ? tip('change.needPreview') : undefined} onClick={() => decide('accept')}>{nodeId ? `Accept ${nodeId}` : moving ? 'Accept move' : 'Accept'}</button>}
       {canEditWorksheet && card.status === 'pending' && <button type="button" className="ds-btn" disabled={busy} onClick={() => decide('reject')}>{nodeId ? `Reject ${nodeId}` : moving ? 'Reject move' : 'Reject proposal'}</button>}
       {canEditWorksheet && card.status === 'accepted' && <button type="button" className="ds-btn ds-btn--text" disabled={busy} onClick={() => decide('undo')}>{nodeId ? `Undo ${nodeId}` : moving ? 'Undo move' : 'Undo'}</button>}
       <button type="button" className="ds-btn ds-btn--text" onClick={toggle} aria-expanded={open}>{open ? 'Hide from drawing' : 'Show on drawing'}</button>
