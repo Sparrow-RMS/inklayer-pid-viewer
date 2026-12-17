@@ -606,7 +606,6 @@ test('run card: reasoning is in the card, not the chat; the drawing does not mov
   await run.push(started, step('s1', 1, 'Reading the inlet'), zoom('z1', 2), step('s2', 3, 'Checking the outlet'), progress('thinking about valves', 5, 0.1))
   const dialog = page.getByRole('dialog')
   await page.getByRole('button', { name: 'Running, view progress' }).click()
-  await expect(dialog).toContainText('Paid run')
   await expect(dialog.getByTestId('harness-headline')).toHaveText('Checking the outlet')
   await expect(dialog.locator('.hb-step')).toHaveCount(2) // the zoom is a label, not a step
   await expect(dialog.locator('.hb-think')).toHaveText('thinking about valves')

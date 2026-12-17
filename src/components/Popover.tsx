@@ -4,12 +4,13 @@ import { createPortal } from 'react-dom'
 interface PopoverProps {
   label: string
   fixed?: boolean
+  className?: string
   trigger: (props: { open: boolean; toggle: () => void; ref: Ref<HTMLButtonElement>; id: string }) => ReactNode
   children: ReactNode
 }
 
 /** A worksheet menu. Fixed menus escape the worksheet's scrolling grid. */
-export default function Popover({ label, fixed = false, trigger, children }: PopoverProps) {
+export default function Popover({ label, fixed = false, className = '', trigger, children }: PopoverProps) {
   const [open, setOpen] = useState(false)
   const id = useId()
   const button = useRef<HTMLButtonElement>(null)
@@ -78,12 +79,13 @@ export default function Popover({ label, fixed = false, trigger, children }: Pop
     <div
       id={id}
       ref={panel}
-      className={`ds-popover ds-menu ${fixed ? 'ws-fixed-menu' : 'ds-popover--right'}`}
+      className={`ds-popover ds-menu ${fixed ? 'ws-fixed-menu' : 'ds-popover--right'} ${className}`}
       role="menu"
       tabIndex={-1}
       aria-label={label}
       onClick={(event) => {
-        if (!(event.target as HTMLElement).closest('[role="menuitem"]')) return
+        const item = (event.target as HTMLElement).closest('[role="menuitem"]')
+        if (!item || item.hasAttribute('data-keep-open')) return
         setOpen(false)
         button.current?.focus()
       }}

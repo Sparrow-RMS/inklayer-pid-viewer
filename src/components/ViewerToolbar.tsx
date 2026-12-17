@@ -47,6 +47,7 @@ export default function ViewerToolbar(props: {
   const { isAdmin } = useRole()
   const [exporting, setExporting] = useState(false) // Export PDF is running: the icon becomes a spinner, same 16px, so the dock does not move
   const [menu, setMenu] = useState<'3d' | 'jump' | 'run' | null>(null)
+  const [more3d, setMore3d] = useState(false)
   const trigger = useRef<HTMLElement | null>(null) // the button that opened the menu: Esc gives focus back to it
   const [menuPos, setMenuPos] = useState<{ top: number; left: number; width: number }>({ top: 0, left: 0, width: 280 })
   const toggle = (which: NonNullable<typeof menu>, e: React.MouseEvent<HTMLElement>) => {
@@ -185,17 +186,26 @@ export default function ViewerToolbar(props: {
       )}
       {/* Under 520px everything after Nodes lives here (the shared Popover, so Esc and outside taps work as elsewhere). */}
       <div className="tb-more">
-        <Popover label="More" fixed trigger={({ open, toggle: flip, ref }) => (
-          <button ref={ref} type="button" aria-label="More" className="sp-ibtn" aria-haspopup="menu" aria-expanded={open} data-tip={tip('toolbar.more')} onClick={flip}>
+        <Popover label="More" fixed className="tb-more-menu" trigger={({ open, toggle: flip, ref }) => (
+          <button ref={ref} type="button" aria-label="More" className="sp-btn tb-more-btn" aria-haspopup="menu" aria-expanded={open} data-tip={tip('toolbar.more')} onClick={flip}>
             <Icon name="more" />
           </button>
         )}>
-          <button role="menuitem" disabled={!props.hasStudy} onClick={props.onOpenRecommendations}>Recommendations</button>
-          <button role="menuitem" onClick={props.onOpenPackage}>Study package{packageCount && <span className={`viewer-toolbar-pill${missing ? ' warn' : ''}`}>{packageCount}</span>}</button>
-          {BOTS_ENABLED && <button role="menuitem" onClick={props.onOpenBots}>Bots</button>}
-          <button role="menuitem" onClick={props.onOpen3d}>{props.is3dBusy ? '3D view (building…)' : '3D view'}</button>
-          <button role="menuitem" onClick={props.onOpenNodes3d}>Nodes in 3D</button>
-          <button role="menuitem" disabled={exporting} onClick={exportNow}>Export PDF</button>
+          <div className="tbm-label">Review</div>
+          <button role="menuitem" disabled={!props.hasStudy} onClick={props.onOpenRecommendations}><Icon name="bulb" /><span>Recommendations<small>Suggested safeguards for each node</small></span></button>
+          <button role="menuitem" onClick={props.onOpenPackage}><Icon name="folder" /><span>Study package<small>Documents the study needs</small></span>{packageCount && <span className={`viewer-toolbar-pill${missing ? ' warn' : ''}`}>{packageCount}</span>}</button>
+          {BOTS_ENABLED && <button role="menuitem" onClick={props.onOpenBots}><Icon name="bot" /><span>Bots<small>Your HAZOP team's assistants</small></span></button>}
+          <div className="tbm-label">View</div>
+          <button role="menuitem" aria-pressed={!props.is3dOpen} onClick={props.on2d}><Icon name="rect" /><span>2D drawing<small>The flat P&amp;ID sheet</small></span></button>
+          <button role="menuitem" data-keep-open aria-haspopup="menu" aria-expanded={more3d} onClick={() => setMore3d((v) => !v)}><Icon name="cube" /><span>3D<small>Plant model and nodes in 3D</small></span><Icon name="chev-r" className="tbm-chev" /></button>
+          <div className="tbm-sub" data-open={more3d} {...(more3d ? {} : { inert: true })}>
+            <div>
+              <button role="menuitem" onClick={props.onOpen3d}><Icon name="layers" /><span>{props.is3dBusy ? '3D view (building…)' : '3D view'}<small>Whole drawing as a plant model</small></span></button>
+              <button role="menuitem" onClick={props.onOpenNodes3d}><Icon name="tree" /><span>Nodes in 3D<small>HAZOP nodes from the pipeline results</small></span></button>
+            </div>
+          </div>
+          <div className="tbm-label">Export</div>
+          <button role="menuitem" disabled={exporting} onClick={exportNow}>{exporting ? <Spinner label="Exporting PDF" size="md" showLabel={false} /> : <Icon name="download" />}<span>Export PDF<small>Drawing with node boxes and arrows</small></span></button>
         </Popover>
       </div>
     </div>

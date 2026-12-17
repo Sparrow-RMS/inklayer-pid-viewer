@@ -123,3 +123,22 @@
 
 /* The round Chat button floats at the top right: keep the toolbar's last button (More) out from under it. */
 body:has(.chat-edge-tab) .ds-stage .viewer-toolbar { margin-right: 56px; }
+
+/* The More menu (narrow toolbar): icons, short descriptions, 3D nested as an inline accordion. It stays inside the screen (Popover clamps it) and scrolls itself if the screen is short. */
+.ds-popover.tb-more-menu { z-index: 60; width: 300px; max-width: calc(100vw - 16px); padding: 6px; overscroll-behavior: contain; }
+.tb-more-menu button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 6px 10px; border: 0; border-radius: 10px; background: none; text-align: left; white-space: normal; font-size: 14px; font-weight: 600; color: var(--ds-ink); cursor: pointer; }
+.tb-more-menu button:hover:not(:disabled), .tb-more-menu button:focus-visible { background: var(--ds-neutral-f); }
+.tb-more-menu button[aria-pressed='true'] { background: color-mix(in srgb, var(--brand) 10%, transparent); }
+.tb-more-menu button:disabled { color: var(--ds-disabled); cursor: not-allowed; }
+.tb-more-menu button > .sp-i { flex: none; width: 34px; height: 34px; padding: 7px; border-radius: 9px; background: color-mix(in srgb, var(--brand) 12%, transparent); color: var(--brand-btn); box-sizing: border-box; }
+.tb-more-menu button > span:not([class]) { display: flex; flex: 1 1 auto; min-width: 0; flex-direction: column; overflow-wrap: anywhere; }
+.tb-more-menu small { color: var(--ds-muted); font-size: 12px; font-weight: 400; line-height: 1.3; }
+.tb-more-menu .tbm-label { padding: 8px 10px 2px; color: var(--ds-muted); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.tb-more-menu button > .tbm-chev { width: 20px; height: 20px; padding: 0; background: none; color: var(--ds-muted); transition: transform 0.2s; }
+.tb-more-menu button[aria-expanded='true'] > .tbm-chev { transform: rotate(90deg); }
+.tbm-sub { display: grid; grid-template-rows: 0fr; margin-left: 22px; border-left: 2px solid color-mix(in srgb, var(--brand) 15%, transparent); opacity: 0; transition: grid-template-rows 0.26s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s; }
+.tbm-sub[data-open='true'] { grid-template-rows: 1fr; opacity: 1; }
+.tbm-sub > div { overflow: hidden; min-height: 0; }
+@media (prefers-reduced-motion: reduce) { .tbm-sub, .tb-more-menu .tbm-chev { transition: none; } }
+.tb-more-btn { width: 44px; min-height: 44px; padding: 0; flex: none; }
+.tb-more-btn .sp-i { width: 20px; height: 20px; }

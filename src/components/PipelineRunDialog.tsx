@@ -207,7 +207,6 @@ function RunShell({ mode, run, onClose, segments, percent, meta, sub, message, s
             <h2 id="rc-title">Analysing {run.fileName ?? 'your P&ID'}</h2>
             <div className="rc-sub">{sub}</div>
           </div>
-          {mode === 'harness' && <span className="ds-pill ds-pill--selected">Paid run</span>}
           <span className={`ds-pill ds-pill--${chip.cls}`}>{chip.text}</span>
           <span className="rc-timer"><Icon name="schedule" />{duration(elapsed)}</span>
           <button aria-label="Minimise" className="rc-x" onClick={onClose} ref={closeRef} type="button"><Icon name="close" /></button>
@@ -373,7 +372,7 @@ function HarnessCard({ run, harness }: { run: PipelineRun; harness: HarnessView 
   const warning = harness.error
   const tabs: ['reasoning' | 'warnings' | 'details', string][] = [['reasoning', 'Reasoning'], ...(warning ? [['warnings', 'Warnings'] as ['warnings', string]] : []), ['details', 'Run details']]
   const details: [string, string | undefined][] = [
-    ['Drawing', run.fileName], ['Mode', 'Harness (paid)'], ['Run ID', run.runId], ['Started', clock(run.startedAt)], ['Finished', run.finishedAt ? clock(run.finishedAt) : undefined],
+    ['Drawing', run.fileName], ['Mode', 'Harness'], ['Run ID', run.runId], ['Started', clock(run.startedAt)], ['Finished', run.finishedAt ? clock(run.finishedAt) : undefined],
     ['Duration', harness.elapsedS === undefined ? undefined : duration(harness.elapsedS * 1000)],
     ['Cost', harness.costUsd === undefined ? undefined : `$${harness.costUsd.toFixed(2)}`], // only when the stream carries it
     ['Steps', String(harnessSummary(harness).steps.length)],
@@ -412,7 +411,7 @@ export default function PipelineRunDialog({ run, onClose, mode = 'workflow', har
     const finished = steps.filter((x) => x.n !== latest?.n || harness.status !== 'running').length
     const percent = harness.status === 'done' ? 100 : total ? Math.round((finished / total) * 100) : null
     const sub = phase === 'running' ? 'Harness agent: you can close this, the run continues' : phase === 'done' ? 'Your HAZOP nodes are ready' : phase === 'stopped' ? 'The run was stopped' : 'The run failed'
-    const message = phase === 'done' ? 'The nodes are painted on the drawing and listed in the assistant.' : phase === 'failed' ? harness.error ?? 'The run stopped.' : phase === 'stopped' ? 'The steps so far are kept in Run details.' : 'A paid run. A message in the Chat tab says when the nodes are ready.'
+    const message = phase === 'done' ? 'The nodes are painted on the drawing and listed in the assistant.' : phase === 'failed' ? harness.error ?? 'The run stopped.' : phase === 'stopped' ? 'The steps so far are kept in Run details.' : 'A message in the Chat tab says when the nodes are ready.'
     const meta = total ? `${finished} of ${total} steps` : plural(steps.length, 'step') + (phase === 'running' ? ' so far' : '')
     return (
       <RunShell mode={mode} run={{ ...run, phase }} onClose={onClose} segments={[]} action={onStop && <button className="ds-btn rc-btn" onClick={onStop} type="button">Stop run</button>} percent={percent} meta={meta} sub={sub} message={message}
