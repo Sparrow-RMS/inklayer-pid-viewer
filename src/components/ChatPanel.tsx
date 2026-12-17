@@ -1,7 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { pickNodeColor } from '../lib/annotationFromNode'
+import type { ZoomRegion } from '../lib/viewportZoom'
+import { nodeNumberOf } from '../lib/nodeRegion'
+import { useViewSnapshot } from '../lib/useViewSnapshot'
 import { worksheetNodeId } from '../lib/hazopApi'
 import { DENIED, useRole } from '../lib/role'
+import Spinner from '../design/Spinner'
+import { Accordion, Button, Composer, EmptyState, Icon, IconButton, NodeChip, Pill } from '../design'
+import ValidationReport from './ValidationReport'
+import ReasoningCard, { type ReasoningRun } from './ReasoningCard'
+import { tip } from '../design/tooltipCopy'
 import './ChatPanel.css'
 
 export interface BBox {
@@ -22,6 +30,8 @@ interface ProposedNodeBase {
   description: string
   /** Step 3's node id, for pipeline nodes — keys the node's HAZOP worksheet. */
   nodeId?: string
+  /** Persistent study-local identity used to bind worksheet writes and reads. */
+  nodeUuid?: string
 }
 
 /** One member line's traced route inside a pipeline-clustered node —
@@ -76,6 +86,14 @@ export interface HazopConsequence {
   safeguards: string[]
 }
 
+interface LevelSetpoint {
+  point: string
+  value: string
+  unit: string
+  source: string
+  mode: string
+}
+
 export interface HazopDetails {
   localId: string
   name: string
@@ -84,6 +102,8 @@ export interface HazopDetails {
   equipmentTags: string[]
   designIntent: string
   designConditions: { pressure: string; temperature: string; material: string; source: string }
+  levelSetpoints?: LevelSetpoint[]
+  levelSetpointsByNode?: { nodeId: string; nodeName: string; setpoints: LevelSetpoint[] }[]
   controlLoops: string[]
   interlockRefs: string[]
   reliefDevices: { tag: string; setPressure: string }[]
@@ -134,19 +154,39 @@ export type NodeStatus = 'pending' | 'accepted' | 'rejected'
 export type ReviewedNode = ProposedNode & { status: NodeStatus; colorIndex: number; nodeNumber: number; mergedInto?: number }
 
 export type ChatMessage =
-  | { id: string; role: 'user' | 'assistant'; kind: 'text'; text: string; /** Set for a worksheet comment: shown as this line, the full text folded under it. */ display?: string }
+  | { id: string; role: 'user' | 'assistant'; kind: 'text'; text: string; /** Set for a worksheet comment: shown as this line, the full text folded under it. */ display?: string; /** A button under the message (admins only). */ action?: { label: string; onClick: () => void; /** Opens a card (View run): for everyone, and while a run is going. */ open?: boolean }; /** error: an alert with an icon; detail is the raw message, folded under `text`. */ tone?: 'error'; detail?: string }
+  /** One card per harness run: its steps and zoom points in order (see ReasoningCard). */
+  | ({ id: string; role: 'assistant'; kind: 'reasoning' } & ReasoningRun)
   | { id: string; role: 'assistant'; kind: 'nodes'; nodes: ReviewedNode[] }
 
 export interface ChatPanelProps {
   messages: ChatMessage[]
   isSending: boolean
+  /** One status line under the messages (a spinner and these words). */
+  status?: string | null
   onSend: (message: string) => void
+  /** Stop button of a running harness run's card (admins only). */
+  onStopRun: (runId: string) => void
+  /** A zoom point chip was clicked. */
+  onZoomPoint: (zoom: ZoomRegion) => void
   onNodeStatusChange: (messageId: string, nodeIndex: number, node: ReviewedNode, status: NodeStatus) => void
+  /** The node chip on a node card was pressed: show that node on the drawing. Without it the chip is plain text (the drawing work wires it). */
+  onShowNode?: (node: ReviewedNode) => void
   collapsed: boolean
+  /** Open questions + pending changes, shown on the edge tab while the chat is closed. */
+  badge?: number
   onToggleCollapsed: () => void
   onOpenWorksheet: (node: ReviewedNode) => void
   /** Worksheet row count per node id, for the button label. */
   worksheetCounts: Record<string, number>
+  /** Deviations flagged "needs review" per node id. */
+  worksheetFlagged?: Record<string, number>
+  /** Replaces the "Assistant" title in the header (the sidebar's tab bar). */
+  tabs?: ReactNode
+  /** Another tab is showing: no messages, read-only note or input row. */
+  chatHidden?: boolean
+  /** Rendered under the header (the other tabs' panels). */
+  children?: ReactNode
 }
 
 let nextId = 0
@@ -158,6 +198,8 @@ const boundaries = (items: HazopBoundary[]) =>
 
 /** The Step 6 table for one node, collapsed by default so the card list stays scannable. */
 function HazopSheet({ h }: { h: HazopDetails }) {
+  const setpointRow = ({ point, value, unit, mode, source }: LevelSetpoint, node = ''): [string, string] =>
+    [`Level setpoint · ${node}${point}${mode.trim() ? ` (${mode})` : ''}`, `${value} ${unit} · ${source}`]
   const rows: [string, string][] = [
     ['Boundary from', boundaries(h.boundaryFrom)],
     ['Boundary to', boundaries(h.boundaryTo)],
@@ -167,6 +209,9 @@ function HazopSheet({ h }: { h: HazopDetails }) {
     ['Controls', list(h.controlLoops)],
     ['Interlocks', list(h.interlockRefs)],
     ['Relief devices', h.reliefDevices.length ? h.reliefDevices.map((r) => `${r.tag} @ ${r.setPressure}`).join(', ') : '—'],
+    ...(h.levelSetpoints ?? []).map((point) => setpointRow(point)),
+    ...(h.levelSetpointsByNode ?? []).flatMap(({ nodeId, nodeName, setpoints }) =>
+      setpoints.map((point) => setpointRow(point, `${nodeId} ${nodeName} · `))),
     ...h.parameters.map((p): [string, string] => [p.name || p.parameter, `HIGH: ${list(p.highSafeguards)}; LOW: ${list(p.lowSafeguards)}`]),
     ...(h.vacuumProtection ? [['Vacuum', h.vacuumProtection] as [string, string]] : []),
     ['Operating modes', list(h.operatingModes)],
@@ -176,8 +221,7 @@ function HazopSheet({ h }: { h: HazopDetails }) {
   if (h.unverified.length) rows.push(['UNVERIFIED', list(h.unverified)])
 
   return (
-    <details className="hazop-sheet">
-      <summary>HAZOP node sheet</summary>
+    <Accordion className="hazop-sheet" title="HAZOP node sheet">
       <dl>
         {rows.map(([k, v]) => (
           <div key={k} className="hazop-sheet-row">
@@ -223,7 +267,7 @@ function HazopSheet({ h }: { h: HazopDetails }) {
           </ul>
         </>
       )}
-    </details>
+    </Accordion>
   )
 }
 
@@ -231,22 +275,33 @@ function NodeCard({
   node,
   onStatusChange,
   onOpenWorksheet,
+  onShowNode,
   canReview,
   worksheetCount,
+  needsReview,
 }: {
   node: ReviewedNode
   onStatusChange: (status: NodeStatus) => void
   onOpenWorksheet: () => void
+  /** Makes the node chip a button that shows the node on the drawing. */
+  onShowNode?: () => void
   canReview: boolean
   worksheetCount: number
+  needsReview: number
 }) {
+  const shown = nodeNumberOf(useViewSnapshot().active?.id) === node.nodeNumber // the node the drawing is zoomed to
   return (
-    <div className={`node-card node-card-${node.status}`}>
+    <article className={`node-card sp-card sp-card--chat node-card-${node.status}`} data-node-number={node.nodeNumber} aria-label={`Node ${node.nodeNumber}: ${node.label}`}>
       <div className="node-card-header">
-        <span className="node-card-swatch" style={{ background: pickNodeColor(node.colorIndex) }} />
-        <span className="node-card-label">{node.label}</span>
+        <NodeChip color={pickNodeColor(node.colorIndex)} pressed={shown} onClick={onShowNode} aria-label={`Show node ${node.nodeNumber} on the drawing`} data-tip={onShowNode ? tip('node.zoom') : undefined}>N{node.nodeNumber}</NodeChip>
+        <b className="node-card-label">{node.label}</b>
         <span className="node-card-page">page {node.pageIndex + 1}</span>
       </div>
+      {node.status !== 'pending' && (
+        <div className="node-card-state">
+          <Pill tone={node.status === 'accepted' ? 'ok' : 'bad'} icon={node.status === 'accepted' ? 'check' : 'x'}>{node.status === 'accepted' ? 'Accepted' : 'Rejected'}</Pill>
+        </div>
+      )}
       {node.shapeType === 'hazop' && node.hazop && (node.hazop.revisedScope || node.hazop.typicalOf) && (
         <div className="node-card-badges">
           {node.hazop.revisedScope && <span className="node-badge node-badge-revised">New / modified scope</span>}
@@ -273,44 +328,77 @@ function NodeCard({
       </div>
       {node.shapeType === 'hazop' && node.hazop && <HazopSheet h={node.hazop} />}
       <div className="node-card-actions">
-        {node.status !== 'accepted' && <button onClick={() => onStatusChange('accepted')} disabled={!canReview} title={canReview ? undefined : DENIED}>Accept</button>}
-        {node.status !== 'rejected' && <button onClick={() => onStatusChange('rejected')} disabled={!canReview} title={canReview ? undefined : DENIED}>Reject</button>}
-        {node.status !== 'pending' && <button onClick={() => onStatusChange('pending')} disabled={!canReview} title={canReview ? undefined : DENIED}>Undo</button>}
+        {node.status !== 'accepted' && <Button variant="acc" icon="check" onClick={() => onStatusChange('accepted')} disabled={!canReview} tip={canReview ? tip('node.accept') : DENIED}>Accept</Button>}
+        {node.status !== 'rejected' && <Button icon="x" onClick={() => onStatusChange('rejected')} disabled={!canReview} tip={canReview ? tip('node.reject') : DENIED}>Reject</Button>}
+        {node.status !== 'pending' && <Button variant="flat" onClick={() => onStatusChange('pending')} disabled={!canReview} tip={canReview ? tip('node.undo') : DENIED}>Undo</Button>}
         {node.status !== 'rejected' && (
-          <button className="node-card-worksheet" onClick={onOpenWorksheet}>
+          <Button
+            className="node-card-worksheet"
+            onClick={onOpenWorksheet}
+            tip={tip('node.worksheet')}
+            aria-label={`HAZOP worksheet${worksheetCount ? ` (${worksheetCount})` : ''}${needsReview > 0 ? `, ${needsReview} need${needsReview === 1 ? 's' : ''} review` : ''}`}
+          >
             HAZOP worksheet{worksheetCount ? ` (${worksheetCount})` : ''}
-          </button>
+            {needsReview > 0 && <span className="node-badge node-badge-review">{needsReview} need{needsReview === 1 ? 's' : ''} review</span>}
+            <Icon name="chev-r" />
+          </Button>
         )}
       </div>
-    </div>
+    </article>
   )
 }
 
 export default function ChatPanel({
   messages,
   isSending,
+  status = null,
   onSend,
+  onStopRun,
+  onZoomPoint,
   onNodeStatusChange,
+  onShowNode,
   collapsed,
+  badge = 0,
   onToggleCollapsed,
   onOpenWorksheet,
   worksheetCounts,
+  worksheetFlagged = {},
+  tabs,
+  chatHidden = false,
+  children,
 }: ChatPanelProps) {
   const { isAdmin } = useRole()
   const [draft, setDraft] = useState('')
   const listRef = useRef<HTMLDivElement>(null)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
 
+  // Follow new messages only while the reader is at the bottom, so an opened heading can be read during a live run.
+  const atBottom = useRef(true)
+  const lastUserId = useRef<string | undefined>(undefined)
   useEffect(() => {
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' })
-  }, [messages, isSending])
+    const el = listRef.current
+    if (!el) return
+    const track = () => {
+      atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    }
+    atBottom.current = true // a list that has just appeared is scrolled to the bottom
+    el.addEventListener('scroll', track, { passive: true })
+    const afterClick = () => requestAnimationFrame(track) // an accordion opened or closed: measure once it has re-rendered
+    el.addEventListener('click', afterClick)
+    return () => {
+      el.removeEventListener('scroll', track)
+      el.removeEventListener('click', afterClick)
+    }
+  }, [chatHidden, collapsed])
+  useEffect(() => {
+    // Your own new message always comes into view, even after scrolling up to read an opened heading (its reasoning card lands in the same render, so the last message isn't yours).
+    const mine = messages.findLast((m) => m.role === 'user')?.id
+    const sentNow = mine !== lastUserId.current
+    lastUserId.current = mine
+    if ((atBottom.current || sentNow) && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight
+  }, [messages, isSending, chatHidden])
 
   if (collapsed) {
-    return (
-      <button className="chat-panel-collapsed" onClick={onToggleCollapsed} title="Open chat" aria-label="Open chat">
-        💬
-      </button>
-    )
+    return <IconButton round icon="comment" className="chat-edge-tab" label={badge > 0 ? `Open chat, ${badge} to review` : 'Open chat'} tip={tip('chat.open')} badge={badge > 0 ? badge : undefined} onClick={onToggleCollapsed} />
   }
 
   const submit = () => {
@@ -321,19 +409,18 @@ export default function ChatPanel({
   }
 
   return (
-    <div className="chat-panel">
+    <aside className="chat-panel ds-sidebar" aria-label="Sidebar">
       <div className="chat-panel-header">
-        <span>Assistant</span>
-        <button className="chat-panel-icon-btn" onClick={onToggleCollapsed} title="Collapse chat" aria-label="Collapse chat">
-          ›
-        </button>
+        {tabs ?? <span className="chat-panel-title">Assistant</span>}
+        <IconButton icon="panel" label="Collapse chat" tip={tip('chat.collapse')} onClick={onToggleCollapsed} />
       </div>
 
-      <div className="chat-panel-messages" ref={listRef}>
+      {children}
+      {!chatHidden && <div className="chat-panel-messages" ref={listRef} role="tabpanel" id="rail-panel-chat" aria-labelledby="rail-tab-chat">
         {messages.length === 0 && (
-          <div className="chat-panel-empty">
+          <EmptyState icon="comment" title="No messages yet">
             Run the HAZOP pipeline to get this drawing's nodes, then ask about them here: merge, rename or inspect nodes.
-          </div>
+          </EmptyState>
         )}
         {messages.map((m) => {
           if (m.kind === 'nodes') {
@@ -345,56 +432,64 @@ export default function ChatPanel({
                     node={node}
                     onStatusChange={(status) => onNodeStatusChange(m.id, i, node, status)}
                     onOpenWorksheet={() => onOpenWorksheet(node)}
+                    onShowNode={onShowNode && (() => onShowNode(node))}
                     canReview={isAdmin}
                     worksheetCount={worksheetCounts[worksheetNodeId(node)] ?? 0}
+                    needsReview={worksheetFlagged[worksheetNodeId(node)] ?? 0}
                   />
                 ))}
               </div>
             )
           }
+          if (m.kind === 'reasoning') return m.cardOnly ? null : <ReasoningCard key={m.id} run={m} isAdmin={isAdmin} onStop={onStopRun} onZoom={onZoomPoint} />
+          const isTip = m.role === 'assistant' && !m.tone && !m.display && m.text.startsWith('Tip: ')
+          const report = m.role === 'assistant' && m.text.startsWith('Pipeline finished.\n') ? <ValidationReport text={m.text} /> : null
           return (
-            <div key={m.id} className={`chat-bubble chat-bubble-${m.role}${m.display ? ' chat-bubble-folded' : ''}`}>
+            <div key={m.id} role={m.tone === 'error' ? 'alert' : undefined} className={`chat-bubble chat-bubble-${m.role}${m.tone === 'error' ? ' chat-bubble-error' : ''}${m.display ? ' chat-bubble-folded' : ''}${isTip ? ' chat-bubble-tip' : ''}${report ? ' chat-bubble-report' : ''}`}>
               {m.display ? (
-                <details>
-                  <summary>{m.display}</summary>
+                <Accordion title={m.display} sub="Row context for the assistant">
                   <pre>{m.text}</pre>
-                </details>
+                </Accordion>
+              ) : m.tone === 'error' ? (
+                <>
+                  <Icon name="warn" />
+                  <span>{m.text}</span>
+                </>
+              ) : isTip ? (
+                <>
+                  <Icon name="bulb" />
+                  <span>{m.text}</span>
+                </>
               ) : (
-                m.text
+                report ?? m.text
+              )}
+              {m.detail && (
+                <Accordion className="chat-error-detail" title="Details">
+                  <pre>{m.detail}</pre>
+                </Accordion>
+              )}
+              {m.action && (
+                <Button size="sm" onClick={m.action.onClick} disabled={!m.action.open && (!isAdmin || isSending)} tip={isAdmin || m.action.open ? undefined : DENIED}>
+                  {m.action.label}
+                </Button>
               )}
             </div>
           )
         })}
-        {isSending && (
-          <div className="chat-bubble chat-bubble-assistant chat-bubble-typing">
+        {status && <Spinner label={status} />}
+        {isSending && !status && (
+          <div className="chat-bubble chat-bubble-assistant chat-bubble-typing" role="status" aria-label="The assistant is typing">
             <span />
             <span />
             <span />
           </div>
         )}
-      </div>
+      </div>}
 
-      {!isAdmin && <div className="chat-panel-readonly" role="note">Read-only: only admins can chat with the assistant or accept and reject nodes.</div>}
-      <div className="chat-panel-input-row">
-        <textarea
-          ref={textareaRef}
-          value={draft}
-          disabled={!isAdmin}
-          title={isAdmin ? undefined : DENIED}
-          placeholder="Message the assistant…"
-          rows={1}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault()
-              submit()
-            }
-          }}
-        />
-        <button onClick={submit} disabled={!draft.trim() || isSending || !isAdmin} title={isAdmin ? undefined : DENIED} aria-label="Send message">
-          ↑
-        </button>
-      </div>
-    </div>
+      {!chatHidden && !isAdmin && <div className="chat-panel-readonly ds-callout" role="note">Read-only: only admins can chat with the assistant or accept and reject nodes.</div>}
+      {!chatHidden && <div className="sp-comp chat-panel-composer" data-tip={isAdmin ? undefined : DENIED}>
+        <Composer value={draft} onChange={setDraft} onSend={submit} label="Message the assistant" placeholder="Message the assistant…" sendLabel="Send message" sendTip={tip('chat.send')} disabled={!isAdmin} sendDisabled={isSending} />
+      </div>}
+    </aside>
   )
 }

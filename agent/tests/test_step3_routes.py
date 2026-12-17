@@ -17,7 +17,7 @@ def test_a_line_two_nodes_list_is_drawn_by_the_first_only():
 
 
 def test_traced_spans_replace_the_model_lines_and_a_node_without_spans_gets_none():
-    network = {'spans': [{'id': 'sp', 'points': LINE['routes'][0], 'ends': [], 'through': [], 'vertices': [], 'red': False, 'flow': None}]}
+    network = {'spans': [{'id': 'sp', 'points': LINE['routes'][0], 'ends': [{'entityId': None, 'kind': 'end'}] * 2, 'through': [], 'vertices': [0, 1], 'lengthPt': 100.0, 'red': False, 'flow': None}]}  # a real traced span always has both ends
     routes = _node_routes([node('N1', 'ln'), node('N2', 'ln', 'pm')], network, list(BY_ID.values()), BY_ID)
     assert [r['entityId'] for rs in routes.values() for r in rs] == ['sp']
     assert len(routes) == 1

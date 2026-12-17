@@ -1,0 +1,30 @@
+{
+  "_": "Scripted reviewer input for e2e/scenarios.spec.ts. e2e/setup_fixtures.py reads the same file to name the recorded replies (fixup.batch_key), so the two cannot drift.",
+  "scenario1": {
+    "answers": { "D1": "High-level trip, closes the tank inlet XV-101" },
+    "comment": "FA-004 on this vent is also tagged on TK-05; confirm the tag.",
+    "commentAround": ["tk01-fa1", "tk01-fa4"]
+  },
+  "scenario3": {
+    "answers": {
+      "D1": "High-level trip, closes the tank inlet XV-101",
+      "D3": "Two different arrestors; the TK-05 one is mislabelled.",
+      "D6": "Design transfer rate is 500 m3/h."
+    },
+    "defaultAnswer": "Confirmed as drawn.",
+    "acceptItem": "D6",
+    "rejectItem": "D3",
+    "newIntent": "To store HSD in 350-TK-01 and transfer it at 500 m3/h"
+  },
+  "scenario4": {
+    "answers": { "D3": "Two different arrestors; the TK-05 one is mislabelled." }
+  },
+  "scenario5": {
+    "item": "D4",
+    "tries": [
+      "They are the same arrestor.",
+      "They are two arrestors on different tanks.",
+      "The second FA-005 is on TK-04, near N18A."
+    ]
+  }
+}

@@ -1,0 +1,129 @@
+/* Design tokens: Sparrow RMS "v5 green". The one place that holds colour, type, radius, shadow and control-height values.
+   Source: ui-audit/target-tokens.md (read from "Sparrow RMS viewer v5 green.html"). Light theme only.
+   Other files use var(--token); the older families (--ds-*, --bots-*, --p3d-*, --p3n-*, --run-*, Portal shell vars) point here.
+   Fonts ship with the app (@fontsource, imported in src/main.tsx): Poppins (headings), Inter (UI), JetBrains Mono (chips, tags, IDs).
+   Retired (comment only): viewer blue #1F4E79, shell indigo #5B5CF6 and its gradients, violet active tile #7467f6. */
+
+:root {
+  color-scheme: light;
+
+  /* Brand green. One green only. */
+  --brand: #1F9A55;      /* focus ring, active tab underline, brand icons */
+  --brand-btn: #178246;  /* primary button fill, pressed chip, send button */
+  --brand-h: #0F6B3A;    /* hover, text on tint */
+  --brand-d: #0F6B3A;
+  --brand-t: #E6F4EC; --brand-t2: #C9EACF; --brand-x: #F2FAF5;  /* tints: chip, selected row, rec row */
+  --forest: #072925; --forest2: #0C3A34; --navy: #072925;      /* hero, tooltip */
+  --lime: #56F774; --lime-h: #6BFA85; --mint: #6CC17C;
+
+  /* Ink and neutrals */
+  --bg: #F5F5F7; --card: #FFFFFF; --stage: #EFF1F0;
+  --line: #E4E4E8; --line2: #EDEDF0;
+  --ink: #1D1D1F; --ink2: #424245; --mut: #6E6E73; --mut2: #86868B;
+  --field-line: #C8C8CE;   /* input border */
+  --btn-line: #D2D2D7;     /* button border */
+  --btn-line-h: #B8B8BF; --btn-h: #F2F2F5;
+  --seg: #EAEAEE;          /* segmented track, count badge, flat hover */
+  --thead: #F0F0F3; --band: #F7F7F9; --chip-bg: #EEEEF1;
+
+  /* Status */
+  --green: #1E7B46; --green-t: #DDF3E5; --green-b: #BFE3CB; --green-ink: #0B3D22;  /* accepted; user bubble */
+  --amber: #7A4B00; --amber-t: #FEF4DE; --amber-b: #F0D48A; --amber-ink: #5C3A00;  /* needs attention */
+  --orange: #B5470A; --orange-t: #FFE5D0;                                         /* high risk */
+  --red: #B42323; --red-t: #FDE4E4;                                                /* critical */
+
+  /* Node colours: set one with --c on the element */
+  --node-1: #3A75D1; --node-2: #E8622C; --node-3: #7C5CE0; --node-4: #1F7A7B;
+  --node-3-t: #EFEBFB; --node-4-t: #E3F1F1;  /* tints for role badges and stat icons */
+
+  /* Risk matrix cells (low, medium, high, critical) and their pressed colours */
+  --risk-low: #CDEBD8; --risk-med: #FCE9A8; --risk-high: #F9CF9C; --risk-crit: #F3B3B3;
+  --risk-low-on: #1E7B46; --risk-med-on: #8A6A00; --risk-high-on: #B5470A; --risk-crit-on: #B42323;
+
+  /* Radii */
+  --r-pill: 999px; --r-card: 12px; --r-chat: 10px; --r-input: 6px; --r-chip: 6px;
+
+  /* Shadows */
+  --sh: 0 1px 2px rgba(0, 0, 0, .05);
+  --sh-float: 0 4px 14px rgba(15, 42, 67, .14);
+  --sh-hero: 0 10px 30px rgba(7, 41, 37, .18);
+  --sh-tip: 0 8px 24px rgba(15, 42, 67, .3);
+  --sh-btn: 0 1px 2px rgba(15, 107, 58, .35);
+  --ring: 0 0 0 3px var(--brand-t);  /* focus ring on inputs */
+
+  /* Control heights (visual). Touch targets add an invisible hit area to reach 44px. */
+  --h-btn: 34px; --h-btn-sm: 30px; --h-ibtn: 32px; --h-input: 34px; --h-touch: 44px;
+
+  /* Type */
+  --font-ui: Inter, system-ui, 'Segoe UI', sans-serif;
+  --disp: Poppins, Inter, system-ui, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --fs-2xs: 10.5px; --fs-xs: 11px; --fs-chip: 11.5px; --fs-sm: 12px; --fs-sm2: 12.5px;
+  --fs-md: 13px; --fs-lg: 13.5px; --fs-base: 14px; --fs-h3: 16px; --fs-h2: 18px; --fs-h1: 22px; --fs-kpi: 26px;
+
+  /* ---- Older family: --ds-* (components.css and the viewer) pointed at the tokens above ---- */
+  --ds-paper: var(--bg);       /* bars, page behind panels */
+  --ds-panel: var(--card);
+  --ds-surface: var(--card);
+  --ds-hairline: var(--line);
+  --ds-page: var(--stage);
+  --ds-ink: var(--ink);
+  --ds-ink-2: var(--ink2);
+  --ds-muted: var(--mut);
+  --ds-disabled: var(--mut2);
+  --ds-accent: var(--brand-btn);
+  --ds-accent-hover: var(--brand-h);
+  --ds-on-accent: #ffffff;
+  --ds-pending-t: var(--amber-ink);  --ds-pending-f: var(--amber-t);
+  --ds-rejected-t: var(--red);       --ds-rejected-f: var(--red-t);
+  --ds-accepted-t: var(--green);     --ds-accepted-f: var(--green-t);
+  --ds-neutral-t: var(--ink2);       --ds-neutral-f: var(--seg);
+  --ds-selected-t: var(--brand-d);   --ds-selected-f: var(--brand-t);
+
+  --ds-font: var(--font-ui);
+  --ds-mono: var(--mono);
+  --ds-fs-meta: 12px;   /* meta, pills, labels */
+  --ds-fs-body: 13px;   /* sidebar body */
+  --ds-fs-head: 14px;   /* card headline, inputs */
+  --ds-fs-title: 17px;  /* panel title */
+
+  --ds-s1: 4px; --ds-s2: 8px; --ds-s3: 12px; --ds-s4: 16px; --ds-s5: 24px;
+  --ds-r-control: 6px; --ds-r-card: 8px;
+  --ds-target: 40px;    /* minimum control height */
+  --ds-appbar-height: 57px; /* one-row app bar (40px controls + 2 x 8px padding + 1px hairline); the drawing below is 100vh minus this */
+}
+
+/* UNUSED. The app is light only (index.html sets data-theme="light"; nothing sets "dark"). Kept for a later dark design.
+   The old drawing-office dark values, not v5. */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --ds-paper: #1b1a17; --ds-panel: #1b1a17; --ds-surface: #24221f; --ds-hairline: #3a3733; --ds-page: #121110;
+  --ds-ink: #f2efe9; --ds-ink-2: #cfcac1; --ds-muted: #a8a298; --ds-disabled: #847f76;
+  --ds-accent: #7fb0e0; --ds-accent-hover: #9cc4ea; --ds-on-accent: #0f2438;
+  --ds-pending-t: #f2c879;  --ds-pending-f: #3a2c10;
+  --ds-rejected-t: #f5a8a0; --ds-rejected-f: #3d1b19;
+  --ds-accepted-t: #8fd1a2; --ds-accepted-f: #17301f;
+  --ds-neutral-t: #cfcac1;  --ds-neutral-f: #33302b;
+  --ds-selected-t: #a9ccf0; --ds-selected-f: #1c3047;
+}
+
+/* UNUSED, as above: the OS-follows variant. data-theme="light" is always set, so :not([data-theme='light']) never matches. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --ds-paper: #1b1a17; --ds-panel: #1b1a17; --ds-surface: #24221f; --ds-hairline: #3a3733; --ds-page: #121110;
+    --ds-ink: #f2efe9; --ds-ink-2: #cfcac1; --ds-muted: #a8a298; --ds-disabled: #847f76;
+    --ds-accent: #7fb0e0; --ds-accent-hover: #9cc4ea; --ds-on-accent: #0f2438;
+    --ds-pending-t: #f2c879;  --ds-pending-f: #3a2c10;
+    --ds-rejected-t: #f5a8a0; --ds-rejected-f: #3d1b19;
+    --ds-accepted-t: #8fd1a2; --ds-accepted-f: #17301f;
+    --ds-neutral-t: #cfcac1;  --ds-neutral-f: #33302b;
+    --ds-selected-t: #a9ccf0; --ds-selected-f: #1c3047;
+  }
+}
+
+/* One global focus ring, and reduced motion, as in v5. */
+:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
+}

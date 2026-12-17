@@ -8,12 +8,15 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Navigate, NavLink, Route, Routes, useNavigate } from 'react-router-dom'
 import Symbol from './components/Symbol'
+import SparrowLockup from './components/SparrowLockup'
+import { tip } from './design/tooltipCopy'
 import { inviteLink } from './lib/authApi'
 import {
   createApiKey, createTenant, downloadBillingCsv, FEATURES, getBilling, getTenantBilling, inviteAdmin, listApiKeys, listTenants,
   operatorLogin, operatorLogout, operatorMe, revokeApiKey, storedOperator, updateTenant,
   type AdminInvitation, type ApiKey, type BillingReport, type Feature, type Operator, type Tenant, type TenantBilling, type TenantHistory,
 } from './lib/operatorApi'
+import { backdropClose } from './lib/backdropClose'
 import './Portal.css'
 import './Operator.css'
 
@@ -21,10 +24,7 @@ const message = (err: unknown) => (err instanceof Error ? err.message : String(e
 const day = (iso: string) => new Date(iso).toLocaleDateString()
 
 function Brand() {
-  return <div className="brand brand-compact">
-    <span className="brand-mark"><Symbol>account_tree</Symbol></span>
-    <span className="brand-copy"><strong>Inklayer</strong><small>OPERATOR CONSOLE</small></span>
-  </div>
+  return <SparrowLockup module="Operator console" />
 }
 
 function OperatorLogin({ onSignIn }: { onSignIn: (operator: Operator) => void }) {
@@ -65,7 +65,7 @@ function OperatorLogin({ onSignIn }: { onSignIn: (operator: Operator) => void })
 }
 
 function Dialog({ icon, title, blurb, onClose, children }: { icon: string; title: string; blurb: string; onClose: () => void; children: ReactNode }) {
-  return <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+  return <div className="dialog-backdrop" {...backdropClose(onClose)}>
     <section aria-labelledby="op-dialog-title" aria-modal="true" className="member-dialog" role="dialog">
       <header className="dialog-header">
         <span className="dialog-icon"><Symbol>{icon}</Symbol></span>
@@ -245,7 +245,7 @@ function KeysDialog({ tenant, onClose, onChanged }: { tenant: Tenant; onClose: (
   const toggleShared = (on: boolean) => {
     const question = on
       ? `Let ${tenant.name} use the shared app key again? The usual viewer works for its users again.`
-      : `Switch the shared app key off for ${tenant.name}? Its users can then only reach InkLayer through an app that carries one of its own keys; the usual viewer stops working for them at once.`
+      : `Switch the shared app key off for ${tenant.name}? Its users can then only reach Sparrow RMS through an app that carries one of its own keys; the usual viewer stops working for them at once.`
     if (!window.confirm(question)) return
     void act(async () => {
       const updated = await updateTenant(tenant.id, { sharedKey: on })
@@ -336,7 +336,7 @@ function HistoryDialog({ tenant, onClose }: { tenant: TenantBilling; onClose: ()
     {!history && !error && <p className="op-muted">Loading…</p>}
     {history && <>
       <table className="op-mini-table"><thead><tr><th scope="col">Month</th><th scope="col">Cost</th><th scope="col">Calls</th><th scope="col">Drawings run</th></tr></thead><tbody>
-        {months.map((m) => <tr key={m.month} title={FEATURES.filter((f) => m.byFeature[f]).map((f) => `${FEATURE_LABELS[f]}: ${money(m.byFeature[f]!)}`).join('\n')}>
+        {months.map((m) => <tr key={m.month} data-tip={FEATURES.some((f) => m.byFeature[f]) ? `Cost by feature||${FEATURES.filter((f) => m.byFeature[f]).map((f) => `${FEATURE_LABELS[f]}: ${money(m.byFeature[f]!)}`).join(' · ')}` : undefined}>
           <td>{monthName(m.month)}</td><td className="op-num">{money(m.cost)}{m.unpricedCalls > 0 && <small className="op-warn">+{m.unpricedCalls} unpriced</small>}</td>
           <td className="op-num">{count.format(m.calls)}</td><td className="op-num">{m.drawingsRun}</td>
         </tr>)}
@@ -411,7 +411,7 @@ function Billing({ operator, onSignOut }: { operator: Operator; onSignOut: () =>
               <td className="op-num">{count.format(t.calls)}</td>
               <td className="op-num">{t.drawingsRun}</td>
               <td className="op-num">{compact.format(t.tokens.input + t.tokens.cacheRead + t.tokens.cacheWrite)} / {compact.format(t.tokens.output)}</td>
-              <td className="action-cell"><button aria-label={`Six-month history for ${t.name}`} className="icon-button" onClick={() => setHistory(t)} title="Six-month history" type="button"><Symbol>history</Symbol></button></td>
+              <td className="action-cell"><button aria-label={`Six-month history for ${t.name}`} className="icon-button" onClick={() => setHistory(t)} data-tip={tip('operator.history')} type="button"><Symbol>history</Symbol></button></td>
             </tr>)}
           </tbody></table></div>
           : <div className="roster-no-match"><Symbol>domain_add</Symbol><strong>No organisations yet</strong></div>}
@@ -427,17 +427,34 @@ type Open = { kind: 'create' } | { kind: 'admin' | 'edit' | 'keys'; tenant: Tena
 function Console({ operator, onSignOut }: { operator: Operator; onSignOut: () => void }) {
   const [tenants, setTenants] = useState<Tenant[] | null>(null)
   const [query, setQuery] = useState('')
+  const [found, setFound] = useState<{ q: string; list: Tenant[] } | null>(null) // the agent's answer for a search (empty if it failed)
+  const [refresh, setRefresh] = useState(0) // bumped when data changed, so the current search is asked again
   const [dialog, setDialog] = useState<Open>(null)
   const [menu, setMenu] = useState<string | null>(null)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
 
-  const reload = () => listTenants().then(setTenants, (err) => setError(message(err)))
-  useEffect(() => { void reload() }, [])
+  const load = () => listTenants().then(setTenants, (err) => setError(message(err)))
+  const reload = () => { setRefresh((n) => n + 1); return load() }
+  useEffect(() => { void load() }, [])
+  const q = query.trim()
+  useEffect(() => {
+    if (!q) return
+    let stale = false
+    const timer = setTimeout(() => listTenants(q).then((list) => { if (!stale) setFound({ q, list }) }, (err) => {
+      if (stale) return
+      setError(message(err))
+      setFound({ q, list: [] }) // answered, with nothing: ends Loading…, and the error shows
+    }), 250)
+    return () => { stale = true; clearTimeout(timer) }
+  }, [q, refresh])
 
-  const replace = (tenant: Tenant) => setTenants((current) => (current ?? []).some((t) => t.id === tenant.id)
-    ? (current ?? []).map((t) => (t.id === tenant.id ? tenant : t))
-    : [...(current ?? []), tenant].sort((a, b) => a.name.localeCompare(b.name)))
+  const replace = (tenant: Tenant) => {
+    setTenants((current) => (current ?? []).some((t) => t.id === tenant.id)
+      ? (current ?? []).map((t) => (t.id === tenant.id ? tenant : t))
+      : [...(current ?? []), tenant].sort((a, b) => a.name.localeCompare(b.name)))
+    setRefresh((n) => n + 1)
+  }
 
   const setStatus = (tenant: Tenant, status: 'active' | 'suspended') => {
     setMenu(null)
@@ -452,7 +469,8 @@ function Console({ operator, onSignOut }: { operator: Operator; onSignOut: () =>
   }
 
   const all = tenants ?? []
-  const shown = all.filter((t) => `${t.name} ${t.region ?? ''}`.toLowerCase().includes(query.toLowerCase()))
+  const searching = q !== '' && found?.q !== q // a search the agent hasn't answered yet
+  const shown = q ? (found?.list ?? []) : all
   const stats = [
     { label: 'Organisations', value: all.length, icon: 'domain', tone: 'indigo' },
     { label: 'Active', value: all.filter((t) => t.open).length, icon: 'check_circle', tone: 'teal' },
@@ -487,7 +505,7 @@ function Console({ operator, onSignOut }: { operator: Operator; onSignOut: () =>
         <div className="roster-tools">
           <label className="roster-search"><Symbol>search</Symbol><input aria-label="Search organisations" onChange={(event) => setQuery(event.target.value)} placeholder="Search by name or region" value={query} /></label>
         </div>
-        {tenants === null ? <div className="roster-no-match"><span>Loading…</span></div>
+        {tenants === null || searching ? <div className="roster-no-match"><span>Loading…</span></div>
           : shown.length ? <div className="roster-table-wrap"><table className="roster-table"><thead><tr><th scope="col">Organisation</th><th scope="col">Status</th><th scope="col">Users / seats</th><th scope="col">HAZOP runs</th><th scope="col">Admins</th><th scope="col">Contract end</th><th aria-label="Actions" scope="col" /></tr></thead><tbody>
             {shown.map((t) => <tr key={t.id}>
               <td><span className="op-org"><strong>{t.name}</strong><small>{[t.region?.toUpperCase(), `Created ${day(t.createdAt)}`, t.createdBy && `by ${t.createdBy}`].filter(Boolean).join(' · ')}</small>

@@ -289,10 +289,11 @@ def build_xlsx(study_id, deviations, out, template=DEFAULT):
     t = load_template(template)
     nodes = {}
     for d in deviations:
-        nodes.setdefault(d['nodeId'], (d['nodeLabel'], []))[1].append(d)
+        nodes.setdefault(d.get('nodeUuid') or d['nodeId'], (d.get('currentNodeLabel') or d['nodeLabel'], []))[1].append(d)
     if not nodes:
         raise ValueError('no deviations to export')
     wb = Workbook()
+    wb.properties.creator, wb.properties.title = 'Sparrow RMS', t['title']
     wb.remove(wb.active)
     used = set()
     for label, devs in nodes.values():

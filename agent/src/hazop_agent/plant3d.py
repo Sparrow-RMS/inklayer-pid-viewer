@@ -42,6 +42,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
 from . import tenancy, tracing, usage
+from .errors import public_error
 from .pipeline import jobs
 from .streaming import STREAM_HEADERS, with_heartbeat
 
@@ -124,7 +125,7 @@ def _line(event):
 @router.get('/agent/plant3d/{job_id}')
 async def get_page(job_id: str):
     # Job ids are <slug>-<12 hex>; anything else could walk out of the jobs root.
-    if not re.fullmatch(r'[a-z0-9-]+', job_id):
+    if not jobs.is_job_id(job_id):
         raise HTTPException(404, 'no such 3D view')
     path = page_path(job_id)
     if not path.exists():
@@ -209,7 +210,7 @@ async def _run(key, name, data, generation):
         async for line in _write_page(job_id, name, data):
             await generation.publish(line)
     except Exception as err:  # noqa: BLE001 — reported to every follower
-        await generation.publish(_line({'type': 'error', 'message': f'{type(err).__name__}: {err}'}))
+        await generation.publish(_line({'type': 'error', 'message': public_error(err, '3D view')}))
     finally:
         if _generations.get(key) is generation:
             del _generations[key]
@@ -258,7 +259,7 @@ async def _write_page(job_id, name, data):
             run.end(outputs=tracing.claude_output(message))
             usage.record_claude(message, model_name())
     except Exception as err:  # noqa: BLE001 — reported to the viewer instead of a dropped stream
-        yield _line({'type': 'error', 'message': f'{type(err).__name__}: {err}'})
+        yield _line({'type': 'error', 'message': public_error(err, '3D view')})
         return
 
     if message.stop_reason == 'refusal':
@@ -268,13 +269,13 @@ async def _write_page(job_id, name, data):
     if message.stop_reason == 'max_tokens':
         yield _line({'type': 'error', 'message': (
             f'The 3D page was cut off before it was finished: Claude used all {MAX_TOKENS:,} output tokens '
-            f'({written:,} characters of page written, the rest on reasoning). Try again, or set PLANT3D_MODEL to a different model.')})
+            f'({written:,} characters of page written, the rest on reasoning). Please try again.')})
         return
     html = extract_html(''.join(b.text for b in message.content if b.type == 'text'))
     if not html:
         yield _line({'type': 'error', 'message': "Claude's answer did not contain an HTML page."})
         return
-    page_path(job_id).write_text(html)
+    page_path(job_id).write_text(html, encoding='utf-8')
     jobs.ensure_job(job_id, plant3d={'model': message.model, 'generatedAt': jobs.now_iso(),
                                      'inputTokens': message.usage.input_tokens, 'outputTokens': message.usage.output_tokens})
     yield _line({'type': 'result', 'jobId': job_id, 'url': url})

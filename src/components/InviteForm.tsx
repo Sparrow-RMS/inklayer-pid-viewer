@@ -54,7 +54,7 @@ export default function InviteForm() {
       </button>)}
     </div>
     {error && <p className="auth-error" role="alert">{error}</p>}
-    <button className="button-primary invite-submit" disabled={busy} type="submit"><Symbol>link</Symbol>Create invite</button>
+    <button className="button-primary invite-submit" disabled={busy} type="submit"><Symbol>link</Symbol>{busy ? 'Creating the invite…' : 'Create invite'}</button>
     {link && <div className="invite-link" role="status">
       <span>Link copied. It works once and expires in 7 days. Send it to the invitee.</span>
       <input aria-label="Invite link" onFocus={(event) => event.target.select()} readOnly value={link} />

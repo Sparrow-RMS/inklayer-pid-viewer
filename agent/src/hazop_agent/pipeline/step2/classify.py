@@ -11,6 +11,7 @@ per page); `assemble_page` is the free, pure half (id validation, geometry
 derivation, coverage diagnostics).
 """
 from ..geometry import clamp_bbox, drawn_bbox
+from ...errors import public_error
 from ..jobs import now_iso
 from ..llm import image_part, structured_call, text_part
 from ..documents import format_documents
@@ -79,8 +80,9 @@ async def collect_page(page, step1_page, opts):
         )
         on_progress({'phase': 'page-done', 'pageIndex': page_index, 'processes': len(parsed['processes'])})
     except Exception as err:  # noqa: BLE001 — a failed page is recorded, not fatal
-        on_progress({'phase': 'page-failed', 'pageIndex': page_index, 'error': str(err)})
-        parsed = {'processes': [], 'pageNotes': '', 'error': str(err)}
+        error = public_error(err, f'page {page_index} classification')
+        on_progress({'phase': 'page-failed', 'pageIndex': page_index, 'error': error})
+        parsed = {'processes': [], 'pageNotes': '', 'error': error}
 
     return {'pageIndex': page_index, 'step1Page': step1_page, 'classifiable': classifiable, 'raw': parsed}
 
@@ -91,9 +93,9 @@ def _network_parts(network_doc, page_index, entities):
     if page is None:
         return []
     return [text_part(
-        'Process links traced exactly from the drawn pipework (no model involved): which equipment / connector '
+        'Candidate links inferred from drawn pipework and extracted symbols: which equipment / connector '
         'reaches which, through which valves, with flow direction where the drawing shows it ("->"; "--" where it '
-        'does not). A link listed here is exact; but tracing can miss a connection in a dense area, so a pair NOT listed may still be connected: then read the image. Use the links for flow paths, inlets and outlets.\n'
+        'does not). Traced links can be incorrect or incomplete: check the drawing and other evidence, and record uncertainty. An unlisted pair may still be connected. Use these links as evidence for flow paths, inlets and outlets.\n'
         + format_links(page, entities))]
 
 

@@ -1,0 +1,48 @@
+/* Floating cards over the drawing. The layer is placed over the engine's scroll area; only its children take taps. */
+.sp-layer { position: absolute; z-index: 20; pointer-events: none; }
+.sp-layer > * { pointer-events: auto; }
+.sp-float { position: absolute; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--sh-float); cursor: default; font: 400 12.5px/1.4 var(--font-ui); color: var(--ink2); }
+
+.sp-guide { top: 12px; left: 12px; max-width: min(300px, calc(100% - 24px)); display: flex; gap: 10px; padding: 10px 6px 10px 12px; }
+.sp-guide b { display: block; color: var(--ink); margin-bottom: 1px; }
+.sp-guide-bulb { flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; background: var(--amber-t); color: var(--amber); }
+.sp-guide .sp-ibtn { flex: none; align-self: flex-start; }
+
+/* Region tag, top right. Keeps the .ds-zoom-label class (specs and ViewportZoomLabel.css know it), so reset that file's bottom-left placement. */
+.sp-rtag.ds-zoom-label { top: 12px; right: 12px; left: auto; bottom: auto; display: flex; align-items: center; gap: 10px; max-width: calc(100% - 24px); padding: 5px 5px 5px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--sh-float); color: var(--ink2); font: 500 12px/1.3 var(--font-ui); }
+
+.sp-zval { min-width: 48px; text-align: center; font: 600 12px var(--font-ui); color: var(--ink2); font-variant-numeric: tabular-nums; }
+
+.sp-legend { right: 12px; top: 56px; width: 290px; max-width: calc(100% - 24px); max-height: calc(100% - 68px); overflow-y: auto; overscroll-behavior: contain; padding: 14px 16px; }
+.sp-legend h4 { margin: 0 0 6px; font: 700 11px var(--font-ui); letter-spacing: .08em; text-transform: uppercase; color: var(--mut); }
+.sp-legend section + section { margin-top: 12px; }
+.sp-legend p { margin: 4px 0; }
+.sp-legend-row { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+.sp-legend-row i { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+.sp-legend kbd { font: 600 11px var(--mono); background: var(--stage); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; }
+
+@media (prefers-reduced-motion: no-preference) { .sp-guide, .sp-legend { animation: sp-float-in .15s ease-out; } }
+@keyframes sp-float-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.ds-zoom-label-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The drawing toolbar (v5 .tbar). The engine owns the tool row: restyle it here, hide its own zoom group (ours is the one, driven by viewportZoom), and add our right end. */
+.ds-stage [class*='_viewerContainer-header_'] { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 4px; padding: 5px 20px; background: #F7F7F9; border-bottom: 1px solid var(--line); box-sizing: border-box; height: auto; min-height: 0; }
+.ds-stage [class*='_viewerContainer-header_'] > .rt-Flex { flex: 0 1 auto; flex-wrap: wrap; gap: 2px; min-width: 0; }
+/* the engine's zoom out / in / dropdown, and the separator after them */
+.ds-stage [class*='_viewerContainer-header_'] > .rt-Flex > .rt-Flex:first-child,
+.ds-stage [class*='_viewerContainer-header_'] > .rt-Flex > .rt-Flex:first-child + .rt-Separator { display: none; }
+.ds-stage [class*='_viewerContainer-header_'] .rt-Separator { height: 20px; margin: 0 6px; background: var(--line); }
+/* the engine's page pill at the bottom of the drawing: the page buttons are in the toolbar now */
+.ds-stage [class*='_viewerContainer_'] > .rt-Box > .rt-r-position-absolute.rt-r-bottom { display: none; }
+/* tools: flat 32px buttons, the active one in the green tint */
+.ds-stage [class*='_viewerContainer-header_'] .rt-BaseButton { box-shadow: none; background: none; color: var(--ink2); border-radius: var(--r-input); }
+.ds-stage [class*='_viewerContainer-header_'] .rt-BaseButton:hover:not(:disabled) { background: var(--seg); }
+.ds-stage [class*='_viewerContainer-header_'] .rt-BaseButton.rt-variant-soft { background: var(--brand-t); color: var(--brand-h); box-shadow: inset 0 0 0 1px var(--brand-t2); }
+.ds-stage [class*='_viewerContainer-header_'] .rt-BaseButton:disabled { opacity: .45; }
+.ds-stage [class*='_viewerContainer-header_'] .rt-BaseButton:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.sp-tbar-right { margin-left: auto; display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+.sp-tgroup { display: flex; align-items: center; gap: 2px; }
+.sp-tdv { width: 1px; height: 20px; margin: 0 6px; background: var(--line); }
+.sp-pg { padding: 0 4px; font: 600 12.5px var(--font-ui); color: var(--ink2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sp-zval { min-width: 48px; text-align: center; font: 600 12px var(--font-ui); color: var(--ink2); font-variant-numeric: tabular-nums; }
+@media (max-width: 700px) { .ds-stage [class*='_viewerContainer-header_'] { padding: 5px 12px; } }

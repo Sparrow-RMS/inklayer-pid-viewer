@@ -22,6 +22,7 @@ from ..geometry import (
     bbox_center, bbox_from_points, bbox_gap, clamp_bbox, containment, distance, iou,
     point_in_bbox, sort_key_top_left, union_bbox, union_bboxes,
 )
+from ...errors import public_error
 from ..jobs import now_iso
 from ..llm import image_part, map_limit, structured_call, text_part
 from ..pdf import extract_text_items, extract_vector_segments, page_geometry, render_region, to_data_url
@@ -140,8 +141,9 @@ async def collect_page(page, page_index, opts):
         try:
             return await _read_page_meta(page, page_index, text_items, page_px)
         except Exception as err:  # noqa: BLE001 — one failed call must not sink the page
-            on_progress({'phase': 'page-meta-failed', 'pageIndex': page_index, 'error': str(err)})
-            return {'error': str(err)}
+            error = public_error(err, f'page {page_index} metadata read')
+            on_progress({'phase': 'page-meta-failed', 'pageIndex': page_index, 'error': error})
+            return {'error': error}
 
     async def tile_worker(tile, _index):
         try:
@@ -149,8 +151,9 @@ async def collect_page(page, page_index, opts):
             on_progress({'phase': 'tile-done', 'pageIndex': page_index, 'tile': tile['id'], 'entities': len(result['entities'])})
             return {'tile': tile, **result}
         except Exception as err:  # noqa: BLE001
-            on_progress({'phase': 'tile-failed', 'pageIndex': page_index, 'tile': tile['id'], 'error': str(err)})
-            return {'tile': tile, 'entities': [], 'tileNotes': '', 'error': str(err)}
+            error = public_error(err, f"tile {tile['id']} read")
+            on_progress({'phase': 'tile-failed', 'pageIndex': page_index, 'tile': tile['id'], 'error': error})
+            return {'tile': tile, 'entities': [], 'tileNotes': '', 'error': error}
 
     meta_task = asyncio.ensure_future(meta())
     tile_results = await map_limit(plan['tiles'], concurrency, tile_worker)

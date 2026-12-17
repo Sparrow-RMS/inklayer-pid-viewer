@@ -2,6 +2,8 @@
 capacity fairly, a run outlives its browser, and a drawing already run skips the queue."""
 import asyncio
 import json
+import logging
+import sqlite3
 from contextlib import closing
 
 import pytest
@@ -9,9 +11,11 @@ from fastapi.testclient import TestClient
 
 from hazop_agent import auth, run_queue, runs, server, tenancy
 from hazop_agent.auth import current_user
+from hazop_agent.errors import AUTH
 from hazop_agent.pipeline import jobs
 
 from .conftest import FIXTURE_PDF, TEST_TENANT, user_as
+from .test_public_errors import assert_clean, assert_logged, provider_down
 
 OTHER = 'other-tenant'
 client = TestClient(server.app)
@@ -143,17 +147,38 @@ async def test_a_queued_run_can_be_cancelled_and_gives_its_slot_back(monkeypatch
     assert started_names() == ['a1']
 
 
-async def test_a_failed_run_gives_its_slot_back(monkeypatch):
+async def test_an_error_outside_the_graph_also_reaches_followers_as_public_text(monkeypatch, caplog):
+    # Raised before pipeline_events' own try, so it is run_queue._execute's except that reports it.
+    async def broken(pdf, max_nodes):
+        raise provider_down()
+        yield
+
+    monkeypatch.setattr(server, 'pipeline_events', broken)
+    with caplog.at_level(logging.WARNING):
+        run_id = await queue(TEST_TENANT, 'a1')
+        await until(lambda: not _rows())
+    events = [e async for e in run_queue.follow(run_id)]
+    assert events[-1] == {'type': 'error', 'message': AUTH}
+    assert_clean(json.dumps(events))
+    assert_logged(caplog)
+    with closing(auth._connect()) as conn:
+        assert runs.used(conn, TEST_TENANT) == 0
+
+
+async def test_a_failed_run_gives_its_slot_back_and_tells_followers_only_the_public_text(monkeypatch, caplog):
     class Broken:
         async def astream(self, payload, config, stream_mode):
-            raise RuntimeError('provider down')
+            raise provider_down()
             yield
 
     monkeypatch.setattr(server, 'graph', Broken())
-    run_id = await queue(TEST_TENANT, 'a1')
-    await until(lambda: not _rows())
+    with caplog.at_level(logging.WARNING):
+        run_id = await queue(TEST_TENANT, 'a1')
+        await until(lambda: not _rows())
     events = [e async for e in run_queue.follow(run_id)]
-    assert events[-1]['type'] == 'error' and 'provider down' in events[-1]['message']
+    assert events[-1] == {'type': 'error', 'message': AUTH}
+    assert_clean(json.dumps(events))
+    assert_logged(caplog)
     with closing(auth._connect()) as conn:
         assert runs.used(conn, TEST_TENANT) == 0
 
@@ -226,3 +251,68 @@ async def test_with_room_to_spare_one_organisation_still_runs_one_at_a_time():
     FakeGraph.gate.set()
     await until(lambda: not _rows())
     assert started_names() == ['a1', 'a2']
+
+
+# --- an organisation whose access has ended ------------------------------------------------------
+
+def set_tenant(tenant_id, status='active', contract_end=None):
+    with closing(auth._connect()) as conn, conn:
+        conn.execute('INSERT OR REPLACE INTO tenants (id, name, created_at, status, contract_end) VALUES (?, ?, ?, ?, ?)',
+                     (tenant_id, tenant_id, '2026-01-01', status, contract_end))
+
+
+def slot_used(tenant_id):
+    with closing(auth._connect()) as conn:
+        return runs.used(conn, tenant_id)
+
+
+async def test_queued_runs_of_a_suspended_organisation_never_start_and_give_their_slot_back():
+    set_tenant(TEST_TENANT, status='suspended')
+    run_id = await queue(TEST_TENANT, 'a1')
+    await until(lambda: not _rows())
+    events = [e async for e in run_queue.follow(run_id)]
+    assert [e['type'] for e in events] == ['queued', 'error'] and events[-1]['message'] == run_queue.ENDED
+    assert FakeGraph.started == [] and slot_used(TEST_TENANT) == 0
+    assert not (jobs.tenant_root(TEST_TENANT) / run_queue.QUEUE_DIR / run_id).exists()
+
+
+async def test_a_run_going_when_the_contract_ends_stops_and_gives_its_slot_back():
+    set_tenant(TEST_TENANT, contract_end='2999-01-01')
+    FakeGraph.gate = asyncio.Event()
+    run_id = await queue(TEST_TENANT, 'a1')
+    await until(lambda: len(FakeGraph.started) == 1)
+    set_tenant(TEST_TENANT, contract_end='2000-01-01')
+    FakeGraph.gate.set()
+    await until(lambda: not _rows())
+    events = [e async for e in run_queue.follow(run_id)]
+    assert events[-1] == {'type': 'error', 'message': run_queue.ENDED} and 'result' not in [e['type'] for e in events]
+    assert slot_used(TEST_TENANT) == 0
+
+
+async def test_one_queued_run_failing_to_end_does_not_strand_the_others(monkeypatch):
+    set_tenant(TEST_TENANT, status='suspended')
+    real_finish = runs.finish
+    bad = []
+
+    def finish(run_id, produced):
+        if run_id in bad:
+            raise sqlite3.OperationalError('database is locked')
+        real_finish(run_id, produced)
+
+    monkeypatch.setattr(runs, 'finish', finish)
+    bad.append(await queue(TEST_TENANT, 'a1'))
+    good = await queue(TEST_TENANT, 'a2')
+    await until(lambda: states() == {(TEST_TENANT, 'a1.pdf'): 'queued'})  # a2 ended; a1 waits to be tried again
+    assert [e['type'] for e in [e async for e in run_queue.follow(good)]] == ['queued', 'error']
+    bad.clear()
+    run_queue.wake()
+    await until(lambda: not _rows())
+    assert slot_used(TEST_TENANT) == 0
+
+
+def test_a_locked_database_while_checking_the_organisation_does_not_stop_a_run(monkeypatch):
+    def locked(_conn):
+        raise sqlite3.OperationalError('database is locked')
+
+    monkeypatch.setattr(run_queue, '_closed_tenants', locked)
+    assert run_queue._is_open(TEST_TENANT) is True

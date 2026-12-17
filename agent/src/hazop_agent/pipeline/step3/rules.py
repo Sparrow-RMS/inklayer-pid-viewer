@@ -25,6 +25,9 @@ RELIEF_CATEGORIES = {'valve', 'fitting', 'instrument'}
 LOOP_REACH = 0.04
 RELIEF_TAG = re.compile(r'^(PSV|PRV|PVRV|PVSV|TSV|BDV|RD|VB|BV|EV)\b', re.I)
 RELIEF_WORDS = ('relief', 'safety valve', 'rupture', 'breather', 'vacuum', 'vent valve', 'flame arrest')
+THERMAL_TAG = re.compile(r'^(TRV|TSV)\b', re.I)
+# What a relief device's pipe path runs through when it is traced to equipment.
+PIPED = {'line', 'valve', 'fitting'}
 ATMOSPHERIC = re.compile(r'\bATM', re.I)
 # Nearest equipment within this gap is taken as what a relief device protects,
 # when the drawing's connections don't say.
@@ -110,21 +113,44 @@ def is_relief(e):
     return bool(RELIEF_TAG.match(e.get('tag') or '')) or any(w in text for w in RELIEF_WORDS)
 
 
+def is_thermal_relief(e):
+    return bool(THERMAL_TAG.match(e.get('tag') or '')) or 'thermal' in (e.get('type') or '').lower()
+
+
 def relief_devices(entities):
-    """Each relief device with the equipment it protects: a drawn connection
-    first, else the nearest equipment symbol."""
+    """Each relief device with the equipment it protects, and `alsoTouches`:
+    equipment a thermal relief valve is drawn touching that its pipes do not
+    reach, which needs validation.
+    - A thermal relief valve (TRV) sits on a pipe and protects the blocked-in
+      line of the equipment that pipe reaches: follow its inlet and outlet
+      pipes (and inline valves) one step to equipment first.
+    - Any other relief device (PSV on a vessel) protects the equipment it is
+      drawn on; its outlet pipe goes to a flare or vent, so it is followed
+      only when nothing is drawn directly.
+    - Else the nearest equipment symbol."""
     equipment = [e for e in entities if e['category'] == 'equipment']
     by_id = {e['id']: e for e in entities}
+
+    def eq_ids(ids):
+        return [c for c in ids if (by_id.get(c) or {}).get('category') == 'equipment']
+
     out = []
     for e in entities:
         if not is_relief(e):
             continue
-        connected = [c for c in e.get('resolvedConnections') or [] if (by_id.get(c) or {}).get('category') == 'equipment']
-        if not connected and equipment:
+        neighbours = e.get('resolvedConnections') or []
+        direct = eq_ids(neighbours)
+        piped = [n for n in neighbours if (by_id.get(n) or {}).get('category') in PIPED]
+        traced = list(dict.fromkeys(q for n in piped for q in eq_ids(by_id[n].get('resolvedConnections') or [])))
+        first, second = (traced, direct) if is_thermal_relief(e) else (direct, traced)
+        protects = first or second
+        also = [q for q in direct if q not in protects] if is_thermal_relief(e) and traced else []
+        if not protects and equipment:
             nearest = min(equipment, key=lambda q: bbox_gap(q['bbox'], e['bbox']))
             if bbox_gap(nearest['bbox'], e['bbox']) <= RELIEF_REACH:
-                connected = [nearest['id']]
-        out.append({'id': e['id'], 'tag': e.get('tag'), 'setPressure': _attrs(e).get('setPressure'), 'protects': connected})
+                protects = [nearest['id']]
+        out.append({'id': e['id'], 'tag': e.get('tag'), 'setPressure': _attrs(e).get('setPressure'), 'protects': protects,
+                    'alsoTouches': also})
     return out
 
 

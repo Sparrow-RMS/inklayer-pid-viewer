@@ -11,6 +11,7 @@ scan plus one model call), `assemble_page` the free, pure half.
 """
 import re
 
+from ...errors import public_error
 from ..jobs import now_iso
 from ..documents import format_documents
 from ..llm import image_part, structured_call, text_part
@@ -64,7 +65,7 @@ async def collect_page(page, step1_page, opts=None):
         error = None
         on_progress({'phase': 'page-done', 'pageIndex': page_index, 'interlocks': len(parsed.get('interlocks') or [])})
     except Exception as err:  # noqa: BLE001 — a failed page is recorded, not fatal
-        parsed, error = {'tablePresent': False, 'tableTitle': '', 'modes': [], 'interlocks': [], 'notes': ''}, str(err)
+        parsed, error = {'tablePresent': False, 'tableTitle': '', 'modes': [], 'interlocks': [], 'notes': ''}, public_error(err, f'page {page_index} C&E table read')
         on_progress({'phase': 'page-failed', 'pageIndex': page_index, 'error': error})
 
     return {'pageIndex': page_index, 'marks': marks, 'raw': parsed, 'error': error}

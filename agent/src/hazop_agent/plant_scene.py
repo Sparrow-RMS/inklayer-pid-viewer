@@ -27,12 +27,12 @@ import asyncio
 import collections
 import json
 import os
-import re
 import statistics
 
 from fastapi import APIRouter, HTTPException, Query
 
 from . import tenancy, usage
+from .errors import public_error
 from .pipeline import jobs, llm
 from .pipeline.pdf import load_pdf, render_region, to_data_url
 
@@ -178,7 +178,7 @@ def compose_page(step1_page, network_page, forms):
 
 
 def _require(job_id):
-    if not re.fullmatch(r'[a-z0-9-]+', job_id) or not jobs.has_artifact(job_id, 'step1'):
+    if not jobs.is_job_id(job_id) or not jobs.has_artifact(job_id, 'step1'):
         raise HTTPException(404, 'run the HAZOP pipeline on this drawing first: the 3D nodes view is built from its results')
     return jobs.read_artifact(job_id, 'step1')
 
@@ -254,7 +254,7 @@ async def generate_forms(job_id: str, force: bool = Query(False)):
                 for page in step1['pages']:
                     forms |= await _forms_for_page(pdf, page)
             except Exception as err:  # noqa: BLE001 — the viewer shows it and keeps the default forms
-                raise HTTPException(502, f'Claude could not size the equipment: {type(err).__name__}: {err}') from err
+                raise HTTPException(502, public_error(err, '3D nodes sizing')) from err
             jobs.write_artifact(job_id, FORMS, {'step1GeneratedAt': step1.get('generatedAt'), 'model': _anthropic_model(),
                                                 'generatedAt': jobs.now_iso(), 'forms': forms})
     return compose(job_id)

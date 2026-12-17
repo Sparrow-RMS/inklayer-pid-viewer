@@ -10,7 +10,6 @@ other provider aren't the nodes this server's runs and worksheets work with.
 Reopening uses the drawing's own file name, so its job id, worksheets, study
 package and chat come back with it, exactly as after an upload.
 """
-import re
 import sqlite3
 from contextlib import closing
 
@@ -25,7 +24,7 @@ router = APIRouter()
 
 def _check_id(job_id):
     # Job ids are <slug>-<12 hex>; anything else could walk out of the jobs root.
-    if not re.fullmatch(r'[a-z0-9-]+', job_id) or not jobs.job_dir(job_id).is_dir():
+    if not jobs.is_job_id(job_id) or not jobs.job_dir(job_id).is_dir():
         raise HTTPException(404, 'no such drawing')
 
 
@@ -64,6 +63,7 @@ def _summary(job_id, counts):
         'deviations': deviations,
         'nodesWithWorksheet': worksheet_nodes,
         'has3dView': (jobs.job_dir(job_id) / 'plant3d.html').exists(),
+        'source': manifest.get('source'),
     }
 
 
@@ -73,7 +73,7 @@ async def list_drawings():
     if not root.exists():
         return []
     counts = _worksheet_counts()
-    found = [_summary(d.name, counts) for d in root.iterdir() if d.is_dir() and d.name != 'studies']
+    found = [_summary(d.name, counts) for d in root.iterdir() if d.is_dir() and d.name != 'studies' and jobs._SAFE_ID.fullmatch(d.name)]
     return sorted((f for f in found if f), key=lambda f: f['updatedAt'] or '', reverse=True)
 
 

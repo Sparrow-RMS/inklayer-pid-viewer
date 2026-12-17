@@ -21,6 +21,7 @@ from pathlib import Path
 
 from langgraph.config import get_stream_writer
 
+from ..errors import scrub
 from ..pipeline import documents as study_docs
 from ..pipeline import jobs, llm, network
 from ..pipeline.pdf import load_pdf
@@ -37,7 +38,15 @@ DOCUMENT_STEPS = ('step2', 'sheet', 'step3')
 
 
 def _stable(doc):
-    return {k: v for k, v in doc.items() if k not in _VOLATILE_KEYS}
+    def without_node_uuid(value):
+        if isinstance(value, dict):
+            return {key: without_node_uuid(item) for key, item in value.items()
+                    if key not in ('nodeUuid', 'nodeIdentityJobId', 'memberNodeUuids')}
+        if isinstance(value, list):
+            return [without_node_uuid(item) for item in value]
+        return value
+
+    return without_node_uuid({k: v for k, v in doc.items() if k not in _VOLATILE_KEYS})
 
 
 def _progress(step):
@@ -72,7 +81,7 @@ async def _run_step(state: HazopState, *, step, artifact, compute, replay, summa
         step in DOCUMENT_STEPS and state.get('documents_changed', False))
     raw_ok = jobs.has_artifact(job_id, raw_artifact) and (can_replay is None or can_replay())
     have = jobs.has_artifact(job_id, artifact)
-    previous = jobs.read_artifact(job_id, artifact) if have else None
+    previous = scrub(jobs.read_artifact(job_id, artifact)) if have else None  # saved before errors were hidden: raw text goes out of here
 
     # A result that fails the step's own check (step 1 with no entities, step 3
     # with no nodes) is never kept, and one already kept is recomputed: a failed
@@ -83,12 +92,13 @@ async def _run_step(state: HazopState, *, step, artifact, compute, replay, summa
     result = None
     if not stale and raw_ok and (state.get('replay') or not have or can_replay is not None):
         started = time.monotonic()
-        replayed = replay(jobs.read_artifact(job_id, raw_artifact))
+        replayed = scrub(replay(jobs.read_artifact(job_id, raw_artifact)))
         replayed['durationMs'] = round((time.monotonic() - started) * 1000)
         if usable(replayed):
             changed = previous is None or _stable(previous) != _stable(replayed)
             if changed:
-                jobs.write_artifact(job_id, artifact, replayed)
+                if step not in ('step3', 'consolidate'):  # these are written by the identity publish below
+                    jobs.write_artifact(job_id, artifact, replayed)
                 result = replayed
             else:
                 result = previous
@@ -109,10 +119,47 @@ async def _run_step(state: HazopState, *, step, artifact, compute, replay, summa
             if 'pageCount' in full:
                 raw_doc = {'fileName': full['fileName'], 'pageCount': full['pageCount'], 'pages': raw}
             jobs.write_artifact(job_id, raw_artifact, raw_doc)
-            jobs.write_artifact(job_id, artifact, full)
-            # model: which one produced this provider's results, for pipeline/compare.py.
-            jobs.ensure_job(job_id, lastStep=step if step != 'consolidate' else 'step3-consolidate', model=llm.model_name())
+            if step not in ('step3', 'consolidate'):  # these are written by the identity publish below
+                jobs.write_artifact(job_id, artifact, full)
         result, changed, status = full, True, 'computed'
+
+    # UUID decoration belongs at the finalized artifact boundary. Keep it out
+    # of shared node assembly and out of the stable-change comparison above:
+    # adding identities to an older cache must not trigger paid downstream work.
+    # An unusable result (no nodes) is never published: it would overwrite step3.json and retire the saved identities.
+    if step == 'step3' and usable(result):
+        from ..node_identity import assign_node_uuids, write_artifact_atomic
+        published_for_job = previous is not None and previous.get('nodeIdentityJobId') == job_id
+        allow_exact_record = published_for_job and (
+            status == 'cached' or (status == 'replayed' and not changed)
+        )
+
+        def publish(enriched):
+            if not jobs.has_artifact(job_id, artifact) or jobs.read_artifact(job_id, artifact) != enriched:
+                write_artifact_atomic(job_id, artifact, enriched)
+
+        result = assign_node_uuids(job_id, result, step1=state['step1'],
+                                   allow_exact_record=allow_exact_record, publish=publish)
+    elif step == 'consolidate' and usable(result):
+        from ..node_identity import assign_reduced_node_uuids, write_artifact_atomic
+        published_for_job = previous is not None and previous.get('nodeIdentityJobId') == job_id
+        allow_exact_record = published_for_job and (
+            status == 'cached' or (status == 'replayed' and not changed)
+        )
+
+        def publish(enriched):
+            if not jobs.has_artifact(job_id, artifact) or jobs.read_artifact(job_id, artifact) != enriched:
+                write_artifact_atomic(job_id, artifact, enriched)
+
+        result = assign_reduced_node_uuids(
+            job_id, result, base_document=state['step3'], step1=state['step1'],
+            allow_exact_record=allow_exact_record, publish=publish,
+        )
+
+    # After the identity publish, so a failed publish doesn't leave lastStep claiming step3 is done.
+    # model: which one produced this provider's results, for pipeline/compare.py.
+    if status == 'computed' and usable(result):
+        jobs.ensure_job(job_id, lastStep=step if step != 'consolidate' else 'step3-consolidate', model=llm.model_name())
 
     issues, failure = check(result)
     return {
@@ -175,7 +222,7 @@ async def extract(state: HazopState):
         issues = []
         for page in result['pages']:
             for failed in page['diagnostics']['failedTiles']:
-                issues.append({'page': page['pageIndex'], 'problem': f"tile {failed['tile']} failed: {failed['error']}"})
+                issues.append({'page': page['pageIndex'], 'problem': f"part of the page could not be read: {failed['error']}"})
             if (page.get('drawingMeta') or {}).get('error'):
                 issues.append({'page': page['pageIndex'], 'problem': f"page metadata pass failed: {page['drawingMeta']['error']}"})
         failure = None if result['totals']['entities'] else 'step1 extracted no entities — nothing to classify'
@@ -209,7 +256,7 @@ async def trace(state: HazopState):
     job_id = state['job_id']
     artifact = 'step1-network'
     stale = _forced(state, 'network') or state.get('upstream_changed', False)
-    previous = jobs.read_artifact(job_id, artifact) if jobs.has_artifact(job_id, artifact) else None
+    previous = scrub(jobs.read_artifact(job_id, artifact)) if jobs.has_artifact(job_id, artifact) else None
     if previous is not None and not stale:
         result, changed, status = previous, False, 'cached'
     else:

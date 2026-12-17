@@ -193,19 +193,32 @@ def _parse_unconstrained(text, schema):
     return value, None
 
 
-async def anthropic_structured_call(*, system, content, schema, schema_name, model=None):
-    """structured_call on Claude, whatever PIPELINE_PROVIDER says."""
+def _add_usage(total, message):
+    """Adds a Claude message's tokens to `total`; `input` counts cached tokens, as OpenAI's does."""
+    u = message.usage
+    count = lambda name: getattr(u, name, 0) or 0
+    total['input'] += count('input_tokens') + count('cache_creation_input_tokens') + count('cache_read_input_tokens')
+    total['cached'] += count('cache_read_input_tokens')
+    total['output'] += count('output_tokens')
+
+
+async def anthropic_structured_call(*, system, content, schema, schema_name, model=None, with_usage=False):
+    """structured_call on Claude, whatever PIPELINE_PROVIDER says. With `with_usage`,
+    returns `(parsed, tokens)`, the tokens summed over the repair turn too."""
     with tracing.for_tenant():
         return await _anthropic_structured_call(system=system, content=content, schema=schema, schema_name=schema_name,
-                                                model=model or anthropic_model_name())
+                                                model=model or anthropic_model_name(), with_usage=with_usage)
 
 
-async def _anthropic_structured_call(*, system, content, schema, schema_name, model):
+async def _anthropic_structured_call(*, system, content, schema, schema_name, model, with_usage):
+    tokens = {'input': 0, 'cached': 0, 'output': 0}
+    result = lambda value: (value, tokens) if with_usage else value
     messages = [{'role': 'user', 'content': [_anthropic_part(p) for p in content]}]
     if schema_name not in _uncompilable_schemas:
         try:
             message = await _anthropic_message(system=system, messages=messages, model=model, schema=schema)
-            return json.loads(_answer_text(message))
+            _add_usage(tokens, message)
+            return result(json.loads(_answer_text(message)))
         except BadRequestError as err:
             # The API has no distinct error type for this; it is a 400 with this message.
             if 'grammar is too large' not in str(err):
@@ -216,22 +229,25 @@ async def _anthropic_structured_call(*, system, content, schema, schema_name, mo
     # validated here, with one repair turn if it doesn't conform.
     system = f'{system}\n\n{SCHEMA_INSTRUCTIONS}{json.dumps(schema)}'
     message = await _anthropic_message(system=system, messages=messages, model=model)
+    _add_usage(tokens, message)
     value, problem = _parse_unconstrained(_answer_text(message), schema)
     if problem is None:
-        return value
+        return result(value)
     messages += [
         {'role': 'assistant', 'content': _echo(message.content)},
         {'role': 'user', 'content': f'Your answer does not conform to the schema: {problem}\n\nSend the whole corrected JSON object.'},
     ]
     message = await _anthropic_message(system=system, messages=messages, model=model)
+    _add_usage(tokens, message)
     value, problem = _parse_unconstrained(_answer_text(message), schema)
     if problem is not None:
         raise RuntimeError(f'Claude\'s {schema_name} answer did not conform to its schema after a repair turn: {problem}')
-    return value
+    return result(value)
 
 
-async def structured_call(*, system, content, schema, schema_name, model=None):
-    """One structured-output call. Returns the parsed object.
+async def structured_call(*, system, content, schema, schema_name, model=None, with_usage=False):
+    """One structured-output call. Returns the parsed object, or `(parsed, usage)`
+    with `usage` = {'input', 'cached', 'output'} token counts when `with_usage`.
 
     `schema` must satisfy the strict JSON-schema subset: every property listed
     in `required`, and `additionalProperties: false` on every object. That
@@ -241,7 +257,7 @@ async def structured_call(*, system, content, schema, schema_name, model=None):
     """
     if provider() == 'anthropic':
         return await anthropic_structured_call(system=system, content=content, schema=schema, schema_name=schema_name,
-                                                model=model or model_name())
+                                                model=model or model_name(), with_usage=with_usage)
     with tracing.for_tenant():
         response = await get_client().responses.create(
             model=model or model_name(),
@@ -252,7 +268,16 @@ async def structured_call(*, system, content, schema, schema_name, model=None):
             text={'format': {'type': 'json_schema', 'name': schema_name, 'strict': True, 'schema': schema}},
         )
     usage.record_openai(response, model or model_name())
-    return json.loads(response.output_text)
+    parsed = json.loads(response.output_text)
+    if not with_usage:
+        return parsed
+    u = getattr(response, 'usage', None)
+    details = getattr(u, 'input_tokens_details', None)
+    return parsed, {
+        'input': getattr(u, 'input_tokens', 0) or 0,
+        'cached': getattr(details, 'cached_tokens', 0) or 0,
+        'output': getattr(u, 'output_tokens', 0) or 0,
+    }
 
 
 async def map_limit(items, limit, worker):
