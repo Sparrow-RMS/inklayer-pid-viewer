@@ -114,9 +114,6 @@ export default function ViewerToolbar(props: {
         </div>
       )}
       <span className="viewer-toolbar-spacer" />
-      {props.onOpenChat && (
-        <Button icon="panel" className="tb-hide-s" aria-label="Open chat" tip={tip('chat.open')} onClick={props.onOpenChat}><Label>Chat</Label></Button>
-      )}
       {/* Every recommendation of the drawing, with its node and cause. */}
       <Button icon="bulb" className="tb-hide-s" aria-label="Recommendations" tip={tip('toolbar.recommendations')} disabled={!props.hasStudy} onClick={props.onOpenRecommendations}><Label>Recommendations</Label></Button>
       {/* The documents a HAZOP team asks for before it starts, and how many are in. */}
@@ -193,7 +190,6 @@ export default function ViewerToolbar(props: {
             <Icon name="more" />
           </button>
         )}>
-          {props.onOpenChat && <button role="menuitem" onClick={props.onOpenChat}>Chat</button>}
           <button role="menuitem" disabled={!props.hasStudy} onClick={props.onOpenRecommendations}>Recommendations</button>
           <button role="menuitem" onClick={props.onOpenPackage}>Study package{packageCount && <span className={`viewer-toolbar-pill${missing ? ' warn' : ''}`}>{packageCount}</span>}</button>
           {BOTS_ENABLED && <button role="menuitem" onClick={props.onOpenBots}>Bots</button>}
