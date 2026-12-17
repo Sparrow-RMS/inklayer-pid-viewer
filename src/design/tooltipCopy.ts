@@ -22,7 +22,7 @@ const COPY = {
 
   // toolbar and run menu
   'toolbar.run': ['Run HAZOP pipeline', 'Reads the drawing, traces pipe runs and proposes HAZOP nodes. It takes a few minutes and keeps running if you close the dialog.'], // proposed
-  'toolbar.runOptions': ['Run options', 'Choose Workflow, or Harness run (paid).'], // proposed
+  'toolbar.runOptions': ['Run options', 'Choose Workflow or Harness run.'], // proposed
   'toolbar.nodes': ['Nodes', 'Jump to any node on the drawing. The number is how many nodes exist.'], // proposed
   'toolbar.recommendations': ['Recommendations', 'Review the actions the analysis suggests, and add your own.'], // proposed
   'toolbar.studyPackage': ['Study package', 'The documents this study needs. 1/7 means one of seven has been provided.'], // proposed

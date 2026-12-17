@@ -177,7 +177,7 @@ export default function ViewerToolbar(props: {
                 <span>Workflow<small>The normal pipeline run</small></span>
               </button>
               <button role="menuitem" disabled={!isAdmin} data-tip={isAdmin ? undefined : DENIED} onClick={() => { setMenu(null); props.onRunHarness() }}>
-                <span>Harness run (paid)<small>Agents read the drawing and ask questions. Costs money.</small></span>
+                <span>Harness run<small>Agents read the drawing step by step and ask questions.</small></span>
               </button>
             </div>
           , document.body)}

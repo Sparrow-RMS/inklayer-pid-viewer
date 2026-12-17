@@ -24,7 +24,7 @@ async function openHarnessPdf(page: Page) {
 async function startHarness(page: Page) {
   await expect(async () => { // the viewer repainting closes an open menu under the click: open it again
     await page.getByRole('button', { name: 'Run options' }).click()
-    await page.getByRole('menuitem', { name: /Harness run \(paid\)/ }).click({ timeout: 2000 })
+    await page.getByRole('menuitem', { name: /^Harness run/ }).click({ timeout: 2000 })
   }).toPass({ timeout: 15_000 })
   await page.getByRole('dialog').getByRole('button', { name: 'Minimise' }).click() // the run card opens over the viewer
   await page.getByRole('tab', { name: /^Chat/ }).click()
@@ -527,7 +527,7 @@ async function secondRun(page: Page, run: Awaited<ReturnType<typeof liveHarness>
   await page.evaluate(() => { delete window.__feed })
   await expect(async () => { // a finished run repaints the drawing, which closes an open menu: open it again
     await page.getByRole('button', { name: 'Run options' }).click()
-    await page.getByRole('menuitem', { name: /Harness run \(paid\)/ }).click({ timeout: 2000 })
+    await page.getByRole('menuitem', { name: /^Harness run/ }).click({ timeout: 2000 })
   }).toPass({ timeout: 15_000 })
   await expect.poll(() => page.evaluate(() => !!window.__feed)).toBe(true)
   await run.push(...second)

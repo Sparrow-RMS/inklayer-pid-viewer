@@ -29,7 +29,7 @@ test('run options menu: harness run is admin only, Esc closes it and gives focus
   const options = page.getByRole('button', { name: 'Run options' })
   await options.click()
   await expect(page.getByRole('menuitem', { name: /Workflow/ })).toBeEnabled()
-  await expect(page.getByRole('menuitem', { name: /Harness run \(paid\)/ })).toBeEnabled()
+  await expect(page.getByRole('menuitem', { name: /^Harness run/ })).toBeEnabled()
   await page.keyboard.press('Escape')
   await expect(page.getByRole('menu')).toHaveCount(0)
   await expect(options).toBeFocused()
@@ -38,7 +38,7 @@ test('run options menu: harness run is admin only, Esc closes it and gives focus
 test('run options menu: a member sees the harness run disabled with the reason', async ({ page }) => {
   await openDrawing(page, 'member')
   await page.getByRole('button', { name: 'Run options' }).click()
-  const harness = page.getByRole('menuitem', { name: /Harness run \(paid\)/ })
+  const harness = page.getByRole('menuitem', { name: /^Harness run/ })
   await expect(harness).toBeDisabled()
   await expect(harness).toHaveAttribute('data-tip', /can't do this/)
 })
