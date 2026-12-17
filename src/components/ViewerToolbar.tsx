@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { exportFlatPdf } from '../lib/exportFlatPdf'
 import { BOTS_ENABLED } from '../lib/features'
 import { pickNodeColor } from '../lib/annotationFromNode'
@@ -94,7 +95,7 @@ export default function ViewerToolbar(props: {
             <Label>Nodes</Label>
             <Icon name="chev-d" className="tb-nodes-caret" />
           </Button>
-          {menu === 'jump' && (
+          {menu === 'jump' && createPortal(
             <div className="viewer-toolbar-menu-list viewer-toolbar-nodes" role="menu" style={menuPos}>
               <div className="viewer-toolbar-head">
                 <b>Nodes</b>
@@ -109,7 +110,7 @@ export default function ViewerToolbar(props: {
                 ))}
               </div>
             </div>
-          )}
+          , document.body)}
         </div>
       )}
       <span className="viewer-toolbar-spacer" />
@@ -139,7 +140,7 @@ export default function ViewerToolbar(props: {
           <button type="button" aria-pressed={!props.is3dOpen} data-tip="2D drawing||The flat P&ID sheet." onClick={props.on2d}>2D</button>
           <button type="button" aria-label="3D" aria-pressed={props.is3dOpen} aria-haspopup="menu" aria-expanded={menu === '3d'} data-tip={tip('toolbar.view3d')} onClick={(e) => toggle('3d', e)}><Icon name="cube" />3D</button>
         </div>
-        {menu === '3d' && (
+        {menu === '3d' && createPortal(
           <div className="viewer-toolbar-menu-list" role="menu" style={menuPos}>
             {/* Sparrow draws the drawing as a 3D plant (agent/src/hazop_agent/plant3d.py). */}
             <button role="menuitem" onClick={() => { setMenu(null); props.onOpen3d() }}>
@@ -150,7 +151,7 @@ export default function ViewerToolbar(props: {
               <span>Nodes in 3D<small>HAZOP nodes from the pipeline results</small></span>
             </button>
           </div>
-        )}
+        , document.body)}
       </div>
       {/* Runs the step1→2→3 LangGraph agent (agent/, `uv run hazop-agent serve`) on the open PDF and paints its nodes when it finishes. */}
       {props.isAnalyzing && props.onShowProgress ? (
@@ -173,7 +174,7 @@ export default function ViewerToolbar(props: {
           >
             {props.isAnalyzing ? 'Running…' : <span className="viewer-toolbar-label tb-run-label">Run HAZOP pipeline</span>}
           </SplitButton>
-          {menu === 'run' && (
+          {menu === 'run' && createPortal(
             <div className="viewer-toolbar-menu-list" role="menu" style={menuPos}>
               <button role="menuitem" disabled={!isAdmin} data-tip={isAdmin ? undefined : DENIED} onClick={() => { setMenu(null); props.onRunPipeline() }}>
                 <span>Workflow<small>The normal pipeline run</small></span>
@@ -182,7 +183,7 @@ export default function ViewerToolbar(props: {
                 <span>Harness run (paid)<small>Agents read the drawing and ask questions. Costs money.</small></span>
               </button>
             </div>
-          )}
+          , document.body)}
         </div>
       )}
       {/* Under 520px everything after Nodes lives here (the shared Popover, so Esc and outside taps work as elsewhere). */}
