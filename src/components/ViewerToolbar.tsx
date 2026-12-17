@@ -31,6 +31,8 @@ export default function ViewerToolbar(props: {
   /** e.g. "3/7"; null until the package has loaded. */
   packageProgress: { provided: number; total: number } | null
   isAnalyzing: boolean
+  /** The Workflow is done but its 3D model is still being built: the header button reopens the run card on it. */
+  is3dProcessing?: boolean
   /** Set while a run's progress dialog exists: the busy Run button reopens it. */
   onShowProgress?: () => void
   maxWidth?: string
@@ -152,9 +154,9 @@ export default function ViewerToolbar(props: {
         , document.body)}
       </div>
       {/* Runs the step1→2→3 LangGraph agent (agent/, `uv run hazop-agent serve`) on the open PDF and paints its nodes when it finishes. */}
-      {props.isAnalyzing && props.onShowProgress ? (
-        <Button variant="pri" aria-label="Running, view progress" tip={tip('toolbar.progress')} onClick={props.onShowProgress}>
-          Running…<Label>view progress</Label>
+      {(props.isAnalyzing || props.is3dProcessing) && props.onShowProgress ? (
+        <Button variant="pri" aria-label={props.isAnalyzing ? 'Running, view progress' : '3D processing, view progress'} tip={tip(props.isAnalyzing ? 'toolbar.progress' : 'toolbar.progress3d')} onClick={props.onShowProgress}>
+          {props.isAnalyzing ? 'Running…' : <><Spinner label="3D processing" size="md" showLabel={false} />3D processing</>}<Label>view progress</Label>
         </Button>
       ) : (
         <div className="viewer-toolbar-menu viewer-toolbar-split">

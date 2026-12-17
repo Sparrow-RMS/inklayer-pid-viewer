@@ -1650,6 +1650,7 @@ export default function App({ embedded = false, active = true, onFileName }: { e
                 is3dBusy={plant3dBusy || runPlant3d?.status === 'running'}
                 packageProgress={studyPackage && { provided: studyPackage.checklist.provided, total: studyPackage.checklist.total }}
                 isAnalyzing={isBusy}
+                is3dProcessing={!isBusy && !!pipelineRun && runPlant3d?.status === 'running'}
                 onShowProgress={pipelineRun ? () => setPipelineRun((run) => run && { ...run, open: true }) : harnessCard ? () => setHarnessCard((c) => c && { ...c, open: true }) : undefined}
                 nodes={chatNodes}
                 onJumpToNode={jumpToNode}

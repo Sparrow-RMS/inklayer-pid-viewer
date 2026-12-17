@@ -63,6 +63,7 @@ const COPY = {
   'view3d.zoomOut': ['Zoom out', 'Or pinch.'], // proposed
 
   // migrated from native title= (wording kept from the old titles where they had any; the rest proposed)
+  'toolbar.progress3d': ['3D processing', 'The nodes are done. The 3D model is still being built: open the run card to follow it.'], // proposed
   'toolbar.progress': ['Run in progress', "Open the run's progress."], // proposed
   'dialog.close': ['Close', 'Close this window.', 'Esc'], // proposed; Esc is the real shortcut here
   'shell.upload': ['Back to the upload page', 'Leave this drawing and open another.'], // proposed
