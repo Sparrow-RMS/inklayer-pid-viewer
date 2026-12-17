@@ -145,6 +145,7 @@ export default function App({ embedded = false, active = true, onFileName }: { e
   // Set by "Show in worksheet"; `seq` makes the same target fire again.
   const [worksheetFocus, setWorksheetFocus] = useState<{ anchor: string; seq: number } | null>(null)
   const [plant3dOpen, setPlant3dOpen] = useState(false)
+  const [cardOn3d, setCardOn3d] = useState(false) // the run card opens on its 3D build (3D view pressed while the run's model is still building)
   const [plant3dBusy, setPlant3dBusy] = useState(false)
   // The 3D model built beside a Workflow run, shown on the run card (the 3D view reuses the page it saves).
   const [runPlant3d, setRunPlant3d] = useState<Plant3dProgress | null>(null)
@@ -1644,7 +1645,10 @@ export default function App({ embedded = false, active = true, onFileName }: { e
                 onOpenBots={() => setBotsOpen(true)}
                 onOpenRecommendations={() => setRecsOpen(true)}
                 hasStudy={!!studyId}
-                onOpen3d={() => setPlant3dOpen(true)}
+                onOpen3d={() => {
+                  // The run's own 3D build is going: show it on the run card, not in a second window.
+                  if (pipelineRun && runPlant3d?.status === 'running') { setCardOn3d(true); setPipelineRun((run) => run && { ...run, open: true }) } else setPlant3dOpen(true)
+                }}
                 onOpenNodes3d={() => setNodes3dOpen(true)}
                 onExportFailed={setExportError}
                 is3dBusy={plant3dBusy || runPlant3d?.status === 'running'}
@@ -1681,7 +1685,7 @@ export default function App({ embedded = false, active = true, onFileName }: { e
       </div>
       </div>
       {pipelineRun?.open && (
-        <PipelineRunDialog plant3d={runPlant3d ?? undefined} run={{ ...pipelineRun, preview: runThumb?.data === pdfData ? runThumb?.url : undefined }} onClose={() => setPipelineRun((run) => run && { ...run, open: false })} />
+        <PipelineRunDialog plant3d={runPlant3d ?? undefined} startIn3d={cardOn3d} run={{ ...pipelineRun, preview: runThumb?.data === pdfData ? runThumb?.url : undefined }} onClose={() => { setCardOn3d(false); setPipelineRun((run) => run && { ...run, open: false }) }} />
       )}
       {harnessCard?.open && harnessMsg && (
         <PipelineRunDialog mode="harness" harness={harnessView} onStop={isAdmin && harnessMsg.runId ? () => stopRun(harnessMsg.runId) : undefined} onClose={() => setHarnessCard((c) => c && { ...c, open: false })}

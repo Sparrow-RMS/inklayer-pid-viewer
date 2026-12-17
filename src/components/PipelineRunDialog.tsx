@@ -410,8 +410,9 @@ function HarnessCard({ run, harness }: { run: PipelineRun; harness: HarnessView 
 
 // Shown over the viewer while a pipeline run is going. Closing minimises it; the run goes on.
 // mode="harness" is the same frame with the agent's reasoning as its body (`harness` carries the events).
-export default function PipelineRunDialog({ run, onClose, mode = 'workflow', harness, onStop, plant3d }: { run: PipelineRun; onClose: () => void; mode?: RunMode; harness?: HarnessView; /** Workflow only: the 3D model built beside the run. */ plant3d?: Plant3dProgress; /** Harness only: set for admins while the run goes. */ onStop?: () => void }) {
-  const [view, setView] = useState<'run' | '3d'>('run')
+export default function PipelineRunDialog({ run, onClose, mode = 'workflow', harness, onStop, plant3d, startIn3d }: { run: PipelineRun; onClose: () => void; mode?: RunMode; startIn3d?: boolean; harness?: HarnessView; /** Workflow only: the 3D model built beside the run. */ plant3d?: Plant3dProgress; /** Harness only: set for admins while the run goes. */ onStop?: () => void }) {
+  const [view, setView] = useState<'run' | '3d'>(startIn3d && plant3d ? '3d' : 'run')
+  useEffect(() => { if (startIn3d) setView('3d') }, [startIn3d])
   const summary = summarize(run.events, run.consolidating)
   // One "Warnings" number for the tile and the tab: the node-rule checks' count once the result has it (what the chat reports), the warning lines until then.
   const warningCount = summary.counters.warnings ?? summary.warnings.length
