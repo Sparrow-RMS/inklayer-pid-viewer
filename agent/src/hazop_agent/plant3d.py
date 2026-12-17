@@ -275,7 +275,7 @@ async def _write_page(job_id, name, data):
     if not html:
         yield _line({'type': 'error', 'message': "Claude's answer did not contain an HTML page."})
         return
-    page_path(job_id).write_text(html)
+    page_path(job_id).write_text(html, encoding='utf-8')
     jobs.ensure_job(job_id, plant3d={'model': message.model, 'generatedAt': jobs.now_iso(),
                                      'inputTokens': message.usage.input_tokens, 'outputTokens': message.usage.output_tokens})
     yield _line({'type': 'result', 'jobId': job_id, 'url': url})
