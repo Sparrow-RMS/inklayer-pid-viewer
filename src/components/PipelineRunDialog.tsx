@@ -241,7 +241,7 @@ function RunShell({ mode, run, onClose, segments, percent, meta, sub, message, s
 type StageRow = { def: (typeof STAGES)[number]; s: RunSummary['stages'][number] }
 
 // The workflow run's body: stage list, counters, drawing map, tabs and Copy log, all from the one event list.
-function WorkflowBody({ run, summary, stages, queued, warningCount, plant3d, onBack }: { run: PipelineRun; summary: RunSummary; stages: StageRow[]; queued: boolean; warningCount: number; /** Set while the 3D panel replaces the right side. */ plant3d?: Plant3dProgress; onBack: () => void }) {
+function WorkflowBody({ run, summary, stages, queued, warningCount, plant3d }: { run: PipelineRun; summary: RunSummary; stages: StageRow[]; queued: boolean; warningCount: number; /** Set while the 3D panel replaces the right side. */ plant3d?: Plant3dProgress }) {
   const [tab, setTab] = useState<LogTab>('activity')
   const [copied, setCopied] = useState<'' | 'yes' | 'no'>('')
   const logRef = useRef<HTMLDivElement>(null)
@@ -268,10 +268,9 @@ function WorkflowBody({ run, summary, stages, queued, warningCount, plant3d, onB
   return (
     <>
       <div className="rc-left">
-        <DrawingMap summary={summary} preview={run.preview} />
-        <Counters summary={summary} />
+        {plant3d ? <Plant3dBuild preview={run.preview} status={plant3d.status} /> : <><DrawingMap summary={summary} preview={run.preview} /><Counters summary={summary} /></>}
       </div>
-      {plant3d ? <Plant3dPanel plant3d={plant3d} onBack={onBack} /> : <div className="rc-right">
+      {plant3d ? <Plant3dPanel plant3d={plant3d} /> : <div className="rc-right">
         <ol className="rc-stages">
           {stages.map(({ def, s }) => (
             <li className={`rc-stg rc-stg-${s.status}`} key={def.key}>
@@ -347,13 +346,29 @@ function Plant3dStrip({ plant3d, shown, onToggle }: { plant3d: Plant3dProgress; 
 }
 
 // The right side while the 3D strip is pressed: the model's reasoning notes as they arrive (latest on top of the list, one at a time in focus).
-function Plant3dPanel({ plant3d, onBack }: { plant3d: Plant3dProgress; onBack: () => void }) {
+// The left side while the 3D strip is pressed: the drawing laid flat as a plate, scanned and built up. Decorative only: no figure here is measured.
+function Plant3dBuild({ preview, status }: { preview?: string; status: Plant3dProgress['status'] }) {
+  return (
+    <div className="rc-bld" data-status={status} role="img" aria-label={status === 'running' ? 'The drawing is being turned into a 3D model' : status === 'done' ? 'The 3D model is ready' : 'The 3D model could not be built'}>
+      <div className="rc-bld-plate">
+        {preview ? <img alt="" className="rc-bld-img" src={preview} /> : <div className="rc-bld-img rc-bld-blank" />}
+        <i className="rc-bld-scan" />
+        <i className="rc-bld-blk" style={{ left: '14%', top: '22%', width: '20%', height: '34%' }} />
+        <i className="rc-bld-blk" style={{ left: '52%', top: '40%', width: '14%', height: '28%', animationDelay: '0.7s' }} />
+        <i className="rc-bld-blk" style={{ left: '70%', top: '28%', width: '18%', height: '20%', animationDelay: '1.4s' }} />
+        <i className="rc-bld-blk" style={{ left: '30%', top: '64%', width: '26%', height: '14%', animationDelay: '2.1s' }} />
+      </div>
+      <p className="rc-bld-cap">{status === 'running' ? 'Reading the drawing and raising the plant' : status === 'done' ? 'Plant model ready' : 'Build stopped'}</p>
+    </div>
+  )
+}
+
+function Plant3dPanel({ plant3d }: { plant3d: Plant3dProgress }) {
   const latest = plant3d.thoughts[plant3d.thoughts.length - 1]
   return (
     <div className="rc-right rc-p3d">
       <div className="rc-p3d-head">
         <h3>3D model {plant3d.status === 'running' ? 'in progress' : plant3d.status === 'done' ? 'is ready' : 'failed'}</h3>
-        <button className="ds-btn rc-btn" onClick={onBack} type="button">Back to stages</button>
       </div>
       <p className="rc-p3d-now">{plant3d.status === 'failed' ? plant3d.error : latest ?? 'Opening the drawing and warming up…'}</p>
       <div aria-label="3D model notes" aria-live="off" className="rc-log" role="log" tabIndex={0}>
@@ -438,7 +453,7 @@ export default function PipelineRunDialog({ run, onClose, mode = 'workflow', har
     <RunShell mode={mode} run={run} onClose={onClose} percent={percent} sub={sub} message={message} srText={srText}
       strip={plant3d && <Plant3dStrip plant3d={plant3d} shown={view === '3d'} onToggle={() => setView(view === '3d' ? 'run' : '3d')} />}
       segments={stages.map(({ def, s }) => ({ key: def.key, status: s.status }))}>
-      <WorkflowBody run={run} summary={summary} stages={stages} queued={queued} warningCount={warningCount} plant3d={view === '3d' ? plant3d : undefined} onBack={() => setView('run')} />
+      <WorkflowBody run={run} summary={summary} stages={stages} queued={queued} warningCount={warningCount} plant3d={view === '3d' ? plant3d : undefined} />
     </RunShell>
   )
 }
