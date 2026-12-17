@@ -28,6 +28,14 @@ export default function RunPage() {
   const [preview, setPreview] = useState<string>()
   useEffect(() => { void fetch(samplePdf).then((r) => r.arrayBuffer()).then(renderFirstPageThumb).then(setPreview, () => {}) }, []) // the sample drawing under the map
   const [p3dState, setP3dState] = useState<'on' | 'off' | 'failed'>('on')
+  const [simRun, setSimRun] = useState(0) // bump to start a simulated real-paced build: 130k characters over 6 minutes, played 4x faster
+  useEffect(() => {
+    if (!simRun) return
+    setP3dState('on'); setP3dChars(0)
+    const id = window.setInterval(() => setP3dChars((c) => (c === null ? c : Math.min(130000, c + 361 * 4 * 0.25))), 250)
+    return () => clearInterval(id)
+  }, [simRun])
+  const [p3dChars, setP3dChars] = useState<number | null>(null) // forces a running build at this many characters (to see stages follow a jump)
   // SAMPLE 3D notes, written by hand: one more arrives with each workflow event, so the strip moves with the run.
   const NOTES = ['SAMPLE: reading the title block and sheet scale.', 'SAMPLE: placing the surge drum T-101 and its nozzles.', 'SAMPLE: routing the charge-pump header to P-101A/B.', 'SAMPLE: sizing the preheater E-201 from its duty note.', 'SAMPLE: adding the flare header and PSV.', 'SAMPLE: checking elevations against the notes.', 'SAMPLE: writing the scene file.']
   const max = mode === 'harness' ? ITEMS.length : fixture.events.length
@@ -44,6 +52,7 @@ export default function RunPage() {
   const shown = Math.min(NOTES.length, Math.floor(count / 3))
   const p3d: Plant3dProgress | undefined = mode === 'workflow' && p3dState !== 'off'
     ? p3dState === 'failed' ? { status: 'failed', thoughts: NOTES.slice(0, 2), error: 'SAMPLE: the model call failed, the run itself is not affected.' }
+      : p3dChars !== null ? { status: 'running', thoughts: NOTES.slice(0, 3), chars: p3dChars }
       : { status: shown >= NOTES.length ? 'done' : 'running', thoughts: NOTES.slice(0, shown), chars: shown ? shown * 1240 : undefined } : undefined
   const run: PipelineRun = mode === 'harness'
     ? { ...base, phase: 'running', events: [], finishedAt: finished ? T0 + 74000 : undefined }
@@ -69,7 +78,7 @@ export default function RunPage() {
         </div>
       )}
       {/* Floats above the open card, so the 3D state can be switched while the card is showing. */}
-      {mode === 'workflow' && <div style={{ position: 'fixed', right: 12, bottom: 12, zIndex: 1100, display: 'flex', flexDirection: 'column', gap: 8, padding: 10, background: '#fff', border: '1px solid var(--line)', borderRadius: 12, boxShadow: '0 6px 20px rgba(0,0,0,.2)' }}>{(['on', 'failed', 'off'] as const).map((s) => <Button key={s} aria-pressed={p3dState === s} onClick={() => setP3dState(s)}>3D model: {s === 'on' ? 'building beside the run' : s}</Button>)}</div>}
+      {mode === 'workflow' && <div style={{ position: 'fixed', right: 12, bottom: 12, zIndex: 1100, display: 'flex', flexDirection: 'column', gap: 8, padding: 10, background: '#fff', border: '1px solid var(--line)', borderRadius: 12, boxShadow: '0 6px 20px rgba(0,0,0,.2)' }}>{(['on', 'failed', 'off'] as const).map((s) => <Button key={s} aria-pressed={p3dState === s && p3dChars === null} onClick={() => { setP3dChars(null); setP3dState(s) }}>3D model: {s === 'on' ? 'building beside the run' : s}</Button>)}<Button onClick={() => setSimRun((n) => n + 1)}>3D: simulate a real build (4x)</Button><Button aria-pressed={p3dChars === 3000} onClick={() => { setP3dState('on'); setP3dChars(3000) }}>3D: 3k characters (stage 2)</Button><Button aria-pressed={p3dChars === 90000} onClick={() => { setP3dState('on'); setP3dChars(90000) }}>3D: jump to 90k (stage 5)</Button></div>}
       <Button variant="pri" onClick={() => setOpen(true)}>{run.phase === 'running' && status === 'running' ? 'Running… view progress' : 'Open the card'}</Button>
       {open && <PipelineRunDialog mode={mode} run={run} plant3d={p3d} harness={mode === 'harness' ? harness : undefined} onClose={() => setOpen(false)} />}
     </div>

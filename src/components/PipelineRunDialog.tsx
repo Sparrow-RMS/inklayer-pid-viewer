@@ -3,7 +3,11 @@ import Spinner from '../design/Spinner'
 import { backdropClose } from '../lib/backdropClose'
 import HarnessBody, { harnessLog, harnessSummary, type HarnessView } from './HarnessBody'
 import { plural } from '../lib/reasoningTimeline'
+import { progressFor, siteStage } from '../lib/constructionProgress'
 import { summarize, type RunCounters, type RunEvent, type RunStage, type RunSummary, type StageStatus } from '../lib/runModel'
+import BuildAnimation, { type StageIndex } from './BuildAnimation/BuildAnimation'
+import { caption, STAGE_NAMES, type BuildStatus } from './BuildAnimation/progressModel'
+import { useShownStage } from './BuildAnimation/shownStage'
 import './PipelineRunDialog.css'
 
 /** The 3D model built alongside the run (plant3dApi events): its reasoning notes, and only the figures the stream gives. */
@@ -241,7 +245,7 @@ function RunShell({ mode, run, onClose, segments, percent, meta, sub, message, s
 type StageRow = { def: (typeof STAGES)[number]; s: RunSummary['stages'][number] }
 
 // The workflow run's body: stage list, counters, drawing map, tabs and Copy log, all from the one event list.
-function WorkflowBody({ run, summary, stages, queued, warningCount, plant3d }: { run: PipelineRun; summary: RunSummary; stages: StageRow[]; queued: boolean; warningCount: number; /** Set while the 3D panel replaces the right side. */ plant3d?: Plant3dProgress }) {
+function WorkflowBody({ run, summary, stages, queued, warningCount, plant3d, shown3d }: { run: PipelineRun; summary: RunSummary; stages: StageRow[]; queued: boolean; warningCount: number; /** Set while the 3D panel replaces the right side. */ plant3d?: Plant3dProgress; shown3d: { stage: StageIndex; status: BuildStatus } }) {
   const [tab, setTab] = useState<LogTab>('activity')
   const [copied, setCopied] = useState<'' | 'yes' | 'no'>('')
   const logRef = useRef<HTMLDivElement>(null)
@@ -268,7 +272,7 @@ function WorkflowBody({ run, summary, stages, queued, warningCount, plant3d }: {
   return (
     <>
       <div className="rc-left">
-        {plant3d ? <Plant3dBuild preview={run.preview} status={plant3d.status} /> : <><DrawingMap summary={summary} preview={run.preview} /><Counters summary={summary} /></>}
+        {plant3d ? <Plant3dBuild shown={shown3d} /> : <><DrawingMap summary={summary} preview={run.preview} /><Counters summary={summary} /></>}
       </div>
       {plant3d ? <Plant3dPanel plant3d={plant3d} /> : <div className="rc-right">
         <ol className="rc-stages">
@@ -346,31 +350,27 @@ function Plant3dStrip({ plant3d, shown, onToggle }: { plant3d: Plant3dProgress; 
 }
 
 // The right side while the 3D strip is pressed: the model's reasoning notes as they arrive (latest on top of the list, one at a time in focus).
-// The left side while the 3D strip is pressed: the drawing laid flat as a plate, scanned and built up. Decorative only: no figure here is measured.
-function Plant3dBuild({ preview, status }: { preview?: string; status: Plant3dProgress['status'] }) {
+// The left side while the 3D strip is pressed: the 3D build as a point cloud scanned into being (BuildAnimation), with its caption.
+// The stream reports no stage, so the stage is read off the characters written, as the 3D plant view does (constructionProgress): the same signal, not a measured one.
+function Plant3dBuild({ shown }: { shown: { stage: StageIndex; status: BuildStatus } }) {
+  const { stage, status } = shown // stages are shown one after the other, even when the characters jump (useShownStage)
+  const failedStage = status === 'failed' ? stage : undefined
+  const text = caption(status, stage, failedStage)
   return (
-    <div className="rc-bld" data-status={status} role="img" aria-label={status === 'running' ? 'The drawing is being turned into a 3D model' : status === 'done' ? 'The 3D model is ready' : 'The 3D model could not be built'}>
-      <div className="rc-bld-plate">
-        {preview ? <img alt="" className="rc-bld-img" src={preview} /> : <div className="rc-bld-img rc-bld-blank" />}
-        <i className="rc-bld-scan" />
-        <i className="rc-bld-blk" style={{ left: '14%', top: '22%', width: '20%', height: '34%' }} />
-        <i className="rc-bld-blk" style={{ left: '52%', top: '40%', width: '14%', height: '28%', animationDelay: '0.7s' }} />
-        <i className="rc-bld-blk" style={{ left: '70%', top: '28%', width: '18%', height: '20%', animationDelay: '1.4s' }} />
-        <i className="rc-bld-blk" style={{ left: '30%', top: '64%', width: '26%', height: '14%', animationDelay: '2.1s' }} />
-      </div>
-      <p className="rc-bld-cap">{status === 'running' ? 'Reading the drawing and raising the plant' : status === 'done' ? 'Plant model ready' : 'Build stopped'}</p>
+    <div className="rc-bld" data-status={status}>
+      <div className="rc-bld-box"><BuildAnimation variant="dialog" status={status} stage={stage} failedStage={failedStage} /></div>
+      <p className="rc-bld-cap">{status === 'running' ? <Spinner label={text} /> : text}</p>
     </div>
   )
 }
 
 function Plant3dPanel({ plant3d }: { plant3d: Plant3dProgress }) {
-  const latest = plant3d.thoughts[plant3d.thoughts.length - 1]
   return (
     <div className="rc-right rc-p3d">
       <div className="rc-p3d-head">
         <h3>3D model {plant3d.status === 'running' ? 'in progress' : plant3d.status === 'done' ? 'is ready' : 'failed'}</h3>
       </div>
-      <p className="rc-p3d-now">{plant3d.status === 'failed' ? plant3d.error : latest ?? 'Opening the drawing and warming up…'}</p>
+      {plant3d.status === 'failed' && <p className="rc-p3d-now">{plant3d.error}</p>}
       <div aria-label="3D model notes" aria-live="off" className="rc-log" role="log" tabIndex={0}>
         {plant3d.thoughts.length === 0 ? <div className="rc-empty"><Spinner label="Waiting for the first note…" /></div> : plant3d.thoughts.map((t, i) => <div className="rc-p3d-note" key={i}><span className="rc-tm">{i + 1}</span><span className="rc-tx">{t}</span></div>)}
       </div>
@@ -413,6 +413,9 @@ function HarnessCard({ run, harness }: { run: PipelineRun; harness: HarnessView 
 export default function PipelineRunDialog({ run, onClose, mode = 'workflow', harness, onStop, plant3d, startIn3d }: { run: PipelineRun; onClose: () => void; mode?: RunMode; startIn3d?: boolean; harness?: HarnessView; /** Workflow only: the 3D model built beside the run. */ plant3d?: Plant3dProgress; /** Harness only: set for admins while the run goes. */ onStop?: () => void }) {
   const [view, setView] = useState<'run' | '3d'>(startIn3d && plant3d ? '3d' : 'run')
   useEffect(() => { if (startIn3d) setView('3d') }, [startIn3d])
+  // The 3D build's stage, shown one at a time. Its bar replaces the Workflow's while the 3D view is open.
+  const shown3d = useShownStage(plant3d ? siteStage(progressFor(plant3d.chars ?? 0)) as StageIndex : 0, plant3d?.status ?? 'done')
+  const in3d = view === '3d' && !!plant3d
   const summary = summarize(run.events, run.consolidating)
   // One "Warnings" number for the tile and the tab: the node-rule checks' count once the result has it (what the chat reports), the warning lines until then.
   const warningCount = summary.counters.warnings ?? summary.warnings.length
@@ -450,11 +453,14 @@ export default function PipelineRunDialog({ run, onClose, mode = 'workflow', har
         : 'Runs in the background. A message in the Chat tab says when the nodes are ready.'
   const srText = `${queued ? 'Waiting for a free slot. ' : ''}${stages.map(({ def, s }) => `${def.label}: ${STATUS_WORD[s.status]}.`).join(' ')}`
 
+  const segments3d = [0, 1, 2, 3, 4].map((i) => ({ key: STAGE_NAMES[i], status: (shown3d.status === 'done' || i < shown3d.stage ? 'done' : i === shown3d.stage ? (shown3d.status === 'failed' ? 'failed' : 'active') : 'pending') as StageStatus }))
+  const meta3d = shown3d.status === 'done' ? '3D model ready' : shown3d.status === 'failed' ? `3D build stopped at ${STAGE_NAMES[shown3d.stage]}` : `3D stage ${shown3d.stage + 1} of 5 · ${STAGE_NAMES[shown3d.stage]}`
+  const sub3d = shown3d.status === 'done' ? 'The 3D model is ready' : shown3d.status === 'failed' ? 'The 3D model could not be built' : '3D model: you can close this, the build continues'
   return (
-    <RunShell mode={mode} run={run} onClose={onClose} percent={percent} sub={sub} message={message} srText={srText}
+    <RunShell mode={mode} run={run} onClose={onClose} percent={percent} sub={in3d ? sub3d : sub} meta={in3d ? meta3d : undefined} message={message} srText={in3d ? `${meta3d}.` : srText}
       strip={plant3d && <Plant3dStrip plant3d={plant3d} shown={view === '3d'} onToggle={() => setView(view === '3d' ? 'run' : '3d')} />}
-      segments={stages.map(({ def, s }) => ({ key: def.key, status: s.status }))}>
-      <WorkflowBody run={run} summary={summary} stages={stages} queued={queued} warningCount={warningCount} plant3d={view === '3d' ? plant3d : undefined} />
+      segments={in3d ? segments3d : stages.map(({ def, s }) => ({ key: def.key, status: s.status }))}>
+      <WorkflowBody run={run} summary={summary} stages={stages} queued={queued} warningCount={warningCount} plant3d={in3d ? plant3d : undefined} shown3d={shown3d} />
     </RunShell>
   )
 }

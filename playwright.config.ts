@@ -6,7 +6,7 @@ import { defineConfig } from '@playwright/test'
 // specs (their own configs) and the redesign checks in e2e/ui (npm run e2e:ui).
 export default defineConfig({
   testDir: './e2e',
-  testIgnore: ['review.spec.ts', 'scenarios.spec.ts', 'worksheet.spec.ts', 'zoom.spec.ts', 'ui/**'],
+  testIgnore: ['review.spec.ts', 'scenarios.spec.ts', 'buildAnimation.spec.ts', 'worksheet.spec.ts', 'zoom.spec.ts', 'ui/**'],
   use: { baseURL: 'http://127.0.0.1:5199' },
   webServer: { command: 'npm run build && npx vite preview --port 5199 --strictPort --host 127.0.0.1', url: 'http://127.0.0.1:5199', reuseExistingServer: true, timeout: 240_000 },
 })
