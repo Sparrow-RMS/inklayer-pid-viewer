@@ -5,13 +5,13 @@ import './tooltip.css'
 
 // Help mode lives on body.helpmode (the CSS and the engine read it); this store only feeds React.
 const helpListeners = new Set<() => void>()
-const isHelp = () => document.body.classList.contains('helpmode')
+export const isHelpModeOn = () => document.body.classList.contains('helpmode')
 export function setHelpMode(on: boolean) {
   document.body.classList.toggle('helpmode', on)
   helpListeners.forEach((fn) => fn())
 }
 function useHelpMode() {
-  return useSyncExternalStore((fn) => (helpListeners.add(fn), () => void helpListeners.delete(fn)), isHelp, () => false)
+  return useSyncExternalStore((fn) => (helpListeners.add(fn), () => void helpListeners.delete(fn)), isHelpModeOn, () => false)
 }
 
 const closestTip = (target: EventTarget | null) => (target instanceof Element ? target.closest<HTMLElement>('[data-tip]') : null)
@@ -57,7 +57,7 @@ function install(tip: HTMLElement) {
   const offs = [
     on('pointerover', (e) => {
       const el = closestTip(e.target)
-      if (e.pointerType !== 'mouse' || !el || el === current || isHelp()) return
+      if (e.pointerType !== 'mouse' || !el || el === current || isHelpModeOn()) return
       clearTimeout(showTimer); showTimer = window.setTimeout(() => show(el), 320)
     }),
     on('pointerout', (e) => {
@@ -72,10 +72,10 @@ function install(tip: HTMLElement) {
     on('pointerdown', (e) => {
       touch = e.pointerType !== 'mouse'
       suppressClick = false; clearTimeout(suppressTimer) // a hold that no click followed must not swallow this tap
-      if (!touch) { if (!isHelp()) hide(); return }
+      if (!touch) { if (!isHelpModeOn()) hide(); return }
       const el = closestTip(e.target)
       if (!el) return hide()
-      if (isHelp() && !isToggle(el)) return
+      if (isHelpModeOn() && !isToggle(el)) return
       holdX = e.clientX; holdY = e.clientY; clearTimeout(holdTimer)
       holdTimer = window.setTimeout(() => {
         autoHide = true; show(el); suppressClick = true
@@ -90,7 +90,7 @@ function install(tip: HTMLElement) {
     on('click', (e) => {
       const el = closestTip(e.target)
       if (suppressClick) { e.preventDefault(); e.stopImmediatePropagation(); suppressClick = false; return }
-      if (isHelp() && el && !isToggle(el)) { e.preventDefault(); e.stopImmediatePropagation(); autoHide = touch; show(el) }
+      if (isHelpModeOn() && el && !isToggle(el)) { e.preventDefault(); e.stopImmediatePropagation(); autoHide = touch; show(el) }
     }, true),
   ]
   return () => { offs.forEach((off) => off()); hide(); clearTimeout(holdTimer) }
@@ -107,7 +107,7 @@ export function TooltipHost() {
 export function HelpModeToggle() {
   const on = useHelpMode()
   return (
-    <button type="button" className="help-toggle" data-helpmode-toggle data-tip={tip('shell.helpMode')} aria-label="Help mode" aria-pressed={on}
+    <button type="button" className="help-toggle" data-tour="help-mode" data-helpmode-toggle data-tip={tip('shell.helpMode')} aria-label="Help mode" aria-pressed={on}
       onClick={() => setHelpMode(!on)}>?</button>
   )
 }

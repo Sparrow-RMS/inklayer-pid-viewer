@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { PdfAnnotator } from 'inklayer-react'
 import { PixelsPerInch } from 'pdfjs-dist'
 import 'inklayer-react/style'
@@ -48,6 +48,8 @@ import { entitiesInRect } from './lib/selection'
 import { useMediaQuery } from './lib/useMediaQuery'
 import { clearFocus, droppedNote, flashNode, markZoom, recall, remember, reviewOutcomeCounts, setFocusOverlayCleanup, zoomViewerTo } from './lib/drawingFocus'
 
+import { chatTourSteps, TourContext } from './tour/tourContext'
+
 // Room taken by PdfAnnotator's own header controls left of our toolbar (old layout only).
 const TOOLBAR_LEADING_PX = 120
 
@@ -72,7 +74,11 @@ export default function App({ embedded = false, active = true, onFileName }: { e
   const [drawerOpen, setDrawerOpen] = useState(false)
   const wideQuery = useMediaQuery(WIDE_QUERY)
   const isWide = !SHELL_V6 || wideQuery
-  const dockW = isWide && !chatCollapsed ? CHAT_WIDTH_PX : 0
+  const tour = useContext(TourContext)
+  const tourStep = active ? tour?.step : null
+  const tourShowsChat = chatTourSteps.includes(tourStep ?? '')
+  const chatIsCollapsed = isWide ? (tourShowsChat ? false : chatCollapsed) : (tourStep ? !tourShowsChat : !drawerOpen)
+  const dockW = isWide && !chatIsCollapsed ? CHAT_WIDTH_PX : 0
   const [stageClass, setStageClass] = useState('m')
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [isBusy, setIsBusy] = useState(false)
@@ -1544,13 +1550,29 @@ export default function App({ embedded = false, active = true, onFileName }: { e
     const el = drawingStage.current
     return ENGINE_A11Y_PATCH && el ? patchEngineButtonNames(el) : undefined
   }, [pdfData])
-  const drawerShown = !isWide && drawerOpen
+  const drawerShown = !isWide && !chatIsCollapsed
+  const reportViewer = tour?.reportViewer
+  const traceRunning = messages.some((message) => message.kind === 'reasoning' && message.status === 'running')
+  const tourRunning = isBusy || traceRunning || pipelineRun?.phase === 'running' || runPlant3d?.status === 'running'
+  const tourBlocked = tourRunning || !!(pipelineRun?.open || harnessCard?.open || worksheetNode || manualItem)
+  const tourReviewTab = sidebarTab ?? (review && (review.state.items.length || review.state.cards.length) ? 'questions' : 'chat')
+  const hideTourGem = tourShowsChat && tourStep !== 'worksheet-entry' && tourStep !== 'zoom-point' && tourReviewTab !== 'chat'
+  const tourDrawing = !!pdfData
+  const tourAnalysed = reviewedNodes.length > 0
+  const tourReady = annotatorReady && !opening && !checkingRun && !loadingTrace
+  const tourZoom = useMemo(() => messages.some((m) => m.kind === 'reasoning' && !m.cardOnly && m.items.some((item) => item.type === 'zoom')), [messages])
+  useEffect(() => {
+    reportViewer?.({ drawing: tourDrawing, analysed: tourAnalysed, ready: tourReady, running: tourRunning, blocked: tourBlocked, zoom: tourZoom, hideGem: hideTourGem })
+  }, [reportViewer, tourDrawing, tourAnalysed, tourReady, tourRunning, tourBlocked, tourZoom, hideTourGem])
+  useEffect(() => {
+    return () => reportViewer?.(null)
+  }, [reportViewer])
   // Closing the drawer (Esc, scrim, collapse) hands focus back to the edge tab.
   const drawerWasShown = useRef(false)
   useEffect(() => {
-    if (drawerWasShown.current && !drawerShown) document.querySelector<HTMLElement>('.chat-edge-tab')?.focus()
+    if (!tourStep && drawerWasShown.current && !drawerShown) document.querySelector<HTMLElement>('.chat-edge-tab')?.focus()
     drawerWasShown.current = drawerShown
-  }, [drawerShown])
+  }, [drawerShown, tourStep])
   useEffect(() => {
     if (!drawerShown) return
     // Esc belongs to whatever is open on top (a dialog or menu); only then does the drawer close.
@@ -1595,8 +1617,8 @@ export default function App({ embedded = false, active = true, onFileName }: { e
           own stage handlers so the coordinates are ready by the time
           onAnnotationSelected fires in the same interaction. */}
       <div className="viewer-shell" data-chat-docked={dockW ? '' : undefined}>
-      <div ref={drawingStage} className="ds-stage" data-w={stageClass} onPointerDownCapture={(e) => (lastClickPos.current = { x: e.clientX, y: e.clientY })}>
-        <div ref={drawHost} className="ds-stage-draw">
+      <div ref={drawingStage} className="ds-stage" data-tour="drawing-dock" data-w={stageClass} onPointerDownCapture={(e) => (lastClickPos.current = { x: e.clientX, y: e.clientY })}>
+        <div ref={drawHost} className="ds-stage-draw" data-tour="drawing">
         <PdfAnnotator
           // Bumped whenever a node is proposed/accepted/rejected/undone:
           // PdfAnnotator only reads initialAnnotations at mount, so any change
@@ -1616,10 +1638,10 @@ export default function App({ embedded = false, active = true, onFileName }: { e
           // top, so this just needs to leave room for it on the right.
           layoutStyle={SHELL_V6 ? ({ width: '100%', height: '100%' } as const) : {
             width: embedded
-              ? chatCollapsed
+              ? chatIsCollapsed
                 ? 'calc(100vw - var(--viewer-sidebar-width, 0px))'
                 : `calc(100vw - var(--viewer-sidebar-width, 0px) - ${CHAT_WIDTH_PX}px)`
-              : chatCollapsed ? '100vw' : `calc(100vw - ${CHAT_WIDTH_PX}px)`,
+              : chatIsCollapsed ? '100vw' : `calc(100vw - ${CHAT_WIDTH_PX}px)`,
             height: embedded ? 'calc(100vh - var(--viewer-top-offset, 0px))' : '100vh',
           }}
           // Our own click-to-merge menu is the only interaction hazop nodes
@@ -1658,11 +1680,11 @@ export default function App({ embedded = false, active = true, onFileName }: { e
                 onShowProgress={pipelineRun ? () => setPipelineRun((run) => run && { ...run, open: true }) : harnessCard ? () => setHarnessCard((c) => c && { ...c, open: true }) : undefined}
                 nodes={chatNodes}
                 onJumpToNode={jumpToNode}
-                onOpenChat={(isWide ? chatCollapsed : !drawerOpen) ? () => (isWide ? setChatCollapsed(false) : setDrawerOpen(true)) : undefined}
+                onOpenChat={chatIsCollapsed ? () => (isWide ? setChatCollapsed(false) : setDrawerOpen(true)) : undefined}
                 is3dOpen={plant3dOpen || nodes3dOpen}
                 on2d={() => { setPlant3dOpen(false); setNodes3dOpen(false) }}
                 // Viewer width minus the search/comment icons on the header's left.
-                maxWidth={SHELL_V6 ? undefined : `calc(${chatCollapsed ? '100vw' : `100vw - ${CHAT_WIDTH_PX}px`} - var(--viewer-sidebar-width, 0px) - ${TOOLBAR_LEADING_PX}px)`}
+                maxWidth={SHELL_V6 ? undefined : `calc(${chatIsCollapsed ? '100vw' : `100vw - ${CHAT_WIDTH_PX}px`} - var(--viewer-sidebar-width, 0px) - ${TOOLBAR_LEADING_PX}px)`}
               />
             )
           }}
@@ -1679,7 +1701,7 @@ export default function App({ embedded = false, active = true, onFileName }: { e
           onAnnotationDeleted={(id) => console.log('[pid-viewer] annotation deleted', id)}
           onAnnotationSelected={handleAnnotationClicked}
         />
-        <StageOverlay host={drawHost} ready={annotatorReady ? annotatorKey : -1} nodes={reviewedNodes} />
+        <StageOverlay hideGuide={!!tourStep} host={drawHost} ready={annotatorReady ? annotatorKey : -1} nodes={reviewedNodes} />
         </div>
         <DrawingDock nodes={reviewedNodes} onShowNode={showNode} marksOn={nodesVisible} marksDisabled={!annotatorReady} onToggleMarks={toggleDrawingNodes} />
       </div>
@@ -1710,9 +1732,9 @@ export default function App({ embedded = false, active = true, onFileName }: { e
         jobId={review?.jobId ?? null}
         review={review?.state ?? null}
         entities={review?.entities ?? []}
-        tab={sidebarTab}
+        tab={tourStep === 'worksheet-entry' || tourStep === 'zoom-point' ? 'chat' : sidebarTab}
         onTabChange={setSidebarTab}
-        collapsed={isWide ? chatCollapsed : !drawerOpen}
+        collapsed={chatIsCollapsed}
         onToggleCollapsed={() => (isWide ? setChatCollapsed((c) => !c) : setDrawerOpen((o) => !o))}
         messages={messages}
         isSending={isBusy}

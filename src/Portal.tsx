@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
 import { Navigate, Outlet, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import PidViewer from './App'
 import OperatorConsole from './Operator'
@@ -7,14 +7,21 @@ import Popover from './components/Popover'
 import Symbol from './components/Symbol'
 import SparrowLockup, { AboutDialog } from './components/SparrowLockup'
 import Spinner from './design/Spinner'
-import { HelpModePill, HelpModeToggle } from './design/Tooltip'
+import { HelpModePill, HelpModeToggle, setHelpMode } from './design/Tooltip'
 import { tip } from './design/tooltipCopy'
 import { checkInvitation, listUsers, login, logout, refreshUser, removeUser, setUserRole, signup, storedSession, type AuthUser, type Role } from './lib/authApi'
 import { FORBIDDEN_EVENT } from './lib/agentClient'
 import { RoleContext, useRole } from './lib/role'
 import { backdropClose } from './lib/backdropClose'
+import { recall, remember } from './lib/drawingFocus'
 import { SHELL_V6 } from './lib/features'
+import TourLayer, { TourOffer } from './tour/TourLayer'
+import { tourPath } from './tour/tourCopy'
+import { hasAppDialog, TourContext, type TourViewer } from './tour/tourContext'
 import './Portal.css'
+
+const TOUR_SEEN_KEY = 'sparrow.help-tour.seen.'
+const TOUR_GEM_KEY = 'sparrow.help-tour.gem.'
 
 type Section = 'Team' | 'Application'
 type TeamUser = AuthUser & { createdAt: string }
@@ -323,8 +330,29 @@ function useMedia(query: string) {
 function DashboardFrame({ children, fileName, memberCount, user, section, onSectionChange, onSignOut, profileOpen, setProfileOpen }: { children: ReactNode; fileName: string; memberCount: string; user: AuthUser; section: Section; onSectionChange: (section: Section) => void; onSignOut: () => void; profileOpen: boolean; setProfileOpen: (open: boolean) => void }) {
   const location = useLocation()
   const [aboutOpen, setAboutOpen] = useState(false)
-  const [navOpen, setNavOpen] = useState(false)
+  const [navRequested, setNavOpen] = useState(false)
+  const [tourStep, setTourStep] = useState<string | null>(null)
+  const [viewer, reportViewer] = useState<TourViewer | null>(null)
+  const seenKey = TOUR_SEEN_KEY + user.id
+  const [seenFor, setSeenFor] = useState('')
+  const gemKey = TOUR_GEM_KEY + user.id
+  const [gemSetting, setGemSetting] = useState<{ key: string; enabled: boolean }>()
+  const gemEnabled = gemSetting?.key === gemKey ? gemSetting.enabled : recall(gemKey) === '1'
+  const toggleGem = () => {
+    setGemSetting({ key: gemKey, enabled: !gemEnabled })
+    remember(gemKey, gemEnabled ? null : '1')
+  }
+  const [dialogVisible, setDialogVisible] = useState(false)
+  const onViewer = section === 'Application'
+  const activeViewer = onViewer ? viewer : null
+  const tourBlocked = !!(viewer?.running || activeViewer?.blocked || dialogVisible)
+  const path = useMemo(() => tourPath(activeViewer, onViewer), [activeViewer, onViewer])
+  const stepIndex = path.findIndex((step) => step.id === tourStep)
+  const tour = useMemo(() => ({ step: tourStep, reportViewer }), [tourStep])
   const menuButton = useRef<HTMLButtonElement>(null)
+  const narrow = useMedia('(width <= 760px)')
+  const touringRail = !!tourStep?.startsWith('rail') || path[stepIndex]?.target === 'rail-drawings'
+  const navOpen = tourStep === null ? navRequested : narrow && touringRail
   const iconOnly = useMedia('(min-width: 760px) and (max-width: 1099px)') && !navOpen
   const closeNav = useCallback(() => setNavOpen(false), [])
   const openUpload = () => { onSectionChange('Application'); window.dispatchEvent(new Event('inklayer:new-file')) }
@@ -334,21 +362,57 @@ function DashboardFrame({ children, fileName, memberCount, user, section, onSect
     { id: 'team', icon: 'groups', label: 'Team', hint: memberCount, tipId: 'rail.team', current: section === 'Team', onClick: () => onSectionChange('Team') },
   ]
   const railItem = (item: RailItem) =>
-    <button aria-current={item.current ? 'page' : undefined} aria-label={item.label} className={item.current ? 'selected' : ''} data-tip={iconOnly ? tip(item.tipId) : undefined} key={item.id} onClick={() => { closeNav(); item.onClick() }} type="button">
+    <button aria-current={item.current ? 'page' : undefined} aria-label={item.label} className={item.current ? 'selected' : ''} data-tip={iconOnly ? tip(item.tipId) : undefined} data-tour={`rail-${item.id}`} key={item.id} onClick={() => { if (touringRail) return; closeNav(); item.onClick() }} type="button">
       <span className="nav-icon"><Symbol>{item.icon}</Symbol></span><span className="nav-label">{item.label}</span>{item.hint && <span className="nav-hint">{item.hint}</span>}
     </button>
 
   // The overlay closes on a route change, Esc, a tap outside or a rail item; focus goes back to the menu button each time.
-  useEffect(closeNav, [location.pathname, closeNav])
+  useEffect(() => {
+    closeNav()
+    setTourStep(null)
+  }, [location.pathname, closeNav])
   const navWasOpen = useRef(false)
   useEffect(() => {
-    if (navWasOpen.current && !navOpen) menuButton.current?.focus()
+    if (navWasOpen.current && !navOpen && tourStep === null) menuButton.current?.focus()
     navWasOpen.current = navOpen
     if (!navOpen) return
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setNavOpen(false) }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [navOpen])
+  }, [navOpen, tourStep])
+
+  useEffect(() => {
+    const update = () => setDialogVisible(hasAppDialog())
+    update()
+    const observer = new MutationObserver(update)
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'role', 'open'] })
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    if (stepIndex < 0 && tourStep) setTourStep('end')
+    if (tourBlocked) setTourStep(null)
+  }, [tourBlocked, stepIndex, tourStep])
+
+  const markSeen = () => {
+    setSeenFor(seenKey)
+    remember(seenKey, '1')
+  }
+  const seen = seenFor === seenKey || recall(seenKey) === '1'
+  const offer = !seen && !tourStep && activeViewer?.drawing && activeViewer.ready && !tourBlocked
+  const launchTour = () => {
+    if (tourBlocked || hasAppDialog()) return
+    if (activeViewer?.drawing) markSeen()
+    setTourStep('rail')
+  }
+  const finishTour = () => {
+    markSeen()
+    setTourStep(null)
+    requestAnimationFrame(() => {
+      const launcher = narrow && !navRequested ? menuButton.current : document.querySelector<HTMLElement>('[data-tour="rail-help"]')
+      launcher?.focus()
+    })
+  }
 
   const crumb = (label: string, onClick: () => void) => <a className="breadcrumb-link" href="#" onClick={(event) => { event.preventDefault(); onClick() }}>{label}</a>
   const sep = <Symbol>chevron_right</Symbol>
@@ -371,7 +435,7 @@ function DashboardFrame({ children, fileName, memberCount, user, section, onSect
       </div>
     </header>
     <div className="dashboard-body">
-      <aside className="dashboard-sidebar" id="main-rail">
+      <aside className="dashboard-sidebar" data-tour="rail" id="main-rail">
         <p className="sidebar-section-label">Workspace</p>
         <nav aria-label="Main navigation" className="sidebar-nav">{navItems.map(railItem)}</nav>
         {section === 'Team' && <div className="sidebar-card">
@@ -382,17 +446,23 @@ function DashboardFrame({ children, fileName, memberCount, user, section, onSect
         </div>}
         <nav aria-label="Help" className="sidebar-nav sidebar-foot">
           <Popover fixed label="Help and tour" trigger={({ open, toggle, ref }) =>
-            <button aria-expanded={open} aria-haspopup="menu" aria-label="Help and tour" data-tip={iconOnly ? tip('rail.help') : undefined} onClick={toggle} ref={ref} type="button">
+            <button aria-expanded={open} aria-haspopup="menu" aria-label="Help and tour" data-tip={iconOnly ? tip('rail.help') : undefined} data-tour="rail-help" onClick={() => { if (!tourStep) toggle() }} ref={ref} type="button">
               <span className="nav-icon"><Symbol>help</Symbol></span><span className="nav-label">Help and tour</span>
             </button>}>
+            <button disabled={tourBlocked} onClick={launchTour} role="menuitem" type="button">Take the tour</button>
+            <button onClick={() => setHelpMode(true)} role="menuitem" type="button">Show tooltips</button>
+            <button disabled={tourBlocked} onClick={launchTour} role="menuitem" type="button">Replay the tour</button>
+            <button aria-checked={gemEnabled} onClick={toggleGem} role="menuitemcheckbox" type="button">Show the Sparrow gem guide</button>
             <button onClick={() => { closeNav(); setAboutOpen(true) }} role="menuitem" type="button">About Sparrow RMS</button>
           </Popover>
         </nav>
       </aside>
       {navOpen && <div className="nav-scrim" {...backdropClose(closeNav)} />}
-      <div className="dashboard-main">{children}</div>
+      <div className="dashboard-main"><TourContext.Provider value={tour}>{children}</TourContext.Provider></div>
     </div>
     {aboutOpen && <AboutDialog onClose={() => setAboutOpen(false)} />}
+    {offer && <TourOffer onStart={launchTour} onDismiss={markSeen} />}
+    {stepIndex >= 0 && <TourLayer gem={gemEnabled && !activeViewer?.hideGem} path={path} index={stepIndex} onStep={(next) => setTourStep(path[next].id)} onFinish={finishTour} />}
   </div>
 }
 

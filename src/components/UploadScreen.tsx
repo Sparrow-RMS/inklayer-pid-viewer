@@ -40,6 +40,7 @@ export default function UploadScreen({ onFile, onOpenSaved, openingSaved = null,
           <section
             className={`ds-drop${dragging && isAdmin ? ' is-dragging' : ''}`}
             aria-labelledby="upload-title"
+            data-tour="upload"
             data-tip={isAdmin ? undefined : DENIED}
             onDragEnter={() => { if (isAdmin) setDragging(true) }}
             onDragLeave={(e) => {

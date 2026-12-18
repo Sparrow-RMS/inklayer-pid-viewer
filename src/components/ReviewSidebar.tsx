@@ -119,7 +119,7 @@ export default function ReviewSidebar(props: ReviewSidebarProps) {
   }
 
   const tabs = (
-    <Tabs idBase="rail" label="Sidebar tabs" value={tab} onChange={(id) => props.onTabChange(id as SidebarTab)}
+    <Tabs idBase="rail" tourTarget="chat-tabs" label="Sidebar tabs" value={tab} onChange={(id) => props.onTabChange(id as SidebarTab)}
       tabs={[{ id: 'chat', label: 'Chat' }, { id: 'questions', label: 'Questions', count: questionCount }, { id: 'changes', label: 'Changes', count: cards.length }]} />
   )
 

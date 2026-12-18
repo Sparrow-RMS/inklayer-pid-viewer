@@ -91,7 +91,7 @@ export default function ViewerToolbar(props: {
   return (
     // Never scrolls: ViewerToolbar.css drops labels to icons when narrow. The menus are position: fixed so nothing clips them.
     // Order, left to right: Nodes menu, then v5's action row (Chat when the chat is closed, Recommendations, Study package, Bots, Export, 2D | 3D, Run).
-    <div className="viewer-toolbar" style={{ maxWidth: props.maxWidth }}>
+    <div className="viewer-toolbar" data-tour="toolbar" style={{ maxWidth: props.maxWidth }}>
       {props.nodes.length > 0 && (
         <div className="viewer-toolbar-menu">
           <Button icon="list" className="tb-nodes" count={props.nodes.length} aria-label="Jump to node in chat" tip={tip('toolbar.nodes')} aria-haspopup="menu" aria-expanded={menu === 'jump'} onClick={(e) => toggle('jump', e)}>
@@ -159,7 +159,7 @@ export default function ViewerToolbar(props: {
           {props.isAnalyzing ? 'Running…' : <><Spinner label="3D processing" size="md" showLabel={false} />3D processing</>}<Label>view progress</Label>
         </Button>
       ) : (
-        <div className="viewer-toolbar-menu viewer-toolbar-split">
+        <div className="viewer-toolbar-menu viewer-toolbar-split" data-tour="run-menu">
           <SplitButton
             variant="pri"
             icon="play"
@@ -189,7 +189,7 @@ export default function ViewerToolbar(props: {
       {/* Under 520px everything after Nodes lives here (the shared Popover, so Esc and outside taps work as elsewhere). */}
       <div className="tb-more">
         <Popover label="More" fixed className="tb-more-menu" trigger={({ open, toggle: flip, ref }) => (
-          <button ref={ref} type="button" aria-label="More" className="sp-btn tb-more-btn" aria-haspopup="menu" aria-expanded={open} data-tip={tip('toolbar.more')} onClick={flip}>
+          <button ref={ref} type="button" aria-label="More" data-tour="toolbar-more" className="sp-btn tb-more-btn" aria-haspopup="menu" aria-expanded={open} data-tip={tip('toolbar.more')} onClick={flip}>
             <Icon name="more" />
           </button>
         )}>

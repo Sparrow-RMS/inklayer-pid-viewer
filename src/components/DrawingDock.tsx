@@ -18,13 +18,13 @@ export default function DrawingDock({ nodes, onShowNode, marksOn, marksDisabled,
   const { active, page } = useViewSnapshot()
   const activeNumber = nodeNumberOf(active?.id)
   return (
-    <div className="ds-dock sp-dock" role="toolbar" aria-label="Drawing tools">
+    <div className="ds-dock sp-dock" data-tour="nodes-dock" role="toolbar" aria-label="Drawing tools">
       <button type="button" className="sp-dock-toggle" aria-pressed={marksOn} disabled={marksDisabled} onClick={onToggleMarks} data-tip={tip('toolbar.nodes', { body: 'Show or hide the node marks on the drawing.' })}>
         Nodes{nodes.length > 0 && <span className="sp-cnt">{nodes.length}</span>}
       </button>
       <div className="sp-tray" role="group" aria-label="Nodes">
         {nodes.length === 0 && <p className="sp-tray-empty">No nodes yet. Run the analysis to propose them.</p>}
-        {nodes.map((n) => {
+        {nodes.map((n, index) => {
           const name = n.label.replace(/^N\d+\s+/, '')
           const elsewhere = n.pageIndex !== page
           return (
@@ -32,6 +32,7 @@ export default function DrawingDock({ nodes, onShowNode, marksOn, marksDisabled,
               key={n.nodeNumber}
               type="button"
               className="sp-tn"
+              data-tour={index === 0 ? "node-first" : undefined}
               style={{ '--c': pickNodeColor(n.colorIndex) } as React.CSSProperties}
               aria-pressed={n.nodeNumber === activeNumber}
               aria-label={`N${n.nodeNumber} ${name}${elsewhere ? `, page ${n.pageIndex + 1}` : ''}`}

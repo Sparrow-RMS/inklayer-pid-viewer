@@ -333,7 +333,7 @@ function NodeCard({
         {node.status !== 'pending' && <Button variant="flat" onClick={() => onStatusChange('pending')} disabled={!canReview} tip={canReview ? tip('node.undo') : DENIED}>Undo</Button>}
         {node.status !== 'rejected' && (
           <Button
-            className="node-card-worksheet"
+            className="node-card-worksheet" data-tour="worksheet-entry"
             onClick={onOpenWorksheet}
             tip={tip('node.worksheet')}
             aria-label={`HAZOP worksheet${worksheetCount ? ` (${worksheetCount})` : ''}${needsReview > 0 ? `, ${needsReview} need${needsReview === 1 ? 's' : ''} review` : ''}`}
@@ -409,7 +409,7 @@ export default function ChatPanel({
   }
 
   return (
-    <aside className="chat-panel ds-sidebar" aria-label="Sidebar">
+    <aside className="chat-panel ds-sidebar" data-tour="chat-panel" aria-label="Sidebar">
       <div className="chat-panel-header">
         {tabs ?? <span className="chat-panel-title">Assistant</span>}
         <IconButton icon="panel" label="Collapse chat" tip={tip('chat.collapse')} onClick={onToggleCollapsed} />

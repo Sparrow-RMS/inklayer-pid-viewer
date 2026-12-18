@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useContext, useState, useSyncExternalStore } from 'react'
 import { buildTimeline, plural, zoomKey, type ReasoningItem, type ZoomItem } from '../lib/reasoningTimeline'
 import { formatElapsed } from '../lib/drawingFocus'
 import { getActiveZoom, subscribeZoom, type ZoomRegion } from '../lib/viewportZoom'
@@ -19,6 +19,8 @@ export interface ReasoningRun {
   thinking?: string
   error?: string
 }
+
+import { TourContext } from '../tour/tourContext'
 
 const MAX_CHIPS = 6 // zoom chips shown before "+N more"
 const LONG_TEXT = 200 // a step's text longer than this is cut to three lines until "Show more"
@@ -43,7 +45,7 @@ function ZoomChips({ runId, zooms, activeId, onZoom }: { runId: string; zooms: Z
   return (
     <div className="reasoning-chips">
       {shown.map((z) => (
-        <Chip key={z.id} className="reasoning-chip" pressed={activeId === zoomKey(runId, z.id)} data-tip={`${z.region ?? z.label}||Zoom the drawing to where the assistant looked. Tap again to go back.`} onClick={() => onZoom({ ...z, id: zoomKey(runId, z.id) })}>{z.label}</Chip>
+        <Chip key={z.id} className="reasoning-chip" data-tour="zoom-point" pressed={activeId === zoomKey(runId, z.id)} data-tip={`${z.region ?? z.label}||Zoom the drawing to where the assistant looked. Tap again to go back.`} onClick={() => onZoom({ ...z, id: zoomKey(runId, z.id) })}>{z.label}</Chip>
       ))}
       {zooms.length > MAX_CHIPS && (
         <Chip more className="reasoning-morechips" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `+${hidden} more`}</Chip>
@@ -66,6 +68,7 @@ export default function ReasoningCard({ run, isAdmin, onStop, onZoom, defaultOpe
   onStop: (runId: string) => void
   onZoom: (zoom: ZoomRegion) => void
 }) {
+  const tourStep = useContext(TourContext)?.step
   const running = run.status === 'running'
   const [open, setOpen] = useState(defaultOpen ?? running)
   const [wasRunning, setWasRunning] = useState(running)
@@ -86,7 +89,7 @@ export default function ReasoningCard({ run, isAdmin, onStop, onZoom, defaultOpe
 
   return (
     <section className={`reasoning reasoning-${run.status}`} aria-label="Reasoning">
-      <Accordion variant="card" open={open} onOpenChange={setOpen} title="Reasoning" sub={`${state} · ${plural(steps.length, 'step')} · ${plural(zooms, 'zoom point')}`}
+      <Accordion variant="card" open={open || (tourStep === 'zoom-point' && zooms > 0)} onOpenChange={setOpen} title="Reasoning" sub={`${state} · ${plural(steps.length, 'step')} · ${plural(zooms, 'zoom point')}`}
         icon={run.status === 'done' ? 'check' : undefined} iconNode={tile} tone={run.status === 'done' ? 'ok' : undefined}>
         <ol className="reasoning-timeline" aria-live="polite">
           {rows.map((row) => row.kind === 'step' ? (

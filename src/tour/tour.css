@@ -1,0 +1,82 @@
+﻿.sp-tour-layer { position: fixed; inset: 0; z-index: 1000; pointer-events: none; overflow: clip; }
+.sp-tour-spotlight { position: absolute; border-radius: 8px; box-shadow: 0 0 0 200vmax rgb(12 31 22 / .38); }
+.sp-tour-card {
+  position: absolute;
+  top: var(--tour-top, 16px);
+  left: var(--tour-left, 16px);
+  width: min(320px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: visible;
+  padding: 16px;
+  border-radius: 12px;
+  background: white;
+  color: #14241b;
+  box-shadow: 0 10px 32px rgb(12 31 22 / .24);
+  pointer-events: auto;
+}
+.sp-tour-kicker { color: var(--brand-btn, #178246); font-size: .75rem; font-weight: 700; text-transform: uppercase; }
+.sp-tour-card h2 { margin: 4px 0 8px; font: 600 1.125rem/1.25 Poppins, sans-serif; }
+.sp-tour-card p { margin: 0 0 8px; }
+.sp-tour-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.sp-tour-actions button { min-width: 44px; min-height: 44px; }
+.sp-tour-actions button:last-child { margin-inline-start: auto; }
+@media (min-width: 520px) and (min-height: 420px) {
+  .sp-tour-card:is([data-side="left"], [data-side="right"])::before {
+    content: "";
+    position: absolute;
+    top: var(--tour-arrow);
+    width: 14px;
+    height: 14px;
+    background: white;
+    transform: translateY(-50%) rotate(45deg);
+    pointer-events: none;
+  }
+  .sp-tour-card[data-side="left"]::before { right: -7px; }
+  .sp-tour-card[data-side="right"]::before { left: -7px; }
+}
+@media (max-height: 419px) {
+  .sp-tour-card { overflow: auto; }
+}
+@media (max-width: 519px) {
+  .sp-tour-card {
+    top: auto;
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
+    bottom: max(8px, env(safe-area-inset-bottom));
+    width: auto;
+  }
+}
+
+.sp-tour-card.sp-tour-offer {
+  position: fixed;
+  z-index: 1000;
+  top: auto;
+  left: auto;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+}
+@media (min-width: 520px) and (min-height: 420px) {
+  .sp-tour-card:is([data-side="above"], [data-side="below"])::before {
+    content: "";
+    position: absolute;
+    left: var(--tour-arrow);
+    width: 14px;
+    height: 14px;
+    background: white;
+    transform: translateX(-50%) rotate(45deg);
+    pointer-events: none;
+  }
+  .sp-tour-card[data-side="above"]::before { bottom: -7px; }
+  .sp-tour-card[data-side="below"]::before { top: -7px; }
+}
+@media (max-width: 519px) {
+  .sp-tour-card.sp-tour-offer { left: max(16px, env(safe-area-inset-left)); }
+}
+
+.sp-tour-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.sp-tour-heading .sp-tour-kicker { margin: 0; }
+.sp-tour-gem { --gem-size: 30px; flex: none; }
+
+.sp-tour-dots { display: flex; flex-wrap: wrap; gap: 4px; }
+.sp-tour-dots i { width: 6px; height: 6px; border-radius: 50%; background: #c9eacf; }
+.sp-tour-dots .current { background: var(--brand-btn, #178246); }

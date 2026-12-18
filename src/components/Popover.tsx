@@ -1,5 +1,7 @@
-﻿import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react'
 import { createPortal } from 'react-dom'
+
+const menuItem = '[role="menuitem"], [role="menuitemcheckbox"]'
 
 interface PopoverProps {
   label: string
@@ -34,7 +36,7 @@ export default function Popover({ label, fixed = false, className = '', trigger,
       Object.assign(menu.style, { left: left + 'px', top: top + 'px' })
     }
     position()
-    const focusTarget = menu.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? menu
+    const focusTarget = menu.querySelector<HTMLElement>(`:is(${menuItem}):not(:disabled)`) ?? menu
     focusTarget.focus({ preventScroll: true })
 
     const outside = (event: PointerEvent) => {
@@ -49,7 +51,7 @@ export default function Popover({ label, fixed = false, className = '', trigger,
         anchor.focus()
       }
       if (!menu.contains(document.activeElement)) return
-      const items = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)'))
+      const items = Array.from(menu.querySelectorAll<HTMLElement>(`:is(${menuItem}):not(:disabled)`))
       if (!items.length) return
       const index = items.indexOf(document.activeElement as HTMLElement)
       const next = {
@@ -84,7 +86,7 @@ export default function Popover({ label, fixed = false, className = '', trigger,
       tabIndex={-1}
       aria-label={label}
       onClick={(event) => {
-        const item = (event.target as HTMLElement).closest('[role="menuitem"]')
+        const item = (event.target as HTMLElement).closest(menuItem)
         if (!item || item.hasAttribute('data-keep-open')) return
         setOpen(false)
         button.current?.focus()

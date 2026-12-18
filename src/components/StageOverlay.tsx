@@ -14,12 +14,13 @@ const coarse = () => window.matchMedia('(pointer: coarse)').matches
 
 /** Over the drawing: Quick guide card, region tag and the Legend dialog (floating, over the engine's scroll area and not its header rows or thumbnails),
  *  and the right end of the drawing toolbar (page nav, Legend toggle, zoom group), put into the engine's tool row, which keeps the tools on the left. */
-export default function StageOverlay({ host, ready, nodes }: {
+export default function StageOverlay({ host, ready, nodes, hideGuide }: {
   /** The element the engine is drawn in. */
   host: RefObject<HTMLElement | null>
   /** Changes when the drawing is (re)built, so the overlay re-measures. */
   ready: unknown
   nodes: ReviewedNode[]
+  hideGuide?: boolean
 }) {
   const { rel, active, zoomed, page } = useViewSnapshot()
   const [inset, setInset] = useState<{ top: number; left: number; right: number; bottom: number } | null>(null)
@@ -91,7 +92,7 @@ export default function StageOverlay({ host, ready, nodes }: {
     <>
     {tbar}
     {inset && <div className="sp-layer" style={inset}>
-      {guide && (
+      {guide && !hideGuide && (
         <div className="sp-float sp-guide" role="note">
           <span className="sp-guide-bulb"><Icon name="bulb" /></span>
           <div><b>{QUICK_GUIDE_TITLE}</b>{touch ? QUICK_GUIDE_TOUCH : QUICK_GUIDE_MOUSE}</div>
