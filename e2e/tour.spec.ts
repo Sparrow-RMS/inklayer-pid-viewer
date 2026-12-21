@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { mockAgent, mockZoom, PDF, seedSession } from './mockAgent'
 
 test.use({ hasTouch: true })
@@ -184,4 +184,198 @@ test('an active trace blocks the offer and replay in the viewer and on Team', as
   await page.getByRole('button', { name: 'Team', exact: true }).click()
   await help.click()
   await expect(page.getByRole('menuitem', { name: 'Take the tour' })).toBeDisabled()
+})
+
+const HARNESS_JOB = 'plant-0123456789ab-h1'
+const protectedCalls = (calls: string[]) => calls.filter((call) => /^(?:POST|PUT|PATCH|DELETE).*\/(?:runs?|generate|export|accept|reject|undo|submit|send|delete)(?:\/|$)/.test(call))
+
+/** The mocked analysed harness drawing (Questions tab, chat-renderable zoom point), opened from Recent. */
+async function openAnalysed(page: Page, width: number, height: number, { gem = false } = {}) {
+  const id = `harness-${createHash('sha256').update(PDF).digest('hex').slice(0, 12)}`
+  const mock = await mockAgent(page, 'admin', [], { harness: true, harnessEvents: [mockZoom('z1', 1), { type: 'result', jobId: HARNESS_JOB }] })
+  await seedSession(page, 'admin')
+  await page.addInitScript(([id, job, gem]) => {
+    localStorage.setItem(`harnessTrace:${id}`, 'run-1')
+    localStorage.setItem(`harnessTraceJob:${id}`, job)
+    if (gem) localStorage.setItem('sparrow.help-tour.gem.u-admin', '1')
+  }, [id, HARNESS_JOB, gem] as const)
+  await page.setViewportSize({ width, height })
+  await page.goto('/viewer')
+  await page.getByRole('button', { name: /harness\.pdf/ }).click()
+  await expect(page.locator('[data-tour="node-first"]').first()).toBeVisible()
+  await expect(page.getByRole('complementary', { name: 'Help tour invitation' })).toBeVisible()
+  return mock
+}
+const takeTour = async (page: Page) => {
+  const offer = page.getByRole('complementary', { name: 'Help tour invitation' })
+  if (await offer.isVisible()) return offer.getByRole('button', { name: 'Start' }).click()
+  const help = page.getByRole('button', { name: 'Help and tour' })
+  if (await page.getByRole('button', { name: 'Open navigation' }).isVisible()) await page.getByRole('button', { name: 'Open navigation' }).tap()
+  await help.click()
+  await page.getByRole('menuitem', { name: /the tour$/ }).first().click()
+}
+const nextThrough = async (page: Page, titles: string[]) => {
+  for (const title of titles) await page.getByRole('dialog', { name: title, exact: true }).getByRole('button', { name: 'Next' }).click()
+}
+const railSteps = ['Your workspace', 'P&ID Viewer', 'Drawings', 'Team', 'Help and tour']
+/** Next until the card titled `title` shows: which conditional steps appear depends on the layout. */
+const nextUntil = async (page: Page, title: string) => {
+  const card = page.getByRole('dialog', { name: title, exact: true })
+  for (let i = 0; i < 20 && !(await card.isVisible()); i++) await page.locator('.sp-tour-card [data-tour-next]').click()
+  await expect(card).toBeVisible()
+}
+const inViewport = (box: { x: number; y: number; width: number; height: number } | null, width: number, height: number) =>
+  !!box && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height
+const overlaps = (a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+
+test('starting from the offer at 744px highlights the rail once it has slid into the viewport', async ({ page }) => {
+  await openAnalysed(page, 744, 820)
+  // A slower slide makes the mid-slide measurement stick unless the tour measures again when the slide ends.
+  await page.addStyleTag({ content: '.dashboard-shell.v6 .dashboard-sidebar { transition-duration: 1s !important }' })
+  await page.getByRole('complementary', { name: 'Help tour invitation' }).getByRole('button', { name: 'Start' }).click()
+  await expect(page.getByRole('dialog', { name: 'Your workspace' })).toBeVisible()
+  const rail = page.locator('[data-tour="rail"]')
+  await expect.poll(async () => (await rail.boundingBox())?.x).toBe(0)
+  await expect.poll(async () => {
+    const spotlight = await page.locator('.sp-tour-spotlight').boundingBox()
+    const target = await rail.boundingBox()
+    return inViewport(spotlight, 744, 820) && !!target && Math.abs(spotlight!.x - target.x) < 0.5 && Math.abs(spotlight!.width - target.width) < 0.5
+  }, { timeout: 1000 }).toBe(true)
+})
+
+test('a dialog appearing mid-tour ends the tour and focus returns to Help and tour', async ({ page }) => {
+  await openAnalysed(page, 1180, 820)
+  await takeTour(page)
+  await expect(page.getByRole('dialog', { name: 'Your workspace' })).toBeVisible()
+  // A run or dialog starting is the same path: the tour is blocked and ends. The mock injects a visible dialog.
+  await page.evaluate(() => {
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    dialog.textContent = 'Another dialog'
+    document.body.append(dialog)
+  })
+  await expect(page.locator('.sp-tour-layer')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Help and tour' })).toBeFocused()
+})
+
+test('Esc on a chat step restores a collapsed chat, the tab and the Quick guide', async ({ page }) => {
+  await openAnalysed(page, 1180, 820)
+  const questions = page.getByRole('tab', { name: /^Questions/ })
+  const guide = page.getByRole('note').filter({ hasText: 'Quick guide' })
+  await expect(questions).toHaveAttribute('aria-selected', 'true')
+  await page.getByRole('button', { name: 'Collapse chat' }).click()
+  await expect(page.locator('[data-tour="chat-panel"]')).toHaveCount(0)
+  await expect(guide).toBeVisible()
+  await takeTour(page)
+  await nextUntil(page, 'Pick a node')
+  await page.locator('[data-tour="node-first"]').first().press('Enter')
+  await nextThrough(page, ['Open the worksheet'])
+  await expect(page.getByRole('dialog', { name: 'Chat', exact: true })).toBeVisible()
+  await expect(page.locator('[data-tour="chat-panel"]')).toBeVisible()
+  await expect(guide).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.sp-tour-layer')).toHaveCount(0)
+  await expect(page.locator('[data-tour="chat-panel"]')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Open chat' }).click()
+  await expect(questions).toHaveAttribute('aria-selected', 'true')
+  await expect(guide).toBeVisible()
+})
+
+test('Accept, Reject, the worksheet and More tools do nothing during the tour', async ({ page }) => {
+  const { calls } = await openAnalysed(page, 1180, 820)
+  const downloads: string[] = []
+  page.on('download', (download) => downloads.push(download.suggestedFilename()))
+  await page.getByRole('tab', { name: /^Changes/ }).click()
+  const change = page.getByRole('tabpanel', { name: /Changes/ }).getByRole('article', { name: 'Set the tag to TK-01' })
+  await change.getByRole('button', { name: 'Show on drawing' }).click()
+  await expect(change.getByRole('button', { name: 'Accept', exact: true })).toBeEnabled()
+  await takeTour(page)
+  await expect(page.getByRole('dialog', { name: 'Your workspace' })).toBeVisible()
+  await change.getByRole('button', { name: 'Accept', exact: true }).click({ force: true })
+  await change.getByRole('button', { name: 'Reject proposal' }).click({ force: true })
+  await page.getByRole('button', { name: 'Skip tour' }).click()
+  await page.getByRole('tab', { name: 'Chat' }).click()
+  await takeTour(page)
+  // Each protected control is pressed on its own highlighted step: the card must stay and nothing may open or be called.
+  await nextUntil(page, 'Run it again')
+  await page.getByRole('button', { name: 'Run HAZOP pipeline', exact: true }).click({ force: true })
+  await page.getByRole('button', { name: 'Run options' }).click({ force: true })
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(page.getByRole('dialog', { name: 'Run it again', exact: true })).toBeVisible()
+  await nextUntil(page, 'More tools')
+  await page.getByRole('button', { name: 'More', exact: true }).click({ force: true })
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(page.getByRole('dialog', { name: 'More tools', exact: true })).toBeVisible()
+  await nextUntil(page, 'Open the worksheet')
+  await page.getByRole('button', { name: /^HAZOP worksheet/ }).first().click({ force: true })
+  await expect(page.getByRole('dialog', { name: 'HAZOP worksheet' })).toHaveCount(0)
+  await expect(page.getByRole('dialog', { name: 'Open the worksheet', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Skip tour' }).click()
+  expect(protectedCalls(calls)).toEqual([])
+  expect(downloads).toEqual([]) // Export is client-side, so a download is what its handler would leave behind
+})
+
+test('tapping the highlighted zoom point zooms the drawing and advances', async ({ page }) => {
+  await openAnalysed(page, 820, 1180)
+  await takeTour(page)
+  await nextUntil(page, 'Pick a node')
+  await page.locator('[data-tour="node-first"]').press('Enter')
+  await nextThrough(page, ['Open the worksheet', 'Chat', 'Chat, Questions, Changes'])
+  await expect(page.getByRole('dialog', { name: 'Follow the agent' })).toBeVisible()
+  await page.locator('[data-tour="zoom-point"]').first().tap()
+  await expect(page.getByRole('dialog', { name: 'Help mode is on' })).toBeVisible()
+  await page.getByRole('button', { name: 'Turn off and finish' }).click()
+  await page.getByRole('button', { name: 'Open chat' }).click()
+  await page.getByRole('tab', { name: 'Chat' }).click()
+  await page.getByRole('button', { name: /^Reasoning/ }).click()
+  await expect(page.locator('[data-tour="zoom-point"]').first()).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('at 480px the node chip is not under the card on the node step', async ({ page }) => {
+  await openAnalysed(page, 480, 820)
+  await takeTour(page)
+  await nextUntil(page, 'Pick a node')
+  const card = page.getByRole('dialog', { name: 'Pick a node' })
+  await expect(card).toBeVisible()
+  await expect.poll(async () => {
+    const cardBox = await card.boundingBox()
+    const chip = await page.locator('[data-tour="node-first"]').first().boundingBox()
+    return !!cardBox && !!chip && inViewport(cardBox, 480, 820) && !overlaps(cardBox, chip)
+  }).toBe(true)
+})
+
+test('the gem stays hidden while Questions or Changes is the visible tab', async ({ page }) => {
+  await openAnalysed(page, 1180, 820, { gem: true })
+  for (const tab of [/^Questions/, /^Changes/]) {
+    await page.getByRole('tab', { name: tab }).click()
+    await takeTour(page)
+    await expect(page.getByRole('dialog', { name: 'Your workspace' })).toBeVisible()
+    await expect(page.locator('sparrow-gem')).toHaveCount(0)
+    await nextThrough(page, railSteps)
+    await expect(page.getByRole('dialog', { name: 'Help and tour', exact: true })).toHaveCount(0) // wait for the step after the rail
+    await expect(page.locator('.sp-tour-card')).toBeVisible()
+    await expect(page.locator('sparrow-gem')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Skip tour' }).click()
+  }
+  await page.getByRole('tab', { name: 'Chat' }).click()
+  await takeTour(page)
+  await expect(page.locator('sparrow-gem')).toBeVisible()
+})
+
+test('a dialog that takes focus mid-tour on a narrow rail step keeps it', async ({ page }) => {
+  await openAnalysed(page, 744, 1000)
+  await takeTour(page)
+  await expect(page.getByRole('dialog', { name: 'Your workspace' })).toBeVisible()
+  await page.evaluate(() => {
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    const close = document.createElement('button')
+    close.textContent = 'Close other dialog'
+    dialog.append(close)
+    document.body.append(dialog)
+    close.focus()
+  })
+  await expect(page.locator('.sp-tour-layer')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Close other dialog' })).toBeFocused()
 })

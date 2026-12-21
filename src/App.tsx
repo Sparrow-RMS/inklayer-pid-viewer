@@ -1556,7 +1556,7 @@ export default function App({ embedded = false, active = true, onFileName }: { e
   const tourRunning = isBusy || traceRunning || pipelineRun?.phase === 'running' || runPlant3d?.status === 'running'
   const tourBlocked = tourRunning || !!(pipelineRun?.open || harnessCard?.open || worksheetNode || manualItem)
   const tourReviewTab = sidebarTab ?? (review && (review.state.items.length || review.state.cards.length) ? 'questions' : 'chat')
-  const hideTourGem = tourShowsChat && tourStep !== 'worksheet-entry' && tourStep !== 'zoom-point' && tourReviewTab !== 'chat'
+  const hideTourGem = !chatIsCollapsed && tourStep !== 'worksheet-entry' && tourStep !== 'zoom-point' && tourReviewTab !== 'chat'
   const tourDrawing = !!pdfData
   const tourAnalysed = reviewedNodes.length > 0
   const tourReady = annotatorReady && !opening && !checkingRun && !loadingTrace

@@ -38,6 +38,9 @@ function placeCard(card: HTMLElement, target: DOMRect | null) {
     }
   }
   card.dataset.side = side
+  // Below 520px CSS makes the card a bottom sheet; pin it to the top when it would cover the target.
+  const sheetOnTop = matchMedia('(max-width: 519px)').matches && !!target && target.bottom > height - h - gap && target.top >= h + gap
+  card.dataset.sheet = sheetOnTop ? 'top' : ''
   card.style.setProperty('--tour-left', `${clampX(left)}px`)
   card.style.setProperty('--tour-top', `${clampY(top)}px`)
 }
@@ -156,6 +159,10 @@ export default function TourLayer({ gem, path, index, onStep, onFinish }: {
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(measure)
     }
+    // The rail slides in over 0.2s; a transform fires no resize observer, so measure again when it settles.
+    const onTransitionEnd = (event: TransitionEvent) => {
+      if (event.target instanceof Element && event.target.closest('.dashboard-sidebar')) schedule()
+    }
     const observer = new ResizeObserver(schedule)
     const mutations = new MutationObserver(schedule)
     const shell = document.querySelector('.dashboard-shell')
@@ -166,6 +173,7 @@ export default function TourLayer({ gem, path, index, onStep, onFinish }: {
     observer.observe(node)
     window.addEventListener('resize', schedule)
     window.addEventListener('scroll', schedule, true)
+    window.addEventListener('transitionend', onTransitionEnd, true)
     return () => {
       cancelAnimationFrame(frame)
       window.clearTimeout(timeout)
@@ -173,6 +181,7 @@ export default function TourLayer({ gem, path, index, onStep, onFinish }: {
       mutations.disconnect()
       window.removeEventListener('resize', schedule)
       window.removeEventListener('scroll', schedule, true)
+      window.removeEventListener('transitionend', onTransitionEnd, true)
       if (scrollPanel?.isConnected) scrollPanel.scrollTop = scrollTop
     }
   }, [step.id, targetId, last])
@@ -188,7 +197,8 @@ export default function TourLayer({ gem, path, index, onStep, onFinish }: {
 
   useEffect(() => {
     const inCard = (target: EventTarget | null) => target instanceof Node && card.current?.contains(target)
-    const isNodeTarget = (target: EventTarget | null) => !loading && step.id === 'node-first' && target instanceof Element && !!target.closest('[data-tour="node-first"]')
+    // Node and zoom chips are safe, read-only zooms: let their own handler run, then advance.
+    const isNodeTarget = (target: EventTarget | null) => !loading && (step.id === 'node-first' || step.id === 'zoom-point') && target instanceof Element && !!target.closest(`[data-tour="${step.id}"]`)
     const stop = (event: Event) => {
       event.preventDefault()
       event.stopPropagation()

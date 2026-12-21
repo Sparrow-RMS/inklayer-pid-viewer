@@ -373,7 +373,7 @@ function DashboardFrame({ children, fileName, memberCount, user, section, onSect
   }, [location.pathname, closeNav])
   const navWasOpen = useRef(false)
   useEffect(() => {
-    if (navWasOpen.current && !navOpen && tourStep === null) menuButton.current?.focus()
+    if (navWasOpen.current && !navOpen && tourStep === null && !tourWasOn.current) menuButton.current?.focus() // a tour that just ended restores focus in its own effect, only if it was lost
     navWasOpen.current = navOpen
     if (!navOpen) return
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setNavOpen(false) }
@@ -405,14 +405,27 @@ function DashboardFrame({ children, fileName, memberCount, user, section, onSect
     if (activeViewer?.drawing) markSeen()
     setTourStep('rail')
   }
+  const userEndedTour = useRef(false)
   const finishTour = () => {
     markSeen()
+    userEndedTour.current = true
     setTourStep(null)
-    requestAnimationFrame(() => {
-      const launcher = narrow && !navRequested ? menuButton.current : document.querySelector<HTMLElement>('[data-tour="rail-help"]')
-      launcher?.focus()
-    })
   }
+  // Esc, Skip and Done always return focus to the launcher; a run, a dialog or a route change ending the tour does so only if focus was lost.
+  const tourWasOn = useRef(false)
+  useEffect(() => {
+    if (tourWasOn.current && !tourStep) {
+      const always = userEndedTour.current
+      requestAnimationFrame(() => {
+        const active = document.activeElement
+        if (!always && active && active !== document.body && !active.closest('.sp-tour-layer')) return
+        const launcher = narrow && !navRequested ? menuButton.current : document.querySelector<HTMLElement>('[data-tour="rail-help"]')
+        launcher?.focus()
+      })
+    }
+    if (tourStep) userEndedTour.current = false
+    tourWasOn.current = !!tourStep
+  }, [tourStep, narrow, navRequested])
 
   const crumb = (label: string, onClick: () => void) => <a className="breadcrumb-link" href="#" onClick={(event) => { event.preventDefault(); onClick() }}>{label}</a>
   const sep = <Symbol>chevron_right</Symbol>

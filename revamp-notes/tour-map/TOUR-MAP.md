@@ -6,15 +6,15 @@ The [tour spec](../SPEC-tour.md) describes the shipped paths and [the project gu
 
 | Surface | Owning component | Stable target and current behavior |
 |---|---|---|
-| Navigation rail | `src/Portal.tsx` | `rail`, `rail-viewer`, `rail-drawings`, `rail-team`, `rail-help`. The tour reveals the overlay at 760 px and below. |
+| Navigation rail | `src/Portal.tsx` | `rail`, `rail-viewer`, `rail-drawings`, `rail-team`, `rail-help`. The tour reveals the overlay at 760 px and below. The overlay slides in over 0.2 s, so the tour measures again when the slide ends. |
 | Upload screen | `src/components/UploadScreen.tsx` | `upload` highlights the **Open a P&ID drawing** section and explains **Choose PDF** and **Recent drawings**. From Team, the closing card highlights `rail-drawings`. |
 | Drawing stage | `src/App.tsx`, `src/components/ViewerToolbar.tsx` | `drawing-dock`, `drawing`, `toolbar`, `run-menu`, `toolbar-more`. Run and More are highlight-only. |
-| Nodes | `src/components/DrawingDock.tsx` | `nodes-dock`, `node-first`. The first chip can use its existing zoom action and advance the card. |
+| Nodes | `src/components/DrawingDock.tsx` | `nodes-dock`, `node-first`. The first chip can use its existing zoom action and advance the card. Below 520 px the card is a bottom sheet and moves to the top when it would cover this dock. |
 | Worksheet entry | `src/components/ChatPanel.tsx` | `worksheet-entry` marks each node's worksheet button. The tour presents Chat, resolves the first visible button, and highlights it without opening the worksheet. Any worksheet redesign should check this entry point. |
-| Chat and Reasoning | `src/components/ChatPanel.tsx`, `src/components/ReviewSidebar.tsx`, `src/components/ReasoningCard.tsx` | `chat-panel`, `chat-tabs`, `zoom-point`. Chat is a drawer below 1100 px. The zoom step requires a chat-renderable Reasoning trace. |
+| Chat and Reasoning | `src/components/ChatPanel.tsx`, `src/components/ReviewSidebar.tsx`, `src/components/ReasoningCard.tsx` | `chat-panel`, `chat-tabs`, `zoom-point`. Chat is a drawer below 1100 px. The zoom step requires a chat-renderable Reasoning trace. The highlighted zoom chip uses its existing zoom action (`ReasoningCard.tsx:48`) and advances the card, like `node-first`. The Sparrow gem is hidden whenever Questions or Changes is the visible sidebar tab (`App.tsx`, `hideTourGem`). |
 | Help mode | `src/design/Tooltip.tsx` | `help-mode` highlights the **?** toggle on the final card when a drawing is open. |
 
-Current behavior was checked with mocked Playwright paths at 1180 × 820, 820 × 1180, and a 480 px rail overlay. The original walk used a signed-in browser. Its raw captures and screenshots are kept locally because they contain drawing data.
+Current behavior was checked with mocked Playwright paths at 1180 × 820, 820 × 1180, 744 × 820 (offer start, rail slide) and 480 × 820 (rail overlay and node step). The original walk used a signed-in browser. Its raw captures and screenshots are kept locally because they contain drawing data.
 
 ## Original read-only walk (2026-12-18, branch feat/tour)
 

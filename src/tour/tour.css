@@ -45,6 +45,7 @@
     bottom: max(8px, env(safe-area-inset-bottom));
     width: auto;
   }
+  .sp-tour-card[data-sheet="top"] { top: max(8px, env(safe-area-inset-top)); bottom: auto; }
 }
 
 .sp-tour-card.sp-tour-offer {
