@@ -778,7 +778,10 @@ async def generate_node_worksheet(study_id: str, node_id: str, body: GenerateIn 
 async def _draft_locked(key, study_id, node_id, requested_uuid, initial_node):
     usage.begin('worksheet', study_id)  # its own task
     async with locks.node_lock((key[0], study_id), key[2]):  # also covers a Generate that is not on this route
-        return await _generate_locked(study_id, node_id, requested_uuid, initial_node)
+        result = await _generate_locked(study_id, node_id, requested_uuid, initial_node)
+    from .grasim import sync  # it imports this module
+    await asyncio.to_thread(sync.start, study_id)  # here too: Generate finishes when the browser has gone
+    return result
 
 
 def _note_idxs(*items):

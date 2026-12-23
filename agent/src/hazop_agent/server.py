@@ -73,6 +73,8 @@ from .bots.routes import router as bots_router
 from .comments import router as comments_router
 from .errors import OTHER, public_error
 from .graph.builder import graph
+from .grasim import sync as grasim_sync
+from .grasim.routes import router as grasim_router
 from .harness_runner import router as harness_router
 from .library import router as library_router
 from .locks import RUN_LOCK
@@ -124,12 +126,14 @@ async def _bad_id(request, err):
 app.include_router(auth_router)
 # The operator console (operators.py): its own sign-in and token, for Sparrow's operators only, never a user's.
 app.include_router(operators_router)
-app.include_router(worksheets_router, dependencies=[Depends(writes_need('admin', 'member'))])
+app.include_router(worksheets_router, dependencies=[Depends(writes_need('admin', 'member')), Depends(grasim_sync.after_write)])
+app.include_router(grasim_router, dependencies=[Depends(writes_need('admin', 'member'))])
 app.include_router(comments_router, dependencies=[Depends(writes_need('admin', 'member'))])
 # One run at a time (locks.RUN_LOCK): the harness is admin-only. The review's routes name their own roles (mixed).
 app.include_router(harness_router, dependencies=[Depends(writes_need('admin'))])
 app.include_router(review_router)
-for _router in (study_package_router, plant3d_router, plant_scene_router, library_router, bots_router):
+app.include_router(study_package_router, dependencies=[Depends(writes_need('admin')), Depends(grasim_sync.after_write)])
+for _router in (plant3d_router, plant_scene_router, library_router, bots_router):
     app.include_router(_router, dependencies=[Depends(writes_need('admin'))])
 
 
@@ -266,6 +270,7 @@ async def pipeline_events(pdf_path, max_nodes):
         document, stale = edits.apply_saved_edits(job_id, base, jobs.read_effective(job_id, base))
         issues += [{'step': 'edits', 'problem': f"your {e['type']} of {', '.join(e['labels'])} no longer fits the nodes and was not applied"}
                    for e in stale]
+        await asyncio.to_thread(grasim_sync.start, job_id)
     yield {
         'type': 'result',
         'jobId': job_id,

@@ -1,21 +1,31 @@
 """The push to Grasim: compares what Grasim should hold (mapping.py) with what was sent, and sends the difference.
 
+start(study_id) after any change; it returns at once and the push runs in a thread as the person who made the change.
 grasim_studies: the Hazop a drawing is linked to, and how its last push went.
 grasim_items: every row sent, under which Grasim parent, and the body last sent. grasim_id NULL: a create whose answer was lost."""
 import json
+import logging
 import mimetypes
 import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date
 
-from .. import study_package, worksheets
+from fastapi import Depends, HTTPException, Request
+
+from .. import grasim, study_package, tenancy, worksheets
+from ..auth import signed_in
 from ..pipeline import edits, jobs
-from . import mapping
+from . import accounts, mapping
 from .assumptions import CHILDREN, CLOSED_REVISIONS, PATCH_REQUIRED
-from .client import GrasimError
+from .client import SIGN_IN, GrasimError
+
+log = logging.getLogger(__name__)
 
 KINDS = ('node', 'deviation', 'cause', 'recommendation')  # parents first
 CHILD_OF = dict(zip(KINDS, KINDS[1:]))
+NOT_SENT = 'Not sent yet.'
 PID = 'pid'  # our id of the drawing's own PDF among the files
 
 _SCHEMA = """
@@ -35,6 +45,116 @@ def _connect():
     conn.row_factory = sqlite3.Row
     conn.executescript(_SCHEMA)
     return conn
+
+
+# --- when --------------------------------------------------------------------------------------
+
+_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix='grasim')
+_active = {}  # (tenant, study) -> who asked again while it runs, or None. shortcut: per process, like the run queue
+_lock = threading.Lock()
+
+
+def start(study_id):
+    """Pushes this study soon, as the current person. Never fails the save it follows; does nothing for an unlinked drawing."""
+    if not grasim.enabled():
+        return
+    try:
+        key, user_id = (tenancy.current_tenant_id(), study_id), tenancy.current_user_id()
+        if not user_id:
+            return
+        with closing(_connect()) as conn, conn:
+            if conn.execute('UPDATE grasim_studies SET last_error = ?, pushed_by = ? WHERE study_id = ?', (NOT_SENT, user_id, study_id)).rowcount == 0:
+                return
+        with _lock:
+            if key in _active:
+                _active[key] = user_id
+                return
+            _active[key] = None
+        _pool.submit(_run, key, user_id)
+    except Exception:
+        log.exception('grasim: could not start the push of %s', study_id)
+
+
+def resume(tenant_id, user_id):
+    """At sign-in: the pushes of this person that did not finish."""
+    with tenancy.acting_for(tenant_id, user_id):
+        with closing(_connect()) as conn:
+            waiting = [r[0] for r in conn.execute('SELECT study_id FROM grasim_studies WHERE pushed_by = ? AND last_error IS NOT NULL', (user_id,))]
+        for study_id in waiting:
+            start(study_id)
+
+
+def _run(key, user_id):
+    while True:
+        with tenancy.acting_for(key[0], user_id):
+            try:
+                push(key[1], user_id)
+            except Exception:
+                log.exception('grasim: push of %s failed', key[1])
+        with _lock:
+            user_id, _active[key] = _active[key], None
+            if user_id is None:
+                del _active[key]
+                return
+
+
+def push(study_id, user_id):
+    """One push, with its outcome written on the study."""
+    error, held = None, None
+    with closing(_connect()) as conn, conn:  # a restart during this push leaves it listed as unfinished
+        conn.execute('UPDATE grasim_studies SET last_error = ? WHERE study_id = ?', (NOT_SENT, study_id))
+    try:
+        with accounts.client_for(user_id) as client:
+            held = sync(study_id, client)
+    except GrasimError as err:
+        error = str(err)
+    except Exception:
+        log.exception('grasim: push of %s failed', study_id)
+        error = 'Something went wrong while sending to Grasim. Retry, or contact Sparrow support.'
+    with closing(_connect()) as conn, conn:
+        conn.execute('UPDATE grasim_studies SET last_error = ?, held = COALESCE(?, held), synced_at = CASE WHEN ? IS NULL THEN ? ELSE synced_at END '
+                     'WHERE study_id = ?', (error, None if held is None else json.dumps(held), error, jobs.now_iso(), study_id))
+
+
+def study_of(path):
+    """The drawing a worksheet or study-package route changes, from its path; None when there is none."""
+    parts = path.split('/')  # /agent/hazop/<what>/<id>/...
+    what, item_id = (parts[3], parts[4]) if len(parts) > 4 else ('', '')
+    if what == 'studies':
+        return jobs.package_study(item_id) if parts[5:] == ['documents'] else item_id  # where an upload is filed
+    table = {'proposals': 'hazop_proposals', 'documents': 'study_documents'}.get(what)
+    with closing(worksheets._connect()) as conn:
+        try:
+            if what in worksheets.KINDS:
+                table, item_id = 'hazop_deviations', worksheets._deviation_of(conn, what, item_id)
+            row = conn.execute(f'SELECT study_id FROM {table} WHERE id = ?', (item_id,)).fetchone() if table else None
+        except (HTTPException, sqlite3.OperationalError):  # no such row, or no document was ever attached
+            return None
+    return row['study_id'] if row else None
+
+
+def after_write(request: Request, user=Depends(signed_in)):
+    """Router dependency: a successful write on a drawing is followed by a push. The drawing is looked up first: a DELETE removes the row."""
+    study_id = None
+    if grasim.enabled() and request.method not in ('GET', 'HEAD'):
+        with tenancy.acting_for(user['tenant_id'], user['id']):
+            study_id = study_of(request.scope['path'])
+    yield
+    if study_id:
+        with tenancy.acting_for(user['tenant_id'], user['id']):
+            start(study_id)
+
+
+def status(study_id):
+    with closing(_connect()) as conn:
+        row = conn.execute('SELECT * FROM grasim_studies WHERE study_id = ?', (study_id,)).fetchone()
+    if row is None:
+        return {'linked': False, 'state': 'unlinked', 'hazop': None, 'error': None, 'signInNeeded': False, 'held': [], 'syncedAt': None}
+    running = (tenancy.current_tenant_id(), study_id) in _active
+    return {'linked': True, 'state': 'syncing' if running else 'failed' if row['last_error'] else 'synced',
+            'hazop': {'id': row['hazop_id'], 'name': row['hazop_name'], 'revisionId': row['revision_id']},
+            'error': None if running else row['last_error'], 'signInNeeded': not running and row['last_error'] == SIGN_IN,
+            'held': json.loads(row['held']), 'syncedAt': row['synced_at']}
 
 
 # --- what --------------------------------------------------------------------------------------

@@ -21,6 +21,7 @@ from langchain_openai import ChatOpenAI
 from langgraph.prebuilt import create_react_agent
 
 from . import tracing, usage
+from .grasim import sync as grasim_sync
 from .pipeline import edits, jobs
 from .pipeline.llm import chat_model_name
 
@@ -97,6 +98,7 @@ def merge_nodes(node_ids: list[str], new_name: str, reason: str, config: Runnabl
         edit, document = edits.merge_nodes(job_id, node_ids, new_name, reason)
     except (ValueError, FileNotFoundError) as err:
         return f'Not merged: {err}'
+    grasim_sync.start(job_id)
     moved = sum(len(v) for v in edit['movedDeviations'].values())
     survivor = next(n for p in document['pages'] for n in p['nodes'] if n['id'] == node_ids[0])
     return (f"Merged {', '.join(edit['labels'])} into {survivor['label']} (id {survivor['id']})."
@@ -111,6 +113,7 @@ def rename_node(node_id: str, new_name: str, config: RunnableConfig) -> str:
         edit, _ = edits.rename_node(_job(config), node_id, new_name)
     except (ValueError, FileNotFoundError) as err:
         return f'Not renamed: {err}'
+    grasim_sync.start(_job(config))
     return f"Renamed {edit['labels'][0]} to {new_name}."
 
 
@@ -120,6 +123,7 @@ def undo_last_edit(config: RunnableConfig) -> str:
     edit, document = edits.undo_last(_job(config))
     if not edit:
         return 'There are no edits to undo.'
+    grasim_sync.start(_job(config))
     what = f"merge of {', '.join(edit['labels'])}" if edit['type'] == 'merge' else f"rename of {edit['labels'][0]}"
     return f"Undid the {what}. The drawing has {sum(len(p['nodes']) for p in document['pages'])} nodes."
 

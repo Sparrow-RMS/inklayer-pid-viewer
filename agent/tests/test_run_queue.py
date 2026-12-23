@@ -316,3 +316,11 @@ def test_a_locked_database_while_checking_the_organisation_does_not_stop_a_run(m
 
     monkeypatch.setattr(run_queue, '_closed_tenants', locked)
     assert run_queue._is_open(TEST_TENANT) is True
+
+
+async def test_a_run_is_pushed_to_grasim_as_the_person_who_started_it(monkeypatch):
+    pushed = []
+    monkeypatch.setattr(server.grasim_sync, 'start', lambda study: pushed.append((study, tenancy.current_tenant_id(), tenancy.current_user_id())))
+    await queue(TEST_TENANT, 'one')
+    await until(lambda: pushed)
+    assert pushed == [(jobs.job_id_for('one.pdf', pdf('one')), TEST_TENANT, 'user-1')]

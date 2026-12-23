@@ -14,38 +14,71 @@ sends a Grasim token.
 
 | Method, path | Body | Response | Who | State |
 |---|---|---|---|---|
-| GET `/agent/grasim/hazops?page=1&pageSize=50` (max 200) | - | `{count, items: [{id, name, pidNumber, site, department, state, revision}]}` | any signed-in user | planned, not built yet |
-| GET `/agent/grasim/studies/{studyId}` | - | status | any signed-in user | planned, not built yet |
-| PUT `/agent/grasim/studies/{studyId}/link` | `{hazopId}` | 200 status; the push starts | admin, member | planned, not built yet |
-| POST `/agent/grasim/studies/{studyId}/sync` (Retry) | - | 202 status | admin, member | planned, not built yet |
+| GET `/agent/grasim/hazops?page=1&pageSize=50` (max 200) | - | `{count, items: [{id, name, pidNumber, site, department, state, revision}]}` | any signed-in user | built |
+| GET `/agent/grasim/studies/{studyId}` | - | status | any signed-in user | built |
+| PUT `/agent/grasim/studies/{studyId}/link` | `{hazopId}` | 200 status; the push starts | admin, member | built |
+| POST `/agent/grasim/studies/{studyId}/sync` (Retry) | - | 202 status | admin, member | built |
+
+Built and tested against a stand-in for Grasim only. Nothing has been tried against the live Grasim API.
+
+### List the Hazops
+`GET /agent/grasim/hazops?page=1&pageSize=50` -> 200
+```json
+{"count": 1, "items": [{"id": 7, "name": "HAZOP-7", "pidNumber": "PID-1", "site": "Nagda", "department": null,
+  "state": "InProgress", "revision": "Rev-01"}]}
+```
+`count` is the total across pages. `pidNumber`, `site`, `department`, `state` and `revision` can be null.
 
 ### Status
+`GET /agent/grasim/studies/{studyId}` -> 200. Before the drawing is linked:
 ```json
-{"linked": true, "state": "unlinked|syncing|synced|failed", "hazop": {"id": 7, "name": "HAZOP-7", "revisionId": 70},
- "error": null, "signInNeeded": false, "held": [{"kind": "deviation", "id": "…", "label": "…", "reason": "…"}], "syncedAt": "…"}
+{"linked": false, "state": "unlinked", "hazop": null, "error": null, "signInNeeded": false, "held": [], "syncedAt": null}
 ```
-`held` lists what was not sent, with the reason. `error` is why the last push stopped; show it as it is.
+After a push that left one row out:
+```json
+{"linked": true, "state": "synced", "hazop": {"id": 7, "name": "HAZOP-7", "revisionId": 70}, "error": null,
+ "signInNeeded": false, "syncedAt": "2026-12-23T09:04:47.328Z",
+ "held": [{"kind": "deviation", "id": "e9b384ab…", "label": "no flow p0-node-1", "reason": "Grasim has no parameter \"Colour\""}]}
+```
+- `state`: `unlinked`, `syncing`, `synced`, `failed`. `synced` can still have held rows, so show them.
+- `held` lists what was not sent, with the reason. `kind`: node, deviation, cause, recommendation or file. `id` is ours:
+  the node's `nodeUuid`, the row id, the document id (`pid` for the drawing itself).
+- `error` is why the last push stopped; show it as it is. `Not sent yet.` means the service restarted before the push
+  finished: Retry.
+- While `syncing`, `error` is null and `held` and `syncedAt` are those of the last successful push.
+
+### Linking a drawing
+`PUT /agent/grasim/studies/{studyId}/link` with `{"hazopId": 7}` -> 200
+```json
+{"linked": true, "state": "syncing", "hazop": {"id": 7, "name": "HAZOP-7", "revisionId": 70}, "error": null,
+ "signInNeeded": false, "held": [], "syncedAt": null}
+```
+- Link after the first Workflow run, because the drawing must exist. Nothing is pushed until it is linked.
+- Show the Hazop's name and P&ID number and ask for confirmation first (see "Wrong Hazop picked" below).
+- Poll the status while `state` is `syncing`.
+- After linking there is nothing more to call. A push follows each Workflow run or reopening of the drawing, Generate,
+  chat or Bot node change and undo, worksheet edit, accepted proposal, and study document upload or delete.
+- Not sent: Harness results, changes made in the review of open questions (Harness), edits drawn on the drawing.
+
+### Retry
+`POST /agent/grasim/studies/{studyId}/sync`, no body -> 202 with the status. Unlinked:
+409 `{"detail": "this drawing is not linked to a Hazop"}`.
 
 ### Errors and refusals
 Errors carry `{detail: "…"}` (`agentError` reads it).
 - Every route: 404 `Grasim is not set up on this server` when the connector is off. Hide the Grasim controls then.
 - A viewer calling PUT or POST: 403.
-- Link: 404 no such drawing; 422 a Harness result (only Workflow results can be sent); 409 already sent to another
-  Hazop, or the Hazop has no working revision. Linking the same Hazop again is 200.
-- Retry: 409 when the drawing is not linked.
-- GET hazops and link, when Grasim itself fails: 401 sign-in needed; 403 and 404 passed through; anything else 502.
+- Link: 404 no such drawing; 422 a Harness result (only Workflow results can be sent); 409
+  `this drawing was already sent to another Hazop` (also while its first push is still running), or
+  `this Hazop has no working revision`. Linking the same Hazop again is 200.
+- GET hazops and link, when Grasim itself fails: 403 and 404 passed through; anything else 502, including a missing or
+  expired Grasim token (`Sign in again to reach Grasim.`).
 - A failed push never fails the person's own save. It shows in the status (`state: "failed"`).
 
-**Watch out:** `agentFetch` treats any 401 as an ended session and goes to `/login`. Until Grasim sign-in is built the
-service uses one test token (`GRASIM_TOKEN`); if it is missing or expired, GET hazops and link answer 401, and signing
-in again does not help. The server's token has to be replaced.
-
-### Linking a drawing
-- Link after the first Workflow run, because the drawing must exist. Nothing is pushed until it is linked; after
-  that each save is pushed by itself.
-- Show the Hazop's name and P&ID number and ask for confirmation first (see "Wrong Hazop picked" below).
-- Poll the status while `state` is `syncing`. Retry is `POST …/sync`.
-- If `signInNeeded`, ask the person to sign in again; the push then continues by itself (once sign-in is built).
+**Grasim sign-in is not built.** The service uses one test token (`GRASIM_TOKEN`), so `signInNeeded` and the 502
+above mean the server's token has to be replaced; signing in again in the app does not help. It is 502 and not 401
+because `agentFetch` treats any 401 as an ended session and goes to `/login`. The sign-in work may change it to 401,
+and will then continue a person's unfinished pushes after they sign in.
 
 ### Recommendation fields (built)
 | Field | Rule |
@@ -102,7 +135,8 @@ Decided with the client owner on 2026-12-23:
 - One shared organisation in our app for all Grasim users.
 
 What the connector needs from it: `grasim.accounts.client_for(user_id)` returns a client using that person's token
-(today a stand-in reads `GRASIM_TOKEN`), and `grasim.sync.resume(tenant_id, user_id)` is called after sign-in.
+(today a stand-in reads `GRASIM_TOKEN`), and `grasim.sync.resume(tenant_id, user_id)` is called after sign-in (nothing
+calls it yet). `grasim/routes.py` answers a missing token with 502; change that to 401 if the viewer should show sign-in.
 
 ### A starting design (a suggestion from planning, not reviewed or approved)
 - **Which sign-in:** `GET /agent/health` -> `signIn: "own" | "grasim"`. With `grasim`, hide signup, invitations and role changes; those routes answer 404. `GET /agent/users` still works.
@@ -112,7 +146,7 @@ What the connector needs from it: `grasim.accounts.client_for(user_id)` returns 
   - 502: Grasim is not reachable; show the detail.
 
 #### Sign in with Grasim
-**Create** `grasim/accounts.py`, `tests/test_grasim_accounts.py`. **Modify** `auth.py`, `server.py`.
+**Modify** `grasim/accounts.py`, `tests/test_grasim_accounts.py`, `auth.py`, `server.py`.
 
 **Table** (add to `auth._SCHEMA`):
 ```sql
