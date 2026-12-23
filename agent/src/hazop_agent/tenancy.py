@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 _tenant_id: ContextVar[str | None] = ContextVar('tenant_id', default=None)
+_user_id: ContextVar[str | None] = ContextVar('user_id', default=None)
 
 
 class NoTenant(RuntimeError):
@@ -31,18 +32,26 @@ def tenant_id_or_none() -> str | None:
     return _tenant_id.get()
 
 
-def bind(tenant_id: str):
+def current_user_id() -> str | None:
+    """Who the current work is done for: Grasim is called with their account. None from the CLI."""
+    return _user_id.get()
+
+
+def bind(tenant_id: str, user_id: str | None = None):
     """Sets the organisation for the rest of the current context (a request). Returns a token for reset()."""
     if not tenant_id:
         raise NoTenant('cannot bind an empty organisation id')
+    _user_id.set(user_id)
     return _tenant_id.set(tenant_id)
 
 
 @contextmanager
-def acting_for(tenant_id: str):
+def acting_for(tenant_id: str, user_id: str | None = None):
     """Runs the block for one organisation, then restores whatever was set before."""
-    token = bind(tenant_id)
+    before = _user_id.get()
+    token = bind(tenant_id, user_id)
     try:
         yield tenant_id
     finally:
         _tenant_id.reset(token)
+        _user_id.set(before)

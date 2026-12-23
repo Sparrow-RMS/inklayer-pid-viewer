@@ -268,7 +268,7 @@ async def _execute(row):
     run_id, tenant_id, job_id, max_nodes = row['id'], row['tenant_id'], row['job_id'], row['max_nodes']
     run_log = _log(run_id, tenant_id)
     pdf = _pdf_dir(tenant_id, run_id) / row['file_name']
-    with tenancy.acting_for(tenant_id):
+    with tenancy.acting_for(tenant_id, row['user_id']):
         usage.begin('pipeline', job_id)
         ended = False
         try:

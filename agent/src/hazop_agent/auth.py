@@ -391,7 +391,7 @@ async def signed_in(user=Depends(current_user)):
     """Route dependency: a signed-in user, with their organisation set for the rest of the request.
     Async on purpose: FastAPI runs async dependencies in the request's own context, so the
     organisation is visible to the route (and anything it starts); a sync one would lose it."""
-    tenancy.bind(user['tenant_id'])
+    tenancy.bind(user['tenant_id'], user['id'])
     return user
 
 
