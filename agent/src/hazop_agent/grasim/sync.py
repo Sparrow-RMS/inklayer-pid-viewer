@@ -376,7 +376,7 @@ def sync(study_id, client):
                         raise
                     hold(row.kind, row.our_id, row.label, str(err))
                     failed.add((row.kind, row.our_id))
-            if row.note:
+            if row.note and gid and not row.held:
                 hold(row.kind, row.our_id, row.label, row.note)
             if gid:
                 at[row.kind, row.our_id] = gid

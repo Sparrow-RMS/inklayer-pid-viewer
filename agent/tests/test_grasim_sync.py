@@ -408,3 +408,9 @@ def test_a_failing_upload_does_not_stop_the_deletes(grasim):
     with pytest.raises(GrasimError):
         push(grasim)
     assert grasim.rows['deviation'] == {}
+
+
+def test_a_repeat_that_is_not_sent_is_not_listed_as_sent(grasim):
+    deviation(parameter='Colour', causes=[{'text': 'c', 'consequences': [{'text': q, 'recommendations': [{'text': 'trip', 'targetDate': day}]}
+                                                                        for q, day in (('q1', '2027-01-01'), ('q2', '2027-02-02'))]}])
+    assert [h['kind'] for h in push(grasim)] == ['deviation']
