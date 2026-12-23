@@ -96,11 +96,18 @@ Errors carry `{detail: "…"}` (`agentError` reads it).
   `another drawing is already linked to this Hazop`, `this Hazop has no working revision`, or
   `this Hazop's revision is Published, so nothing can be sent to it` (or Superseded). Linking the same Hazop again is 200.
 - GET hazops and link, when Grasim itself fails: 403 and 404 passed through; anything else 502, including a missing or
-  expired Grasim token (`Sign in again to reach Grasim.`).
+  expired Grasim token (`Sign in again to reach Grasim.`), or `Grasim could not renew the sign-in. Try again.`
 - A failed push never fails the person's own save. It shows in the status (`state: "failed"`).
 
-**Grasim sign-in is not built.** The service uses one test token (`GRASIM_TOKEN`), so `signInNeeded` and the 502
-above mean the server's token has to be replaced; signing in again in the app does not help. It is 502 and not 401
+**Grasim sign-in is not built.** For testing only, the service uses one account for everyone, from the server's
+settings:
+- `GRASIM_REFRESH_TOKEN`: the account's refresh token. The service renews the access token itself (`POST /auth/refresh`).
+  A replacement refresh token, if Grasim sends one, is kept in `<data directory>/grasim-token.json`; a new value in the
+  setting overrides it.
+- `GRASIM_TOKEN`: only an access token, which stops working when it expires. Ignored when the refresh token is set.
+
+So `signInNeeded` and the 502 above mean the server's token has to be replaced; signing in again in the app does not
+help. It is 502 and not 401
 because `agentFetch` treats any 401 as an ended session and goes to `/login`. The sign-in work may change it to 401,
 and will then continue a person's unfinished pushes after they sign in.
 
@@ -165,7 +172,7 @@ Decided with the client owner on 2026-12-23:
 - One shared organisation in our app for all Grasim users.
 
 What the connector needs from it: `grasim.accounts.client_for(user_id)` returns a client using that person's token
-(today a stand-in reads `GRASIM_TOKEN`), and `grasim.sync.resume(tenant_id, user_id)` is called after sign-in (nothing
+(today a stand-in reads `GRASIM_REFRESH_TOKEN` or `GRASIM_TOKEN`; remove it), and `grasim.sync.resume(tenant_id, user_id)` is called after sign-in (nothing
 calls it yet). `grasim/routes.py` answers a missing token with 502; change that to 401 if the viewer should show sign-in.
 
 ### A starting design (a suggestion from planning, not reviewed or approved)
@@ -176,7 +183,7 @@ calls it yet). `grasim/routes.py` answers a missing token with 502; change that 
   - 502: Grasim is not reachable; show the detail.
 
 #### Sign in with Grasim
-**Modify** `grasim/accounts.py`, `tests/test_grasim_accounts.py`, `grasim/client.py` (it has no login or refresh call yet),
+**Modify** `grasim/accounts.py`, `tests/test_grasim_accounts.py`, `grasim/client.py` (it has `refresh`, but no login call yet),
 `auth.py`, `server.py`.
 
 **Table** (add to `auth._SCHEMA`):

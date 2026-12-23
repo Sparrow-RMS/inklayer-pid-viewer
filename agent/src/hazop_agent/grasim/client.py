@@ -1,10 +1,13 @@
 """The HTTP calls to Grasim. ref = (hazop_id, revision_id); kind is node, deviation, cause or recommendation."""
+from datetime import datetime, timezone
+
 import httpx
 
 from . import base_url
 from .assumptions import REFUSED
 
 SIGN_IN = 'Sign in again to reach Grasim.'
+RENEW_FAILED = 'Grasim could not renew the sign-in. Try again.'
 
 _PATHS = {'node': 'nodes', 'deviation': 'nodes/{parent}/deviations', 'cause': 'deviations/{parent}/causes',
           'recommendation': 'causes/{parent}/recommendations'}
@@ -76,6 +79,26 @@ class Client:
             return response.json()
         except ValueError:
             raise GrasimError('Grasim sent an answer we could not read.') from None
+
+    def refresh(self, refresh_token):
+        """-> (access token, when it ends, the refresh token replacing this one or None). SignInNeeded when Grasim refuses.
+        Any failure here means the call that wanted the token was never made (unsent)."""
+        try:
+            body = self._call('POST', '/auth/refresh', params={'useCookies': 'false'}, json={'refreshToken': refresh_token})
+        except GrasimError as err:
+            if err.status in (400, 401, 403, 422):
+                raise SignInNeeded() from None
+            raise GrasimError(RENEW_FAILED, unsent=True) from None  # a fixed text: an answer about a token may quote it
+        body = body if isinstance(body, dict) else {}
+        access, replaced = body.get('accessToken') or body, body.get('refreshToken')  # the Swagger shows a bare access token
+        if not access.get('token'):
+            raise GrasimError(RENEW_FAILED, unsent=True)
+        try:
+            ends = datetime.fromisoformat(access['expiresAt'])
+        except (KeyError, TypeError, ValueError):
+            ends = datetime.now(timezone.utc)  # unknown: use it now and ask again next time
+        ends = ends if ends.tzinfo else ends.replace(tzinfo=timezone.utc)
+        return access['token'], ends, replaced.get('token') if isinstance(replaced, dict) else replaced
 
     def profile(self):
         return self._call('GET', '/profile')
