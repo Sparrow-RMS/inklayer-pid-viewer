@@ -1,0 +1,105 @@
+# Handoff to frontend: Grasim
+
+Not part of the connector work. Design: `docs/superpowers/specs/2026-12-23-grasim-connector-design.md`.
+The service routes for these do not exist yet.
+
+## Recommendation fields Grasim needs
+The app has no inputs for these today. Collect them on each recommendation and send them to the AI service.
+Until then the service sends placeholders, and says so in the Grasim remarks:
+- target date: 90 days after sending
+- residual severity and probability: the cause's current ratings (to confirm), nothing if unrated
+- responsible user: nothing (not yet tested against Grasim)
+
+**Grasim locks a recommendation once its CAPA is raised, so a placeholder left at that point stays.**
+
+| Field | Grasim name | Rule |
+|---|---|---|
+| Target date | `targetDate` | required; placeholder today |
+| Person responsible (a Grasim user, not free text) | `responsibleUserId` | user id; which endpoint lists users is not confirmed |
+| Residual severity | `residualSeverity` | 1 to 5 |
+| Residual probability | `residualProbability` | 1 to 5 |
+
+## Also needed on screen
+- Pick the Grasim Hazop for a drawing (created beforehand in Grasim). Nothing is pushed until it is picked.
+- Sign-in with the Grasim login. It replaces our own sign-in, signup and invitations.
+- Sync status per drawing: what was held back or failed, and Retry.
+
+## Sign-in (someone else's work; not built by the connector)
+Decided with the client owner on 2026-12-23:
+- The Grasim login replaces our own sign-in.
+- Only Grasim administrators may run the pipeline. Otherwise our existing role rules apply.
+- One shared organisation in our app for all Grasim users.
+
+What the connector needs from it: `grasim.accounts.client_for(user_id)` returns a client using that person's token
+(today a stand-in reads `GRASIM_TOKEN`), and `grasim.sync.resume(tenant_id, user_id)` is called after sign-in.
+
+### A starting design (a suggestion from planning, not reviewed or approved)
+- **Which sign-in:** `GET /agent/health` -> `signIn: "own" | "grasim"`. With `grasim`, hide signup, invitations and role changes; those routes answer 404. `GET /agent/users` still works.
+- **Sign-in:** `POST /agent/auth/login` `{email, password, twoFactorCode?}` -> `{token, user}` as today.
+  - `email` also takes a Grasim user name, so the input must not be `type="email"`.
+  - 401 with detail `two-factor code required`: ask for the code and send all three again.
+  - 502: Grasim is not reachable; show the detail.
+
+#### Sign in with Grasim
+**Create** `grasim/accounts.py`, `tests/test_grasim_accounts.py`. **Modify** `auth.py`, `server.py`.
+
+**Table** (add to `auth._SCHEMA`):
+```sql
+CREATE TABLE IF NOT EXISTS grasim_sessions (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, access_token BLOB NOT NULL, access_expires_at TEXT NOT NULL,
+    refresh_token BLOB, updated_at TEXT NOT NULL);
+```
+
+**`accounts.py`**
+```python
+sign_in(who, password, code=None, transport=None) -> str   # our user id
+forget(user_id)
+token_for(user_id, transport=None) -> str                  # needs the organisation set; SignInNeeded when impossible
+client_for(user_id) -> Client
+```
+- **User row:** id `grasim-<id>`, `password_hash='grasim'` (never verifies). Upsert `ON CONFLICT (id)` updates email, name, role. If another id already holds the email, store `'<user_id>:<email>'`; never merge or change the other row.
+- **Organisation:** one for the whole deployment. Its id is kept in `meta` under `grasim_tenant`, so renaming it in the console is safe. First time: use the organisation named `TENANT_NAME`, or create it.
+- **Encryption:** `bots.secrets.encrypt/decrypt`, inside `tenancy.acting_for(tenant_id)`.
+- **`token_for`:** return the stored token if it has more than 60 s left. Otherwise refresh under one lock, re-reading the row inside the lock. Treat an expiry without a timezone as UTC. A refused refresh -> `SignInNeeded`; an outage -> plain `GrasimError`.
+
+**`auth.py`** (import `accounts` inside functions; it imports `auth`)
+- `LoginIn` gets `twoFactorCode: str | None = None`.
+- `login`: when enabled, `accounts.sign_in(body.email.strip(), …)` replaces the password check. The existing organisation-open and API-key checks and `make_token` still run after it.
+  - `TwoFactorNeeded` -> 401 `'two-factor code required'`
+  - `SignInNeeded` -> 401 `'wrong email or password'`
+  - other `GrasimError` -> 502 with its text, after `attempt_succeeded(key)`, so an outage locks nobody out
+- `logout`: also `accounts.forget(user['id'])` when enabled.
+- New dependency `own_accounts()` raises 404 `'accounts are managed in Grasim'` when enabled. Add `dependencies=[Depends(own_accounts)]` to: `invitations/check`, `auth/signup`, the three `/invitations` routes, and PATCH and DELETE `/users/{id}`. `GET /users` stays.
+
+**`server.py`** health: add `'signIn': 'grasim' if grasim.enabled() else 'own'`.
+
+**Tests.** Patch `grasim.client.httpx.Client` to use an `httpx.MockTransport` server. Replace conftest's `admin_user` fixture as `test_auth.py` does. Fake people: `admin` (id 5, isAdmin, Asha Rao, email `Asha@Grasim.example`) and `op@grasim.example` (id 6).
+```python
+def test_a_grasim_login_gives_our_session_with_a_mapped_role_and_one_shared_organisation(server):
+    assert (a['id'], a['email'], a['name'], a['role']) == ('grasim-5', 'asha@grasim.example', 'Asha Rao', 'admin')
+    assert m['role'] == 'member' and a['organisation'] == m['organisation'] and a['organisation']['name'] == 'Grasim'
+    assert [r.url.path for r in logins] == ['/api/auth/login/username', '/api/auth/login/email'] and logins[0].url.params['useCookies'] == 'false'
+    server.people['admin']['isAdmin'] = False
+    assert sign_in().json()['user'] == {**a, 'role': 'member'}
+def test_an_own_account_with_the_same_email_is_not_taken_over(server):
+    make_org(admin='asha@grasim.example')
+    assert sign_in().json()['user']['id'] == 'grasim-5'      # and the old users row is unchanged
+def test_our_own_passwords_invitations_and_signup_are_off(server):
+    # an own account's right password -> 401; each of the 7 closed routes -> 404; GET /agent/users -> 200; health signIn == 'grasim'
+def test_refusals(server):
+    # 2fa -> 401 'two-factor code required', with twoFactorCode -> 200; LOGIN_FAILURES+1 outages -> all 502; then wrong passwords -> 5 x 401, then 429
+def test_tokens_are_encrypted_refreshed_and_dropped_at_sign_out(server, caplog):
+    # raw columns lack b'access-admin'; an ending token is refreshed once for two calls; after logout token_for raises SignInNeeded; no token or password in caplog
+def test_a_refused_refresh_asks_for_sign_in_and_an_outage_does_not(server):
+```
+**Run** `uv run pytest tests/test_grasim_accounts.py tests/test_auth.py tests/test_roles.py tests/test_tenants.py -q` -> all pass.
+**Commit** `Sign in with Grasim when GRASIM_BASE_URL is set`
+
+## Wrong Hazop picked for a drawing (for the application to handle; not built by the connector)
+Example: the Pump House drawing is linked to the Boiler Hazop by mistake, so the Boiler Hazop gets the Pump House
+nodes and worksheet.
+- As planned, the connector refuses to change a drawing's Hazop once anything has been sent.
+- The application needs to handle this: make the choice hard to get wrong (show the Hazop's name and P&ID number and
+  ask for confirmation before linking) and decide how a wrong link is corrected.
+- If switching is to be allowed, the link route must be changed to permit it, and the entries already in the wrong
+  Hazop must be removed by hand in Grasim.
