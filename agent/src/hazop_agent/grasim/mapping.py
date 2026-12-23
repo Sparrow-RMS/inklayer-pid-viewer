@@ -6,6 +6,8 @@ from ..pipeline.edits import _split_label
 from .assumptions import PLACEHOLDER_DAYS, TEXT_LIMIT
 
 NOT_CREDIBLE = 'not credible:'
+# What a person can enter on a recommendation beside its text.
+ENTERED = ('owner', 'targetDate', 'responsibleUserId', 'residualSeverity', 'residualProbability')
 
 
 @dataclass
@@ -17,6 +19,7 @@ class Row:
     body: dict | None = None
     held: str = ''      # why Grasim cannot take it; then body is None
     soft: frozenset = field(default_factory=frozenset)  # placeholders: never overwrite what someone put there in Grasim
+    note: str = ''      # to list although the row is sent
 
 
 def _clean(text):
@@ -84,7 +87,7 @@ def _deviation(d, uuids, known, sent, today):
 
 
 def _cause(c, deviation_id, sent, today):
-    consequences, safeguards, rated, recommendations, seen = [], [], [], [], set()
+    consequences, safeguards, rated, recommendations, seen = [], [], [], [], {}
     for i, q in enumerate(c['consequences'], 1):
         if _clean(q['text']):
             consequences.append(f"{i}. {_clean(q['text'])}")
@@ -92,16 +95,30 @@ def _cause(c, deviation_id, sent, today):
         if q['severity'] and q['likelihood']:
             rated.append((q['severity'] * q['likelihood'], q['severity'], q['likelihood']))
         for r in q['recommendations']:
-            key = _clean(r['text']).casefold()
-            # The draft repeats one under each consequence; each would raise its own CAPA. A blank one is held, not dropped: dropped means deleted.
-            if not key or key not in seen:
-                seen.add(key)
-                recommendations.append(r)
+            r, key = {**r, 'owner': r['owner'].strip()}, _clean(r['text']).casefold()
+            # The draft repeats one under each consequence; each would raise its own CAPA, so one is sent, with what was
+            # entered on any copy. A blank one is held, not merged: dropped means deleted.
+            if key not in seen:
+                differ = set()
+                recommendations.append((r, differ))
+                if key:
+                    seen[key] = r, differ
+                continue
+            first, differ = seen[key]
+            for name in ENTERED:
+                if r[name] and not first[name]:
+                    first[name] = r[name]
+                elif r[name] and r[name] != first[name]:
+                    differ.add(name)
     _, severity, likelihood = max(rated, default=(0, None, None))
     body = {'description': c['text'].strip(), 'consequences': '\n'.join(consequences) or None,
             'existingSafeguards': '\n'.join(safeguards) or None, 'severity': severity, 'probability': likelihood}
-    return [_row('cause', c['id'], deviation_id, c['text'][:80], body, required=('description',)),
-            *(_recommendation(r, c['id'], severity, likelihood, sent, today) for r in recommendations)]
+    rows_ = [_row('cause', c['id'], deviation_id, c['text'][:80], body, required=('description',))]
+    for r, differ in recommendations:
+        rows_.append(_recommendation(r, c['id'], severity, likelihood, sent, today))
+        if differ:
+            rows_[-1].note = f"it is repeated under its cause with different {', '.join(sorted(differ))}; the first one entered is sent"
+    return rows_
 
 
 def _recommendation(r, cause_id, severity, likelihood, sent, today):
@@ -118,12 +135,11 @@ def _recommendation(r, cause_id, severity, likelihood, sent, today):
                 placeholders[name] = current
     if r['responsibleUserId']:
         body['responsibleUserId'] = r['responsibleUserId']
-    remarks = [f"Action by (as typed): {r['owner'].strip()}."] if r['owner'].strip() else []
+    remarks = [f"Action by (as typed): {r['owner']}."] if r['owner'] else []
     if placeholders:
         remarks.append(f"Placeholder values, not entered by a person: {', '.join(placeholders)}.")
     if remarks:
         body['remarks'] = ' '.join(remarks)
-    for name in ('responsibleUserId', 'remarks'):  # sent before and gone now: clear it in Grasim too
-        if before.get(name) and name not in body:
-            body[name] = None
+    if before.get('remarks') and 'remarks' not in body:  # sent before and gone now: clear it in Grasim too
+        body['remarks'] = None  # a responsible user cannot be cleared: Grasim's update takes no null there
     return _row('recommendation', r['id'], cause_id, r['text'][:80], body, required=('description',), soft=(*placeholders, 'remarks'))

@@ -307,7 +307,10 @@ def _put(client, ref, items, live, row, parent):
         raise GrasimError('it was deleted in Grasim', 404)
     update = {k: v for k, v in changed.items() if k not in row.soft or _same(k, now.get(k), sent.get(k))}
     if update:
-        update |= {k: now.get(k) or body.get(k) for k in PATCH_REQUIRED[row.kind] if k not in update}
+        required = PATCH_REQUIRED[row.kind]
+        if row.kind == 'deviation' and 'deviation' not in body and update.keys() & {'hazopParameterId', 'hazopGuidewordId'}:
+            required = ()  # Grasim's own text names the old parameter or guide word, so it is not sent back
+        update |= {k: now.get(k) or body.get(k) for k in required if k not in update}
         client.update(ref, row.kind, parent, gid, update)
     items.save(row.kind, row.our_id, parent, gid, {**sent, **body})
     return gid
@@ -372,6 +375,8 @@ def sync(study_id, client):
                         raise
                     hold(row.kind, row.our_id, row.label, str(err))
                     failed.add((row.kind, row.our_id))
+            if row.note:
+                hold(row.kind, row.our_id, row.label, row.note)
             if gid:
                 at[row.kind, row.our_id] = gid
                 used.add((row.kind, row.our_id, parent))

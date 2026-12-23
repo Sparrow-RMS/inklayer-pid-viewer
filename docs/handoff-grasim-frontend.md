@@ -41,7 +41,7 @@ After a push that left one row out:
  "held": [{"kind": "deviation", "id": "e9b384ab…", "label": "no flow p0-node-1", "reason": "Grasim has no parameter \"Colour\""}]}
 ```
 - `state`: `unlinked`, `syncing`, `synced`, `failed`. `synced` can still have held rows, so show them.
-- `held` lists what was not sent, with the reason. `kind`: node, deviation, cause, recommendation or file. `id` is ours:
+- `held` lists what was not sent or not deleted, and what to check, with the reason. `kind`: node, deviation, cause, recommendation or file. `id` is ours:
   the node's `nodeUuid`, the row id, the document id (`pid` for the drawing itself).
 - `error` is why the last push stopped; show it as it is. `Not sent yet.` means the service restarted before the push
   finished: Retry.
@@ -106,6 +106,10 @@ and will then continue a person's unfinished pushes after they sign in.
 - They are optional. In a PATCH, a field left out stays as it is and null clears it. An empty string is refused: send null.
 - Anything else (another date format, a rating of 6) is 422. Who may call: admin, member.
 - The worksheet returns all four under the same names, null until filled.
+- **A responsible user cannot be cleared in Grasim** (its update takes no empty user). null clears it here; Grasim keeps
+  the last one sent, and it can be changed there but not removed by us.
+- A recommendation with the same text under one cause (under several consequences) is sent once, with the values
+  entered on any copy. Where copies differ, the first one entered is sent and the row is listed in `held`.
 - There is no route yet that lists Grasim users.
 - In Grasim, a cleared target date keeps the last one sent and a cleared rating falls back to the cause's rating, both
   marked as placeholders. A value someone changed in Grasim is not overwritten by a placeholder.

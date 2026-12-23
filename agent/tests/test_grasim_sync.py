@@ -357,3 +357,31 @@ def test_switching_the_breakdown_view_deletes_no_node(grasim):
     for _ in range(2):
         (held,) = push(grasim)
         assert 'view' in held['reason'] and len(grasim.rows['node']) == 3
+
+
+def test_a_cleared_responsible_user_does_not_block_later_changes(grasim):
+    d = deviation()
+    r = d['causes'][0]['consequences'][0]['recommendations'][0]['id']
+    client.patch(f"{H}/recommendations/{r}", json={'responsibleUserId': 12})
+    push(grasim)
+    client.patch(f"{H}/recommendations/{r}", json={'responsibleUserId': None})
+    client.patch(f"{H}/recommendations/{r}", json={'text': 'new text'})
+    assert push(grasim) == []
+    (row,) = grasim.rows['recommendation'].values()
+    assert (row['description'], row['responsibleUserId']) == ('new text', 12)
+
+
+def test_grasims_own_deviation_text_is_not_sent_back_after_a_new_guide_word(grasim):
+    d = deviation(deviation='')
+    push(grasim)
+    client.patch(f"{H}/deviations/{d['id']}", json={'guideword': 'MORE'})
+    grasim.patches.clear()
+    assert push(grasim) == [] and grasim.patches == [('deviation', {'hazopGuidewordId': 12})]
+
+
+def test_a_repeated_recommendation_with_differing_values_is_sent_and_listed(grasim):
+    deviation(causes=[{'text': 'c', 'consequences': [{'text': q, 'recommendations': [{'text': 'trip', 'targetDate': day}]}
+                                                    for q, day in (('q1', '2027-01-01'), ('q2', '2027-02-02'))]}])
+    (held,) = push(grasim)
+    assert held['kind'] == 'recommendation' and 'targetDate' in held['reason']
+    assert [r['targetDate'] for r in grasim.rows['recommendation'].values()] == ['2027-01-01T00:00:00Z']

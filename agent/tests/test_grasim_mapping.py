@@ -81,7 +81,16 @@ def test_a_blank_recommendation_is_held_and_not_taken_for_a_repeat():
     assert [(r.our_id, r.held) for r in rows(tree=tree) if r.kind == 'recommendation'] == [('r1', 'description is empty'), ('r2', 'description is empty')]
 
 
-def test_what_was_cleared_after_it_was_sent_is_cleared_in_grasim():
+def test_what_was_cleared_after_it_was_sent_is_cleared_in_grasim_where_it_takes_null():
     sent = {('recommendation', 'r1'): {'remarks': 'Action by (as typed): Ops.', 'responsibleUserId': 9}}
     r = rows(tree=[dev(('c', [cons('q', recs=[rec(targetDate='2027-06-30', residualSeverity=2, residualProbability=1)])]))], sent=sent)[-1]
-    assert (r.body['remarks'], r.body['responsibleUserId']) == (None, None)
+    assert r.body['remarks'] is None and 'responsibleUserId' not in r.body  # Grasim's update takes no null user
+
+
+def test_values_entered_on_a_repeat_go_with_the_one_sent_and_differences_are_listed():
+    tree = [dev(('c', [cons('a', recs=[rec('r1')]), cons('b', recs=[rec('r2', targetDate='2027-06-30', responsibleUserId=9, owner='Ops')]),
+                       cons('d', recs=[rec('r3', targetDate='2027-07-01', residualSeverity=2, owner=' Ops ')])]))]
+    (r,) = [r for r in rows(tree=tree) if r.kind == 'recommendation']
+    assert (r.our_id, r.body['targetDate'], r.body['responsibleUserId'], r.body['residualSeverity']) == ('r1', '2027-06-30T00:00:00Z', 9, 2)
+    assert r.body['remarks'] == 'Action by (as typed): Ops.'
+    assert not r.held and r.note.endswith('different targetDate; the first one entered is sent')
