@@ -69,11 +69,12 @@ def link(study_id: str, body: LinkIn, user=Depends(signed_in)):
     with closing(sync._connect()) as conn, conn:
         conn.execute('BEGIN IMMEDIATE')
         row = conn.execute('SELECT hazop_id FROM grasim_studies WHERE study_id = ?', (study_id,)).fetchone()
-        sent = conn.execute('SELECT 1 FROM grasim_items WHERE study_id = ?', (study_id,)).fetchone()
+        sent = conn.execute("SELECT 1 FROM grasim_items WHERE study_id = ? AND (kind != 'file' OR grasim_id IS NOT NULL)", (study_id,)).fetchone()
         running = (tenancy.current_tenant_id(), study_id) in sync._active  # its rows are not recorded yet
         if row and row['hazop_id'] != body.hazopId and (sent or running):
             raise HTTPException(409, 'this drawing was already sent to another Hazop')
         if not sent:  # nothing is there yet, so the revision is read afresh
+            sync.forget_refused_files(conn, study_id)
             conn.execute('INSERT OR REPLACE INTO grasim_studies (study_id, hazop_id, hazop_name, revision_id) VALUES (?,?,?,?)',
                          (study_id, body.hazopId, detail.get('name') or '', revision['id']))
     sync.start(study_id)
@@ -84,5 +85,7 @@ def link(study_id: str, body: LinkIn, user=Depends(signed_in)):
 def retry(study_id: str):
     if not sync.status(study_id)['linked']:
         raise HTTPException(409, 'this drawing is not linked to a Hazop')
+    with closing(sync._connect()) as conn, conn:
+        sync.forget_refused_files(conn, study_id)
     sync.start(study_id)
     return sync.status(study_id)

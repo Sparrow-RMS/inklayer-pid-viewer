@@ -3,6 +3,7 @@
 start(study_id) after any change; it returns at once and the push runs in a thread as the person who made the change.
 grasim_studies: the Hazop a drawing is linked to, and how its last push went.
 grasim_items: every row sent, under which Grasim parent, and the body last sent. grasim_id NULL: a create whose answer was lost."""
+import hashlib
 import json
 import logging
 import mimetypes
@@ -384,11 +385,16 @@ def sync(study_id, client):
                     items.save(row.kind, row.our_id, parent, gid, {**item['payload'], '_view': view})
             else:
                 waiting.add((row.kind, row.our_id))
-        _put_files(client, study['hazop_id'], study_id, items, hold)
         if any(i['kind'] in KINDS and key not in used for key, i in items.all.items()):
             live = _index(_revision(client, study).get('hazopNodes'))  # again: rows may have been added or changed during the push
         _delete_gone(client, ref, items, live, used, waiting, failed, complete, view, hold)
+        _put_files(client, study['hazop_id'], study_id, items, hold)  # last: a file that fails must not stop the rows
         return held
+
+
+def forget_refused_files(conn, study_id):
+    """So that the next push uploads them again."""
+    conn.execute("DELETE FROM grasim_items WHERE study_id = ? AND kind = 'file' AND grasim_id IS NULL", (study_id,))
 
 
 def _files(study_id):
@@ -405,16 +411,26 @@ def _put_files(client, hazop_id, study_id, items, hold):
     # shortcut: an upload whose answer is lost is attached again on Retry; match detail's hazopAttachments if that happens in practice
     ours = _files(study_id)
     for our_id, (path, name, category) in ours.items():
-        if ('file', our_id, 0) in items.all or not path.exists():
+        item = items.all.get(('file', our_id, 0))
+        if (item and item['grasim_id']) or not path.exists():
+            continue
+        data = path.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        if item and item['payload']['refused'] == digest:  # these contents were refused: only Retry asks again
+            hold('file', our_id, name, item['payload']['reason'])
             continue
         try:
-            made = client.attach(hazop_id, name, path.read_bytes(), mimetypes.guess_type(name)[0] or 'application/octet-stream', category)
+            made = client.attach(hazop_id, name, data, mimetypes.guess_type(name)[0] or 'application/octet-stream', category)
             items.save('file', our_id, 0, made['id'], {'description': name})
         except GrasimError as err:
             if not err.refused:
                 raise
+            items.save('file', our_id, 0, None, {'description': name, 'refused': digest, 'reason': str(err)})
             hold('file', our_id, name, str(err))
     for item in [i for i in items.all.values() if i['kind'] == 'file' and i['our_id'] not in ours]:
+        if not item['grasim_id']:  # refused, never attached
+            items.drop(item)
+            continue
         try:
             client.detach(hazop_id, item['grasim_id'])
         except GrasimError as err:

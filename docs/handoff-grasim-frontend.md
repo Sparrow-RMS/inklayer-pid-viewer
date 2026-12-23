@@ -60,6 +60,8 @@ When in doubt the service changes nothing in Grasim and lists the row in `held`:
   the row itself, or the first one left undeleted, appears.
 - Switching between the full and the reduced breakdown deletes no node in Grasim. The nodes of the view now shown are
   sent beside those of the other one, which stay and are listed. Someone has to remove the extra ones in Grasim.
+- A file Grasim refused (`kind: file`). It is not uploaded again until its contents change or Retry is pressed. So show
+  Retry when `held` has a file, not only when `state` is `failed`.
 
 ### Linking a drawing
 `PUT /agent/grasim/studies/{studyId}/link` with `{"hazopId": 7}` -> 200

@@ -160,3 +160,14 @@ def test_a_generated_worksheet_and_an_accepted_proposal_are_pushed(fake, monkeyp
     with worksheets._connect() as conn:
         conn.execute("INSERT INTO hazop_proposals (id, study_id, node_id, run_id, created_at, change_type, value, key) VALUES ('p1', ?, 'n', 'r', 'now', 'add_cause', '{}', 'k')", (JOB,))
     assert sync.study_of('/agent/hazop/proposals/p1/accept') == JOB and sync.study_of('/agent/hazop/causes/nope') is None
+
+
+def test_retry_uploads_a_refused_file_again(fake):
+    jobs.stash_source(JOB, b'%PDF-1')
+    fake.fail['create', 'file'] = GrasimError('Grasim answered 413', 413)
+    link()
+    fake.fail.clear()
+    deviation()
+    assert fake.files == {} and client.get(G).json()['held'][0]['kind'] == 'file'
+    client.post(f'{G}/sync')
+    assert [f[0] for f in fake.files.values()] == ['pid-sample.pdf'] and client.get(G).json()['held'] == []

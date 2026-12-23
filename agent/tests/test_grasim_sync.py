@@ -385,3 +385,26 @@ def test_a_repeated_recommendation_with_differing_values_is_sent_and_listed(gras
     (held,) = push(grasim)
     assert held['kind'] == 'recommendation' and 'targetDate' in held['reason']
     assert [r['targetDate'] for r in grasim.rows['recommendation'].values()] == ['2027-01-01T00:00:00Z']
+
+
+def test_a_refused_file_is_not_uploaded_again_until_it_changes(grasim):
+    jobs.stash_source(JOB, b'%PDF-1')
+    grasim.fail['create', 'file'] = GrasimError('Grasim answered 422', 422)
+    for _ in range(3):
+        (held,) = push(grasim)
+        assert (held['kind'], held['reason']) == ('file', 'Grasim answered 422')
+    assert grasim.writes().count(('create', 'file')) == 1
+    jobs.source_path(JOB).write_bytes(b'%PDF-2')
+    push(grasim)
+    assert grasim.writes() == [('create', 'file')]
+
+
+def test_a_failing_upload_does_not_stop_the_deletes(grasim):
+    d = deviation()
+    push(grasim)
+    client.delete(f"{H}/deviations/{d['id']}")
+    jobs.stash_source(JOB, b'%PDF-1')
+    grasim.fail['create', 'file'] = GrasimError('Grasim answered 503', 503)
+    with pytest.raises(GrasimError):
+        push(grasim)
+    assert grasim.rows['deviation'] == {}
