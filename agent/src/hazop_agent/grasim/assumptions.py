@@ -2,6 +2,8 @@
 TENANT_NAME = 'Grasim'  # one deployment serves one client, so all its people share one organisation
 PLACEHOLDER_DAYS = 90
 TEXT_LIMIT = 2048
+# Our guide word -> theirs, used only when their parameter lacks ours (their Pressure has High and Low).
+GUIDEWORD_ALIASES = {'more': 'high', 'less': 'low'}
 CLOSED_REVISIONS = {'Published', 'Superseded'}
 REFUSED = {400, 404, 409, 413, 415, 422}  # this item was refused; anything else stops the push
 # Fields the PATCH schemas mark required: sent with their current Grasim value when we did not change them.

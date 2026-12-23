@@ -94,3 +94,11 @@ def test_values_entered_on_a_repeat_go_with_the_one_sent_and_differences_are_lis
     assert (r.our_id, r.body['targetDate'], r.body['responsibleUserId'], r.body['residualSeverity']) == ('r1', '2027-06-30T00:00:00Z', 9, 2)
     assert r.body['remarks'] == 'Action by (as typed): Ops.'
     assert not r.held and r.note.endswith('different targetDate; the first one entered is sent')
+
+
+def test_more_and_less_go_as_high_and_low_only_where_grasim_has_no_more_or_less():
+    known = mapping.catalogue([{'id': 2, 'name': 'Pressure', 'hazopGuidewords': [{'id': 21, 'name': 'High'}, {'id': 22, 'name': 'Low'}]},
+                               {'id': 1, 'name': 'Flow', 'hazopGuidewords': [{'id': 12, 'name': 'More'}, {'id': 13, 'name': 'High'}]}])
+    sent = [mapping.rows([NODE], [dev(parameter=p, guideword=g)], known, {}, TODAY)[1].body['hazopGuidewordId']
+            for p, g in (('Pressure', 'MORE'), ('Pressure', 'LESS'), ('Flow', 'MORE'))]
+    assert sent == [21, 22, 12]

@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 
 from ..pipeline.edits import _split_label
-from .assumptions import PLACEHOLDER_DAYS, TEXT_LIMIT
+from .assumptions import GUIDEWORD_ALIASES, PLACEHOLDER_DAYS, TEXT_LIMIT
 
 NOT_CREDIBLE = 'not credible:'
 # What a person can enter on a recommendation beside its text.
@@ -77,6 +77,8 @@ def _deviation(d, uuids, known, sent, today):
     if parameter_id is None:
         return held(f'Grasim has no parameter "{d["parameter"]}"')
     guideword = _clean(d['guideword']).casefold()
+    if guideword not in guidewords:
+        guideword = GUIDEWORD_ALIASES.get(guideword, guideword)
     if guideword and guideword not in guidewords:
         return held(f'Grasim has no guide word "{d["guideword"]}" for {d["parameter"]}')
     body = {'hazopParameterId': parameter_id, 'hazopGuidewordId': guidewords.get(guideword),

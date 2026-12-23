@@ -246,3 +246,9 @@ nodes and worksheet.
   ask for confirmation before linking) and decide how a wrong link is corrected.
 - If switching is to be allowed, the link route must be changed to permit it, and the entries already in the wrong
   Hazop must be removed by hand in Grasim.
+
+## Parameters and guide words
+Grasim's lists are the source of truth; nothing is added to them. A deviation whose parameter or guide word Grasim
+does not have is not sent and appears in `held`. Our More and Less are sent as High and Low where Grasim's parameter
+has no More or Less. On the dev server on 2026-12-23 the lists were: Flow (Less, More, Reverse, Other than) and
+Pressure (High, Low).
