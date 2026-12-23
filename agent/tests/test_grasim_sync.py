@@ -249,3 +249,96 @@ def test_a_row_matched_only_by_its_contents_is_never_deleted(grasim, adopted_fir
     client.delete(f"{H}/deviations/{d['id']}")
     held = push(grasim)
     assert len(grasim.rows['deviation']) == 1 and any('matched' in h['reason'] for h in held)
+
+
+def correct_in_grasim(grasim):
+    """A person changes values of the one cause and recommendation in Grasim."""
+    (cause,), (rec,) = grasim.rows['cause'].values(), grasim.rows['recommendation'].values()
+    cause['consequences'] = 'corrected in Grasim'
+    rec.update(targetDate='2027-01-15T00:00:00', responsibleUserId=5, residualSeverity=1)
+
+
+def corrections(grasim):
+    (cause,), (rec,) = grasim.rows['cause'].values(), grasim.rows['recommendation'].values()
+    return cause['consequences'], rec['targetDate'], rec['responsibleUserId'], rec['residualSeverity']
+
+
+@pytest.mark.parametrize('lost', [None, 'cause', 'recommendation'])
+def test_a_moved_row_takes_what_was_set_in_grasim_with_it(grasim, lost):
+    deviation('p0-node-2')
+    push(grasim)
+    correct_in_grasim(grasim)
+    (grasim.rows['deviation'][next(iter(grasim.rows['deviation']))])['deviation'] = 'reworded in Grasim'
+    set_in_grasim = corrections(grasim)
+
+    def check():
+        assert corrections(grasim) == set_in_grasim
+        assert [r['deviation'] for r in grasim.rows['deviation'].values()] == ['reworded in Grasim']
+        assert len(grasim.rows['node']) == len(sync._nodes(JOB)[0])
+
+    edits.merge_nodes(JOB, ['p0-node-1', 'p0-node-2'])
+    if lost:
+        lose(grasim, lost)
+    assert push(grasim) == [] and push(grasim) == []
+    check()
+    edits.undo_last(JOB)
+    held = push(grasim)
+    push(grasim)
+    if not lost:
+        assert held == []
+        check()
+    else:  # the copy found after the lost create is never deleted: it stays, listed, beside the one moved back
+        assert any('matched' in h['reason'] for h in held) and len(grasim.rows[lost]) == 2
+        for field, value in (('consequences', 'corrected in Grasim'),) if lost == 'cause' else (('targetDate', '2027-01-15T00:00:00'), ('responsibleUserId', 5)):
+            assert [r[field] for r in grasim.rows[lost].values()] == [value, value]
+
+
+def test_a_row_grasim_tracks_something_on_is_not_moved(grasim):
+    deviation('p0-node-2')
+    push(grasim)
+    (rec,) = grasim.rows['recommendation'].values()
+    rec['capa'] = {'id': 1}
+    edits.merge_nodes(JOB, ['p0-node-1', 'p0-node-2'])
+    held = push(grasim)
+    assert [(h['kind'], 'CAPA' in h['reason']) for h in held] == [('deviation', True)]
+    assert [len(grasim.rows[k]) for k in sync.KINDS] == [2, 1, 1, 1] and next(iter(grasim.rows['recommendation'].values())) is rec
+
+
+@pytest.mark.parametrize('change', [{'consequences': 'corrected in Grasim'}, {'isRiskUpdated': True}])
+def test_a_row_changed_in_grasim_is_not_deleted(grasim, change):
+    d = deviation()
+    push(grasim)
+    (cause,) = grasim.rows['cause'].values()
+    cause.update(change)
+    client.delete(f"{H}/causes/{d['causes'][0]['id']}")
+    held = push(grasim)
+    assert list(grasim.rows['cause'].values()) == [cause] and [h['kind'] for h in held] == ['cause']
+
+
+def test_a_row_added_in_grasim_during_a_push_is_not_deleted_with_its_parent(grasim, monkeypatch):
+    deviation('p0-node-2')
+    push(grasim)
+    (old,) = grasim.rows['deviation']
+    edits.merge_nodes(JOB, ['p0-node-1', 'p0-node-2'])
+    real, typed = grasim.create, []
+
+    def create(ref, kind, parent, body):
+        if not typed:
+            typed.append(grasim.add('cause', old, description='typed during the push'))
+        return real(ref, kind, parent, body)
+    monkeypatch.setattr(grasim, 'create', create)
+    push(grasim)
+    assert typed[0] in grasim.rows['cause'].values()
+
+
+def test_causes_stay_until_their_deviation_is_updated(grasim):
+    d = deviation()
+    push(grasim)
+    client.patch(f"{H}/causes/{d['causes'][0]['id']}", json={'text': 'Not credible: no pump'})
+    grasim.fail['update', 'deviation'] = GrasimError('Grasim answered 422: x', 422)
+    held = push(grasim)
+    assert len(grasim.rows['cause']) == 1 and len(grasim.rows['recommendation']) == 1
+    assert [h['kind'] for h in held] == ['deviation', 'cause']
+    grasim.fail.clear()
+    push(grasim)
+    assert grasim.rows['cause'] == {} and next(iter(grasim.rows['deviation'].values()))['isNfh'] is True

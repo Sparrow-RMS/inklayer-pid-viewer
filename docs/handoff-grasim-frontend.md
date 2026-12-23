@@ -52,6 +52,12 @@ When in doubt the service changes nothing in Grasim and lists the row in `held`:
 - A value Grasim would refuse or has refused (empty, too long, unknown parameter or guide word).
 - A row whose create got no answer and was later found in Grasim by its contents: it is updated, but never deleted
   there. If the person deletes it in our app, they are told to remove it in Grasim.
+- Deleting a row someone changed in Grasim, or that has a CAPA, an applied action, an updated risk or a reference
+  there, or that has rows added by someone under it.
+- A merge or undo moves rows by creating them again under the other node. Values set in Grasim go along. A row with a
+  CAPA, an applied action, an updated risk or a reference is not moved, so it stays where it was.
+- When a row could not be updated, nothing under it is deleted. Rows under a held row are not listed one by one: only
+  the row itself, or the first one left undeleted, appears.
 
 ### Linking a drawing
 `PUT /agent/grasim/studies/{studyId}/link` with `{"hazopId": 7}` -> 200

@@ -16,3 +16,5 @@ FIELDS = {'node': ('nodeNumber', 'description', 'designIntent'),
           'recommendation': ('description', 'targetDate', 'residualSeverity', 'residualProbability', 'responsibleUserId', 'remarks')}
 # /detail and create answers give these ids as objects.
 REFS = {'hazopParameterId': 'hazopParameter', 'hazopGuidewordId': 'hazopGuideword', 'responsibleUserId': 'responsibleUser'}
+# A row carrying one of these has something a copy or a delete would lose (a CAPA, an updated risk, a reference).
+KEPT = ('capa', 'appliedTimestamp', 'referToDeviation', 'isRiskUpdated')

@@ -18,7 +18,7 @@ from .. import grasim, study_package, tenancy, worksheets
 from ..auth import signed_in
 from ..pipeline import edits, jobs
 from . import accounts, mapping
-from .assumptions import CHILDREN, CLOSED_REVISIONS, FIELDS, PATCH_REQUIRED, REFS
+from .assumptions import CHILDREN, CLOSED_REVISIONS, FIELDS, KEPT, PATCH_REQUIRED, REFS
 from .client import SIGN_IN, GrasimError
 
 log = logging.getLogger(__name__)
@@ -180,6 +180,37 @@ def _same(key, a, b):
     return (a or None) == (b or None)
 
 
+def _changed_there(key, payload, now):
+    """Whether Grasim's value is neither what we sent, nor what Grasim set itself, nor what was already carried over."""
+    ours = {**payload.get('_grasim', {}), **payload}
+    return not any(_same(key, seen.get(key), now.get(key)) for seen in (ours, payload.get('_carried')) if seen is not None)
+
+
+def _under(live, kind, gid):
+    """The Grasim row and every row under it."""
+    yield live[kind][gid]
+    if child := CHILD_OF.get(kind):
+        for below in [g for g, r in live[child].items() if r['_parent'] == gid]:
+            yield from _under(live, child, below)
+
+
+def _someones(live, item):
+    """Whether deleting our row would lose something done to it in Grasim."""
+    now = live[item['kind']].get(item['grasim_id'])
+    return now is not None and (any(now.get(k) for k in KEPT) or any(_changed_there(k, item['payload'], now) for k in FIELDS[item['kind']]))
+
+
+def _carry(live, row, old):
+    """The body for a row that moved to another parent. What someone set on its old copy goes along, by the same rule as an update."""
+    if any(r.get(k) for r in _under(live, row.kind, old['grasim_id']) for k in KEPT):
+        raise GrasimError('Grasim holds something on it that a copy would lose (a CAPA, an updated risk, a reference), so it was not moved', 409)
+    now, sent, body = live[row.kind][old['grasim_id']], old['payload'], dict(row.body)
+    for k in FIELDS[row.kind]:
+        if _changed_there(k, sent, now) and (k in row.soft or k not in body or _same(k, body[k], sent.get(k))):
+            body[k] = now.get(k)
+    return body
+
+
 def _index(detail_nodes):
     """{kind: {grasim id: its fields}} of the whole worksheet, each with _parent."""
     live, level = {k: {} for k in KINDS}, [(0, n) for n in detail_nodes or []]
@@ -230,29 +261,43 @@ def _lost(live, items, kind, parent, payload):
 
 def _adopt(items, key, gid, payload):
     """Records a row found by _lost. Its contents are all that say it is ours, so it is never deleted (_delete_gone)."""
-    return items.save(*key, gid, {**{k: v for k, v in payload['body'].items() if k != 'deviation'}, '_matched': True})
+    return items.save(*key, gid, {**{k: v for k, v in payload['ours'].items() if k != 'deviation'}, '_matched': True})
 
 
 def _put(client, ref, items, live, row, parent):
     """Creates or updates one row; returns its Grasim id."""
-    item, body = items.all.get((row.kind, row.our_id, parent)), row.body
+    key = row.kind, row.our_id, parent
+    item, body = items.all.get(key), row.body
     if item is None or not item['grasim_id']:
+        # A row that moved here: its copy under the old parent, which is deleted later.
+        old = next((i for (kind, our_id, under), i in items.all.items()
+                    if (kind, our_id) == key[:2] and under != parent and i['grasim_id'] in live[kind]), None)
+        carried = _carry(live, row, old) if old else body
+        create = {k: v for k, v in carried.items() if v is not None and k != 'deviation'}
         made = _lost(live, items, row.kind, parent, item['payload']) if item else None
         if made:
-            item = _adopt(items, (row.kind, row.our_id, parent), made['id'], item['payload'])
+            took = item['payload']['body'] == create
+            item = _adopt(items, key, made['id'], item['payload'])
         else:
+            took = True
             before = [gid for gid, r in live[row.kind].items() if r['_parent'] == parent]
-            create = {k: v for k, v in body.items() if v is not None and k != 'deviation'}
-            item = items.save(row.kind, row.our_id, parent, None, {'before': before, 'body': create})
+            item = items.save(*key, None, {'before': before, 'body': create, 'ours': body})
             try:
                 made = client.create(ref, row.kind, parent, create)
             except GrasimError as err:
                 if err.not_made:
                     items.drop(item)
                 raise
-            # Grasim writes its own deviation text on create; ours follows as an update, below.
-            item = items.save(row.kind, row.our_id, parent, made['id'], {**body, **({'deviation': made.get('deviation')} if 'deviation' in body else {})})
+            made = _flat(made)
+            filled = {k: made[k] for k in FIELDS[row.kind] if k not in create and made.get(k) is not None}
+            item = items.save(*key, made['id'], {**body, '_grasim': filled, **({'deviation': made.get('deviation')} if 'deviation' in body else {})})
             live[row.kind][made['id']] = {**made, '_parent': parent}
+        if row.kind == 'deviation' and carried.get('deviation'):  # Grasim writes its own on create; ours, or the carried one, follows
+            client.update(ref, row.kind, parent, made['id'], {'deviation': carried['deviation']})
+            item = items.save(*key, made['id'], {**item['payload'], **({'deviation': body['deviation']} if 'deviation' in body else {})})
+        if old and took:  # the old copy now holds nothing the new one lacks, so it may be deleted
+            now = live[row.kind][old['grasim_id']]
+            items.save(old['kind'], old['our_id'], old['parent_id'], old['grasim_id'], {**old['payload'], '_carried': {k: now.get(k) for k in FIELDS[row.kind]}})
     gid, sent = item['grasim_id'], item['payload']
     changed = {k: v for k, v in body.items() if k not in sent or sent[k] != v}
     if not changed:
@@ -278,6 +323,18 @@ def _foreign(live, items, item):
     return False
 
 
+def _revision(client, study):
+    """The linked working revision as it stands now; GrasimError when nothing may be written to it."""
+    detail = client.detail(study['hazop_id'])['currentRevisionDetail']
+    if not detail:
+        raise GrasimError('The Hazop has no working revision, so nothing was sent.')
+    if detail['id'] != study['revision_id']:
+        raise GrasimError(f"The Hazop moved to another revision ({detail.get('name')}) after it was linked, so nothing more was sent.")
+    if detail.get('status') in CLOSED_REVISIONS:
+        raise GrasimError(f"The Hazop's revision is {detail['status']}, so nothing more was sent.")
+    return detail
+
+
 def sync(study_id, client):
     """Brings the linked Hazop in line with our study. Returns the held rows [{kind, id, label, reason}].
     Raises GrasimError when it has to stop; everything sent so far is recorded."""
@@ -288,18 +345,11 @@ def sync(study_id, client):
         except FileNotFoundError:  # linked before its first run: nothing to send, and nothing to delete
             return []
         tree = worksheets.get_worksheet(study_id)
-        detail = client.detail(study['hazop_id'])['currentRevisionDetail']
-        if not detail:
-            raise GrasimError('The Hazop has no working revision, so nothing was sent.')
-        if detail['id'] != study['revision_id']:
-            raise GrasimError(f"The Hazop moved to another revision ({detail.get('name')}) after it was linked, so nothing more was sent.")
-        if detail.get('status') in CLOSED_REVISIONS:
-            raise GrasimError(f"The Hazop's revision is {detail['status']}, so nothing more was sent.")
-        ref, live, items = (study['hazop_id'], study['revision_id']), _index(detail.get('hazopNodes')), _Items(conn, study_id)
+        ref, live, items = (study['hazop_id'], study['revision_id']), _index(_revision(client, study).get('hazopNodes')), _Items(conn, study_id)
         sent = {(kind, our_id): i['payload'] for (kind, our_id, _), i in items.all.items() if i['grasim_id']}
         known = mapping.catalogue(client.parameters()) if tree else {}
         rows = mapping.rows(nodes, tree, known, sent, date.today())
-        held, used, waiting = [], set(), set()
+        held, used, waiting, failed = [], set(), set(), set()
 
         def hold(kind, our_id, label, reason):
             held.append({'kind': kind, 'id': our_id, 'label': label, 'reason': reason})
@@ -312,6 +362,7 @@ def sync(study_id, client):
             gid = old['grasim_id'] if old else None
             if row.held:
                 hold(row.kind, row.our_id, row.label, row.held)
+                failed.add((row.kind, row.our_id))
             elif parent is not None:
                 try:
                     gid = _put(client, ref, items, live, row, parent)
@@ -319,13 +370,16 @@ def sync(study_id, client):
                     if not err.refused:
                         raise
                     hold(row.kind, row.our_id, row.label, str(err))
+                    failed.add((row.kind, row.our_id))
             if gid:
                 at[row.kind, row.our_id] = gid
                 used.add((row.kind, row.our_id, parent))
             else:
                 waiting.add((row.kind, row.our_id))
         _put_files(client, study['hazop_id'], study_id, items, hold)
-        _delete_gone(client, ref, items, live, used, waiting, complete, hold)
+        if any(i['kind'] in KINDS and key not in used for key, i in items.all.items()):
+            live = _index(_revision(client, study).get('hazopNodes'))  # again: rows may have been added or changed during the push
+        _delete_gone(client, ref, items, live, used, waiting, failed, complete, hold)
         return held
 
 
@@ -364,7 +418,8 @@ def _put_files(client, hazop_id, study_id, items, hold):
         items.drop(item)
 
 
-def _delete_gone(client, ref, items, live, used, waiting, complete, hold):
+def _delete_gone(client, ref, items, live, used, waiting, failed, complete, hold):
+    stuck, kept = waiting | failed, set()  # (kind, our_id) not updated, and those left alone under one of them
     for item in sorted((i for i in items.all.values() if i['kind'] in KINDS), key=lambda i: KINDS.index(i['kind'])):  # parents first: their rows go with them
         key = item['kind'], item['our_id'], item['parent_id']
         if key in used or key not in items.all:
@@ -379,6 +434,15 @@ def _delete_gone(client, ref, items, live, used, waiting, complete, hold):
         label = item['payload'].get('description') or ''
         if any((i['kind'], i['our_id']) in waiting for i in below):
             continue  # the row could not be put in its new place yet, so its old copy stays
+        above = None
+        if item['kind'] != 'node':
+            kind = KINDS[KINDS.index(item['kind']) - 1]
+            above = next(((kind, o) for (k, o, _), i in items.all.items() if k == kind and i['grasim_id'] == item['parent_id']), None)
+        if above in stuck or above in kept:
+            kept.add(key[:2])
+            if above in stuck:
+                hold(item['kind'], item['our_id'], label, 'the row above it could not be updated, so it was not deleted in Grasim')
+            continue
         if any((i['kind'], i['our_id'], i['parent_id']) in used for i in below):
             hold(item['kind'], item['our_id'], label, 'it is no longer in the breakdown but still has worksheet rows here, so it was not deleted in Grasim')
             continue
@@ -390,6 +454,9 @@ def _delete_gone(client, ref, items, live, used, waiting, complete, hold):
             continue
         if _foreign(live, items, item):
             hold(item['kind'], item['our_id'], label, 'someone added rows under it in Grasim, so it was not deleted there')
+            continue
+        if any(_someones(live, i) for i in below):
+            hold(item['kind'], item['our_id'], label, 'someone changed it in Grasim, or something there depends on it (a CAPA, a reference), so it was not deleted there')
             continue
         try:
             client.delete(ref, item['kind'], item['parent_id'], item['grasim_id'])
