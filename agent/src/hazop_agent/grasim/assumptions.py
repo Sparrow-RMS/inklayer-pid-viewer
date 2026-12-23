@@ -9,6 +9,8 @@ REFUSED = {400, 404, 409, 413, 415, 422}  # this item was refused; anything else
 # Fields the PATCH schemas mark required: sent with their current Grasim value when we did not change them.
 PATCH_REQUIRED = {'node': ('nodeNumber', 'description', 'designIntent'), 'deviation': ('deviation',),
                   'cause': ('description',), 'recommendation': ('description', 'targetDate')}
+# Grasim writes a deviation's text again when one of these changes and no text is sent with it.
+REBUILDS = {'hazopParameterId', 'hazopGuidewordId', 'description'}
 # Where /hazops/{id}/detail nests each kind's children.
 CHILDREN = {'node': 'hazopDeviations', 'deviation': 'hazopCauses', 'cause': 'hazopRecommendations'}
 # The fields we send, per kind.

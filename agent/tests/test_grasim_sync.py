@@ -10,7 +10,7 @@ from hazop_agent.grasim.client import GrasimError
 from hazop_agent.pipeline import edits, jobs
 from hazop_agent.server import app
 
-from .fake_grasim import LOST, FakeGrasim
+from .fake_grasim import LOST, FakeGrasim, built
 from .test_edits_and_chat import JOB, _node
 
 client = TestClient(app)
@@ -414,3 +414,66 @@ def test_a_repeat_that_is_not_sent_is_not_listed_as_sent(grasim):
     deviation(parameter='Colour', causes=[{'text': 'c', 'consequences': [{'text': q, 'recommendations': [{'text': 'trip', 'targetDate': day}]}
                                                                         for q, day in (('q1', '2027-01-01'), ('q2', '2027-02-02'))]}])
     assert [h['kind'] for h in push(grasim)] == ['deviation']
+
+
+def shown(grasim):
+    (row,) = grasim.rows['deviation'].values()
+    return row
+
+
+@pytest.mark.parametrize('lost', [None, 'update', 'get'])
+def test_a_text_grasim_rewrote_is_not_taken_for_someones_edit(grasim, lost):
+    d = deviation(deviation='')
+    push(grasim)
+    client.patch(f"{H}/deviations/{d['id']}", json={'guideword': 'MORE'})
+    if lost == 'update':  # the change happened, its answer did not arrive
+        grasim.fail['update', 'deviation'] = LOST
+        with pytest.raises(GrasimError):
+            push(grasim)
+    if lost == 'get':  # the change was answered, reading the new text back was not
+        real = grasim.update
+
+        def then_outage(*args):
+            real(*args)
+            grasim.fail['get', 'detail'] = GrasimError('Grasim answered 503', 503)
+        grasim.update = then_outage
+        with pytest.raises(GrasimError):
+            push(grasim)
+        grasim.update = real
+        del grasim.fail['get', 'detail']
+    assert push(grasim) == []
+    assert shown(grasim)['hazopGuidewordId'] == 12 and shown(grasim)['deviation'] == built(shown(grasim))
+    client.delete(f"{H}/deviations/{d['id']}")
+    assert push(grasim) == [] and grasim.rows['deviation'] == {}
+
+
+def test_clearing_a_deviations_text_makes_grasim_write_its_own(grasim):
+    d = deviation()
+    push(grasim)
+    assert client.patch(f"{H}/deviations/{d['id']}", json={'deviation': ''}).status_code == 200
+    assert push(grasim) == [] and shown(grasim)['deviation'] == built(shown(grasim))
+    grasim.writes()
+    assert push(grasim) == [] and grasim.writes() == []
+    client.delete(f"{H}/deviations/{d['id']}")
+    assert push(grasim) == [] and grasim.rows['deviation'] == {}
+
+
+@pytest.mark.parametrize('change', [{'guideword': 'MORE'}, {'deviation': ''}])
+def test_a_text_reworded_in_grasim_is_not_written_over(grasim, change):
+    d = deviation(deviation='' if 'guideword' in change else 'no flow')
+    push(grasim)
+    shown(grasim)['deviation'] = 'reworded in Grasim'
+    assert client.patch(f"{H}/deviations/{d['id']}", json=change).status_code == 200
+    for _ in range(2):  # listed every time, not only once
+        (held,) = push(grasim)
+        assert held['kind'] == 'deviation' and 'changed in Grasim' in held['reason']
+    assert shown(grasim)['deviation'] == 'reworded in Grasim'
+
+
+def test_a_cleared_text_grasim_has_no_reason_to_rewrite_is_listed(grasim):
+    d = deviation(causes=[{'text': 'Not credible: sealed'}])
+    push(grasim)
+    assert client.patch(f"{H}/deviations/{d['id']}", json={'deviation': ''}).status_code == 200
+    for _ in range(2):
+        (held,) = push(grasim)
+        assert held['kind'] == 'deviation' and 'cleared' in held['reason']

@@ -7,6 +7,12 @@ LOST = 'lost'  # fail[...] = LOST: the change happens, the answer does not arriv
 # As the Swagger has them: create answers and /detail give these ids as objects, and PATCH takes no null for them.
 REFS = {'hazopParameterId': 'hazopParameter', 'hazopGuidewordId': 'hazopGuideword', 'responsibleUserId': 'responsibleUser'}
 NOT_NULL = ('hazopParameterId', 'responsibleUserId', 'residualSeverity', 'residualProbability', 'targetDate')
+# A deviation's text is built on create, and again when one of these changes and no text is sent.
+BUILT_FROM = ('hazopParameterId', 'hazopGuidewordId', 'description')
+
+
+def built(row):
+    return 'built by Grasim from ' + ', '.join(str(row.get(k)) for k in BUILT_FROM)
 
 
 def _dto(row):
@@ -45,14 +51,20 @@ class FakeGrasim:
     def create(self, ref, kind, parent, body):
         assert ref == (7, 70) and (kind == 'node' or parent in self.rows[KINDS[KINDS.index(kind) - 1]])
         assert None not in body.values() and 'deviation' not in body
-        return _dto(self._do('create', kind, lambda: self.add(kind, parent, **body, **({'deviation': 'built by Grasim'} if kind == 'deviation' else {}))))
+        return _dto(self._do('create', kind, lambda: self.add(kind, parent, **body, **({'deviation': built(body)} if kind == 'deviation' else {}))))
 
     def update(self, ref, kind, parent, item, body):
         assert self.rows[kind][item]['_parent'] == parent
         if any(k in body and body[k] is None for k in NOT_NULL):
             raise GrasimError('Grasim answered 400: null', 400)
         self.patches.append((kind, dict(body)))
-        self._do('update', kind, lambda: self.rows[kind][item].update(body))
+        def change():
+            row = self.rows[kind][item]
+            rebuild = kind == 'deviation' and 'deviation' not in body and any(k in body and body[k] != row.get(k) for k in BUILT_FROM)
+            row.update(body)
+            if rebuild:
+                row['deviation'] = built(row)
+        self._do('update', kind, change)
 
     def delete(self, ref, kind, parent, item):
         assert self.rows[kind][item]['_parent'] == parent

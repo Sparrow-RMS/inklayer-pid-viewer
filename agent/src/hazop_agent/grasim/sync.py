@@ -19,7 +19,7 @@ from .. import grasim, study_package, tenancy, worksheets
 from ..auth import signed_in
 from ..pipeline import edits, jobs
 from . import accounts, mapping
-from .assumptions import CHILDREN, CLOSED_REVISIONS, FIELDS, KEPT, PATCH_REQUIRED, REFS
+from .assumptions import CHILDREN, CLOSED_REVISIONS, FIELDS, KEPT, PATCH_REQUIRED, REBUILDS, REFS
 from .client import SIGN_IN, GrasimError
 
 log = logging.getLogger(__name__)
@@ -251,6 +251,14 @@ class _Items:
                 yield from self.tree(c)
 
 
+def _learn(items, live, item):
+    """Grasim wrote this deviation's text again: records what it says now, so it does not pass for someone's edit."""
+    payload = {k: v for k, v in item['payload'].items() if k not in ('_rebuilt', 'deviation')}
+    if now := live['deviation'].get(item['grasim_id']):
+        payload['_grasim'] = {**payload.get('_grasim', {}), 'deviation': now.get('deviation')}
+    items.save(item['kind'], item['our_id'], item['parent_id'], item['grasim_id'], payload)
+
+
 def _lost(live, items, kind, parent, payload):
     """The row a create made although its answer never came: new under that parent since then, with all we sent, not ours yet."""
     for gid, row in live[kind].items():
@@ -301,19 +309,35 @@ def _put(client, ref, items, live, row, parent):
             items.save(old['kind'], old['our_id'], old['parent_id'], old['grasim_id'], {**old['payload'], '_carried': {k: now.get(k) for k in FIELDS[row.kind]}})
     gid, sent = item['grasim_id'], item['payload']
     changed = {k: v for k, v in body.items() if k not in sent or sent[k] != v}
-    if not changed:
+    cleared = row.kind == 'deviation' and 'deviation' in sent and 'deviation' not in body
+    if not changed and not cleared:
         return gid
     now = live[row.kind].get(gid)
     if now is None:
         raise GrasimError('it was deleted in Grasim', 404)
     update = {k: v for k, v in changed.items() if k not in row.soft or _same(k, now.get(k), sent.get(k))}
+    # With no text of ours, Grasim's is out of date after these changes: a PATCH without one makes Grasim write it again.
+    rebuild = row.kind == 'deviation' and 'deviation' not in body and bool(cleared or update.keys() & REBUILDS)
+    if rebuild:
+        if _changed_there('deviation', sent, now):
+            raise GrasimError('its text was changed in Grasim, so this change was not sent', 409)
+        if not update.keys() & REBUILDS:
+            raise GrasimError('its text was cleared here, but Grasim writes its own only when the parameter, guide word or reason changes', 409)
     if update:
-        required = PATCH_REQUIRED[row.kind]
-        if row.kind == 'deviation' and 'deviation' not in body and update.keys() & {'hazopParameterId', 'hazopGuidewordId'}:
-            required = ()  # Grasim's own text names the old parameter or guide word, so it is not sent back
+        required = () if rebuild else PATCH_REQUIRED[row.kind]
         update |= {k: now.get(k) or body.get(k) for k in required if k not in update}
-        client.update(ref, row.kind, parent, gid, update)
-    items.save(row.kind, row.our_id, parent, gid, {**sent, **body})
+        if rebuild:
+            items.save(row.kind, row.our_id, parent, gid, {**sent, '_rebuilt': True})  # in case the answer is lost
+        try:
+            client.update(ref, row.kind, parent, gid, update)
+        except GrasimError as err:
+            if rebuild and err.not_made:
+                items.save(row.kind, row.our_id, parent, gid, sent)
+            raise
+    item = items.save(row.kind, row.our_id, parent, gid, {**sent, **body, **({'_rebuilt': True} if rebuild else {})})
+    if rebuild:
+        detail = _revision(client, {'hazop_id': ref[0], 'revision_id': ref[1]})
+        _learn(items, _index(detail.get('hazopNodes')), item)
     return gid
 
 
@@ -350,6 +374,8 @@ def sync(study_id, client):
             return []
         tree = worksheets.get_worksheet(study_id)
         ref, live, items = (study['hazop_id'], study['revision_id']), _index(_revision(client, study).get('hazopNodes')), _Items(conn, study_id)
+        for item in [i for i in items.all.values() if i['payload'].get('_rebuilt')]:  # an earlier push could not read it back
+            _learn(items, live, item)
         sent = {(kind, our_id): i['payload'] for (kind, our_id, _), i in items.all.items() if i['grasim_id']}
         known = mapping.catalogue(client.parameters()) if tree else {}
         rows = mapping.rows(nodes, tree, known, sent, date.today())

@@ -66,6 +66,10 @@ When in doubt the service changes nothing in Grasim and lists the row in `held`:
   sent beside those of the other one, which stay and are listed. Someone has to remove the extra ones in Grasim.
 - A file Grasim refused (`kind: file`). It is not uploaded again until its contents change or Retry is pressed. So show
   Retry when `held` has a file, not only when `state` is `failed`.
+- A deviation with no text of ours (never typed, or cleared here) shows the text Grasim writes from the parameter, guide
+  word and reason. If someone reworded the text in Grasim, a change that would make Grasim write it again is not sent.
+- Clearing the text of a "Not credible" deviation changes nothing Grasim writes its text from, so the old text stays
+  there and the row is listed until its parameter, guide word or reason changes.
 
 ### Linking a drawing
 `PUT /agent/grasim/studies/{studyId}/link` with `{"hazopId": 7}` -> 200
