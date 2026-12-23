@@ -152,7 +152,9 @@ def status(study_id):
         running = (tenancy.current_tenant_id(), study_id) in _active
     if row is None:
         return {'linked': False, 'state': 'unlinked', 'hazop': None, 'error': None, 'signInNeeded': False, 'held': [], 'syncedAt': None}
-    return {'linked': True, 'state': 'syncing' if running else 'failed' if row['last_error'] else 'synced',
+    # waiting: linked, but no push has had a result to send (the run that linked it has not ended, or failed)
+    state = 'syncing' if running else 'failed' if row['last_error'] else 'synced' if row['synced_at'] and jobs.has_artifact(study_id, 'step3') else 'waiting'
+    return {'linked': True, 'state': state,
             'hazop': {'id': row['hazop_id'], 'name': row['hazop_name'], 'revisionId': row['revision_id']},
             'error': None if running else row['last_error'], 'signInNeeded': not running and row['last_error'] == SIGN_IN,
             'held': json.loads(row['held']), 'syncedAt': row['synced_at']}

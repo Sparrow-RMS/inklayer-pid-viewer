@@ -3,6 +3,7 @@
     GET  /agent/grasim/hazops?page=&pageSize=          the Hazops this person can see in Grasim
     GET  /agent/grasim/studies/{study_id}              link and push status
     PUT  /agent/grasim/studies/{study_id}/link         {hazopId} -> status; the first push starts
+                                                       (POST /agent/run?hazopId= links the same way, server.py)
     POST /agent/grasim/studies/{study_id}/sync         Retry -> status
 """
 from contextlib import closing
@@ -59,11 +60,18 @@ class LinkIn(BaseModel):
 @router.put('/studies/{study_id}/link')
 def link(study_id: str, body: LinkIn, user=Depends(signed_in)):
     manifest = jobs.read_manifest(study_id)
-    if not manifest:
+    if not manifest and not sync.status(study_id)['linked']:  # linked by its run, which has not saved anything yet
         raise HTTPException(404, 'no such drawing; run the Workflow first')
     if manifest.get('source') == 'harness':
         raise HTTPException(422, 'only Workflow results can be sent to Grasim')
-    detail = _ask(user, lambda c: c.detail(body.hazopId))
+    record_link(study_id, body.hazopId, user)
+    sync.start(study_id)
+    return sync.status(study_id)
+
+
+def record_link(study_id, hazop_id, user):
+    """Checks the Hazop and records the link, without pushing. True when the drawing had none before."""
+    detail = _ask(user, lambda c: c.detail(hazop_id))
     revision = detail.get('currentRevisionDetail')
     if not revision:
         raise HTTPException(409, 'this Hazop has no working revision')
@@ -74,16 +82,21 @@ def link(study_id: str, body: LinkIn, user=Depends(signed_in)):
         row = conn.execute('SELECT hazop_id FROM grasim_studies WHERE study_id = ?', (study_id,)).fetchone()
         sent = conn.execute("SELECT 1 FROM grasim_items WHERE study_id = ? AND (kind != 'file' OR grasim_id IS NOT NULL)", (study_id,)).fetchone()
         running = (tenancy.current_tenant_id(), study_id) in sync._active  # its rows are not recorded yet
-        if row and row['hazop_id'] != body.hazopId and (sent or running):
+        if row and row['hazop_id'] != hazop_id and (sent or running):
             raise HTTPException(409, 'this drawing was already sent to another Hazop')
-        if conn.execute('SELECT 1 FROM grasim_studies WHERE hazop_id = ? AND study_id != ?', (body.hazopId, study_id)).fetchone():
+        if conn.execute('SELECT 1 FROM grasim_studies WHERE hazop_id = ? AND study_id != ?', (hazop_id, study_id)).fetchone():
             raise HTTPException(409, 'another drawing is already linked to this Hazop')
         if not sent:  # nothing is there yet, so the revision is read afresh
             sync.forget_refused_files(conn, study_id)
             conn.execute('INSERT OR REPLACE INTO grasim_studies (study_id, hazop_id, hazop_name, revision_id) VALUES (?,?,?,?)',
-                         (study_id, body.hazopId, detail.get('name') or '', revision['id']))
-    sync.start(study_id)
-    return sync.status(study_id)
+                         (study_id, hazop_id, detail.get('name') or '', revision['id']))
+    return row is None
+
+
+def forget_link(study_id):
+    """Takes back a link just recorded for a run that was then refused."""
+    with closing(sync._connect()) as conn, conn:
+        conn.execute('DELETE FROM grasim_studies WHERE study_id = ?', (study_id,))
 
 
 @router.post('/studies/{study_id}/sync', status_code=202)

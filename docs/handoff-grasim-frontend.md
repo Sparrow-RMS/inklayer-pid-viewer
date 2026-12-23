@@ -43,7 +43,8 @@ After a push that left one row out:
  "signInNeeded": false, "syncedAt": "2026-12-23T09:04:47.328Z",
  "held": [{"kind": "deviation", "id": "e9b384ab…", "label": "no flow p0-node-1", "reason": "Grasim has no parameter \"Colour\""}]}
 ```
-- `state`: `unlinked`, `syncing`, `synced`, `failed`. `synced` can still have held rows, so show them.
+- `state`: `unlinked`, `waiting`, `syncing`, `synced`, `failed`. `synced` can still have held rows, so show them.
+  `waiting`: linked, but there are no results to send yet (the run that linked the drawing is queued, running or failed).
 - `held` lists what was not sent or not deleted, and what to check, with the reason. `kind`: node, deviation, cause, recommendation or file. `id` is ours:
   the node's `nodeUuid`, the row id, the document id (`pid` for the drawing itself).
 - `error` is why the last push stopped; show it as it is. `Not sent yet.` means the service restarted before the push
@@ -77,7 +78,12 @@ When in doubt the service changes nothing in Grasim and lists the row in `held`:
 {"linked": true, "state": "syncing", "hazop": {"id": 7, "name": "HAZOP-7", "revisionId": 70}, "error": null,
  "signInNeeded": false, "held": [], "syncedAt": null}
 ```
-- Link after the first Workflow run, because the drawing must exist. Nothing is pushed until it is linked.
+- **With a Workflow run:** `POST /agent/run?fileName=…&hazopId=7` links the drawing before the run, and the finished
+  result is pushed with no other call, even if the browser has gone. A refusal answers the run request itself, before any
+  model work, with the same statuses and texts as this route (except 404 no such drawing and 422). If the run then fails,
+  the link stays and the state stays `waiting`; run again. Without Grasim on the server, `hazopId` is ignored.
+- **For a drawing that already has results:** call this route. Before that the drawing must exist (a run, finished or
+  linked by `hazopId`). Nothing is pushed until it is linked.
 - Show the Hazop's name and P&ID number and ask for confirmation first (see "Wrong Hazop picked" below).
 - Poll the status while `state` is `syncing`.
 - A push is queued just after a write answers, so the first status read after a save can still show the last `synced`.

@@ -2,7 +2,8 @@
 
     uv run hazop-agent serve            # http://127.0.0.1:4002
 
-POST /agent/run?fileName=drawing.pdf&maxNodes=9 with the raw PDF as the body.
+POST /agent/run?fileName=drawing.pdf&maxNodes=9 with the raw PDF as the body; &hazopId=7 also links
+the drawing to that Grasim Hazop (grasim/routes.py) before the run, so its result is pushed there.
 Interactive API docs: /agent/docs (OpenAPI at /agent/openapi.json). Access
 (API keys, allowed browser origins) is set in access.py.
 The response is newline-delimited JSON, one event per line, so a run that
@@ -66,7 +67,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from . import access, run_queue, storage, tenancy, tracing, usage
+from . import access, grasim, run_queue, storage, tenancy, tracing, usage
 from . import chat as chat_agent
 from .auth import require, signed_in, writes_need
 from .auth import router as auth_router
@@ -75,6 +76,7 @@ from .comments import router as comments_router
 from .errors import OTHER, public_error
 from .graph.builder import graph
 from .grasim import sync as grasim_sync
+from .grasim.routes import forget_link, record_link
 from .grasim.routes import router as grasim_router
 from .harness_runner import router as harness_router
 from .library import router as library_router
@@ -147,7 +149,7 @@ async def health():
 # The raw PDF is the body; described here because FastAPI can't infer it from Request.
 @app.post('/agent/run', openapi_extra={'requestBody': {'required': True, 'content': {'application/pdf': {'schema': {'type': 'string', 'format': 'binary'}}}}})
 async def run(request: Request, fileName: str = Query('document.pdf'), maxNodes: int | None = Query(None, ge=1),
-              user=Depends(require('admin'))):
+              hazopId: int | None = Query(None, ge=1), user=Depends(require('admin'))):
     data = await request.body()
     if not data.startswith(b'%PDF'):
         raise HTTPException(400, 'request body must be a PDF')
@@ -157,13 +159,25 @@ async def run(request: Request, fileName: str = Query('document.pdf'), maxNodes:
     if not name.lower().endswith('.pdf'):
         name += '.pdf'
     job_id = jobs.job_id_for(name, data)
+    new_link = None
+    if hazopId and grasim.enabled():
+        # Before any model work, so a refused Hazop costs nothing. The run's end pushes (pipeline_events).
+        new_link = await asyncio.to_thread(record_link, job_id, hazopId, user)
     if jobs.has_artifact(job_id, run_queue.artifact_for(maxNodes)):
+        if new_link is not None:  # there are results already: pushed now, whether or not the browser stays for the replay
+            edits.set_view_base(job_id, run_queue.artifact_for(maxNodes))
+            grasim_sync.start(job_id)
         # Already run: its saved steps replay in seconds with no model calls, so it skips the queue.
         return StreamingResponse(with_heartbeat(_lines(_replay(data, name, maxNodes))), media_type='application/x-ndjson', headers=STREAM_HEADERS)
     # A fresh run waits its turn in the queue (run_queue.py), holding a slot of the organisation's
     # run limit (runs.py); this response follows it. Closing it doesn't stop the run.
     run_queue.ensure_worker()
-    run_id = await run_queue.enqueue(tenancy.current_tenant_id(), user.get('id'), job_id, name, data, maxNodes)
+    try:
+        run_id = await run_queue.enqueue(tenancy.current_tenant_id(), user.get('id'), job_id, name, data, maxNodes)
+    except Exception:  # e.g. no runs left: a refused request leaves no link behind
+        if new_link:
+            forget_link(job_id)
+        raise
     return StreamingResponse(with_heartbeat(_lines(run_queue.follow(run_id))), media_type='application/x-ndjson', headers=STREAM_HEADERS)
 
 
