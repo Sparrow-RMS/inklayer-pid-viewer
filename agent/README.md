@@ -224,6 +224,14 @@ GET/POST           /agent/mcp-servers       PATCH/DELETE /agent/mcp-servers/{id}
 GET                /agent/mcp-servers/{id}/tools   connection test: what the server offers
 ```
 
+## Grasim
+
+With `GRASIM_BASE_URL` set, a drawing linked to a Grasim Hazop (`/agent/grasim/...`) has its nodes,
+worksheet rows and files pushed there after every change. Unset, nothing changes. Harness results
+are not sent. Until Grasim sign-in is built, every push uses `GRASIM_TOKEN`, so Grasim records
+everything as that person. Code: `src/hazop_agent/grasim/` (what was never tried against the live
+API is in `assumptions.py`). Routes for the frontend: `../docs/handoff-grasim-frontend.md`.
+
 ## Tracing
 
 Tracing is on whenever `LANGSMITH_API_KEY` is set in `.env` (optionally

@@ -93,6 +93,8 @@ and will then continue a person's unfinished pushes after they sign in.
 - Anything else (another date format, a rating of 6) is 422. Who may call: admin, member.
 - The worksheet returns all four under the same names, null until filled.
 - There is no route yet that lists Grasim users.
+- In Grasim, a cleared target date keeps the last one sent and a cleared rating falls back to the cause's rating, both
+  marked as placeholders. A value someone changed in Grasim is not overwritten by a placeholder.
 
 `POST /agent/hazop/consequences/{id}/recommendations`
 ```json
@@ -110,8 +112,8 @@ same shape, `"targetDate": null, "responsibleUserId": 12`.
 The screens have no inputs for these today. Collect them on each recommendation and send them to the AI service
 (it accepts them, see above).
 Until then the service sends placeholders, and says so in the Grasim remarks:
-- target date: 90 days after sending
-- residual severity and probability: the cause's current ratings (to confirm), nothing if unrated
+- target date: 90 days after it is first sent
+- residual severity and probability: the cause's current ratings, nothing if unrated
 - responsible user: nothing (not yet tested against Grasim)
 
 **Grasim locks a recommendation once its CAPA is raised, so a placeholder left at that point stays.**
@@ -146,7 +148,8 @@ calls it yet). `grasim/routes.py` answers a missing token with 502; change that 
   - 502: Grasim is not reachable; show the detail.
 
 #### Sign in with Grasim
-**Modify** `grasim/accounts.py`, `tests/test_grasim_accounts.py`, `auth.py`, `server.py`.
+**Modify** `grasim/accounts.py`, `tests/test_grasim_accounts.py`, `grasim/client.py` (it has no login or refresh call yet),
+`auth.py`, `server.py`.
 
 **Table** (add to `auth._SCHEMA`):
 ```sql

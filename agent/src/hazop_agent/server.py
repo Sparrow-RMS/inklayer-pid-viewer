@@ -41,6 +41,7 @@ secret key are per organisation (worksheets.db_path, jobs_root).
 The review loop (review/api.py, /agent/jobs/{job}/review) and the extraction harness
 (harness_runner.py, /agent/harness) are mounted below; POST /agent/jobs/match says which
 saved jobs an opened PDF belongs to.
+The push to the client's backend, Grasim (grasim/, /agent/grasim), is off unless GRASIM_BASE_URL is set.
 
 Threads: a drawing's job id is its thread id. A pipeline run and the chat
 assistant (chat.py) run under the same thread, so they share one
