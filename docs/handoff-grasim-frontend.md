@@ -47,14 +47,35 @@ in again does not help. The server's token has to be replaced.
 - Poll the status while `state` is `syncing`. Retry is `POST …/sync`.
 - If `signInNeeded`, ask the person to sign in again; the push then continues by itself (once sign-in is built).
 
-### Recommendation fields (planned, not built yet)
-- `targetDate` (`YYYY-MM-DD`), `responsibleUserId`, `residualSeverity` and `residualProbability` (1 to 5).
-- Send them on `POST /agent/hazop/consequences/{id}/recommendations` or `PATCH /agent/hazop/recommendations/{id}`.
-- null clears a field; the worksheet returns them under the same names.
+### Recommendation fields (built)
+| Field | Rule |
+|---|---|
+| `targetDate` | `YYYY-MM-DD`, or null |
+| `responsibleUserId` | integer, 1 or more, or null |
+| `residualSeverity`, `residualProbability` | 1 to 5, or null |
+
+- Send them on `POST /agent/hazop/consequences/{id}/recommendations`, `PATCH /agent/hazop/recommendations/{id}`, or
+  inside `recommendations` when adding a deviation, cause or consequence.
+- They are optional. In a PATCH, a field left out stays as it is and null clears it. An empty string is refused: send null.
+- Anything else (another date format, a rating of 6) is 422. Who may call: admin, member.
+- The worksheet returns all four under the same names, null until filled.
 - There is no route yet that lists Grasim users.
 
+`POST /agent/hazop/consequences/{id}/recommendations`
+```json
+{"text": "add a low-flow trip", "targetDate": "2027-06-30", "residualSeverity": 2, "residualProbability": 1}
+```
+201, the whole deviation (as for every worksheet write), shortened here to the recommendation inside it:
+```json
+{"causes": [{"consequences": [{"recommendations": [{"id": "a7283115…", "text": "add a low-flow trip", "owner": "",
+  "status": "open", "targetDate": "2027-06-30", "responsibleUserId": null, "residualSeverity": 2, "residualProbability": 1}]}]}]}
+```
+`PATCH /agent/hazop/recommendations/{id}` with `{"targetDate": null, "responsibleUserId": 12}` answers 200 with the
+same shape, `"targetDate": null, "responsibleUserId": 12`.
+
 ## Recommendation fields Grasim needs
-The app has no inputs for these today. Collect them on each recommendation and send them to the AI service.
+The screens have no inputs for these today. Collect them on each recommendation and send them to the AI service
+(it accepts them, see above).
 Until then the service sends placeholders, and says so in the Grasim remarks:
 - target date: 90 days after sending
 - residual severity and probability: the cause's current ratings (to confirm), nothing if unrated

@@ -39,11 +39,12 @@ import sqlite3
 import uuid
 from collections import Counter
 from contextlib import closing
-from typing import Literal
+from datetime import date
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from . import locks, tenancy, usage
 from .auth import require, signed_in
@@ -122,6 +123,7 @@ CREATE INDEX IF NOT EXISTS comments_thread ON comments (thread_id);
 # origin: model / person / NULL (legacy, unknown). edited: a person changed the row or something under it.
 _COLUMNS = {table: {'origin': 'TEXT', 'edited': 'INTEGER NOT NULL DEFAULT 0'}
             for table in ('hazop_deviations', 'hazop_causes', 'hazop_consequences', 'hazop_safeguards', 'hazop_recommendations')}
+_COLUMNS['hazop_recommendations'].update(target_date='TEXT', responsible_user_id='INTEGER', residual_severity='INTEGER', residual_probability='INTEGER')
 _COLUMNS['hazop_deviations'].update(needs_review='TEXT', needs_review_at='TEXT', node_uuid='TEXT')
 
 # kind -> (table, parent column, parent kind, editable fields)
@@ -130,7 +132,7 @@ KINDS = {
     'causes': ('hazop_causes', 'deviation_id', 'deviations', ('text',)),
     'consequences': ('hazop_consequences', 'cause_id', 'causes', ('text', 'severity', 'likelihood')),
     'safeguards': ('hazop_safeguards', 'consequence_id', 'consequences', ('text',)),
-    'recommendations': ('hazop_recommendations', 'consequence_id', 'consequences', ('text', 'owner', 'status')),
+    'recommendations': ('hazop_recommendations', 'consequence_id', 'consequences', ('text', 'owner', 'status', 'target_date', 'responsible_user_id', 'residual_severity', 'residual_probability')),
 }
 
 # The standard parameters, for deriving one from free text (migration, suggestions).
@@ -413,7 +415,15 @@ class SafeguardIn(BaseModel):
     text: str = ''
 
 
-class RecommendationIn(BaseModel):
+class RecommendationFields(BaseModel):
+    """What Grasim asks of a recommendation; empty until a person fills them (grasim/mapping.py sends placeholders)."""
+    targetDate: Annotated[str, AfterValidator(lambda v: date.fromisoformat(v).isoformat())] | None = None
+    responsibleUserId: int | None = Field(None, ge=1)
+    residualSeverity: int | None = Field(None, ge=1, le=5)
+    residualProbability: int | None = Field(None, ge=1, le=5)
+
+
+class RecommendationIn(RecommendationFields):
     text: str = ''
     owner: str = ''
     status: RecommendationStatus = 'open'
@@ -453,7 +463,7 @@ class DeviationIn(BaseModel):
     notes: list[NoteIn] = []
 
 
-class Patch(BaseModel):
+class Patch(RecommendationFields):
     parameter: str | None = None
     guideword: str | None = None
     deviation: str | None = None
@@ -463,6 +473,14 @@ class Patch(BaseModel):
     likelihood: int | None = Field(None, ge=1, le=5)
     owner: str | None = None
     status: RecommendationStatus | None = None
+
+
+COLUMN = {'nodeLabel': 'node_label', 'targetDate': 'target_date', 'responsibleUserId': 'responsible_user_id',
+          'residualSeverity': 'residual_severity', 'residualProbability': 'residual_probability'}
+
+
+def _recommendation_values(r: RecommendationIn):
+    return {COLUMN.get(k, k): v for k, v in r.model_dump().items()}
 
 
 def _insert(conn, kind, values, origin='person'):
@@ -514,7 +532,7 @@ def _insert_consequence(conn, cause_id, q: ConsequenceIn, position, origin='pers
     for i, s in enumerate(q.safeguards):
         _insert(conn, 'safeguards', {'consequence_id': cons_id, 'text': s.text, 'position': i + 1}, origin)
     for i, r in enumerate(q.recommendations):
-        _insert(conn, 'recommendations', {'consequence_id': cons_id, 'text': r.text, 'owner': r.owner, 'status': r.status, 'position': i + 1}, origin)
+        _insert(conn, 'recommendations', {'consequence_id': cons_id, **_recommendation_values(r), 'position': i + 1}, origin)
     return cons_id
 
 
@@ -1071,18 +1089,15 @@ def create_safeguard(cons_id: str, s: SafeguardIn):
 def create_recommendation(cons_id: str, r: RecommendationIn):
     with closing(_connect()) as conn, conn:
         _get(conn, 'consequences', cons_id)
-        _insert(conn, 'recommendations', {'consequence_id': cons_id, 'text': r.text, 'owner': r.owner, 'status': r.status,
+        _insert(conn, 'recommendations', {'consequence_id': cons_id, **_recommendation_values(r),
                                           'position': _next_position(conn, 'recommendations', cons_id)})
         _mark_edited(conn, 'consequences', cons_id)
         return _deviation_tree(conn, _deviation_of(conn, 'consequences', cons_id))
 
 
-COLUMN = {'nodeLabel': 'node_label'}
-
-
 def _update(kind, item_id, patch: Patch):
     table, _, _, fields = KINDS[kind]
-    nullable = {'severity', 'likelihood'}
+    nullable = {'severity', 'likelihood', *RecommendationFields.model_fields}
     sent = patch.model_dump(exclude_unset=True)
     unknown = [k for k in sent if COLUMN.get(k, k) not in fields]
     if unknown:
