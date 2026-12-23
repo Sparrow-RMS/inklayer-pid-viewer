@@ -319,7 +319,7 @@ same shape, `"targetDate": null, "responsibleUserId": 12`.
 Until the screens collect them, the service sends placeholders, and says so in the Grasim remarks:
 - target date: 90 days after it is first sent
 - residual severity and probability: the cause's current ratings, nothing if unrated
-- responsible user: nothing (not yet tested against Grasim)
+- responsible user: nothing. **Grasim refuses this** (tested 2026-12-23), so the recommendation stays held
 
 **Grasim locks a recommendation once its CAPA is raised, so a placeholder left at that point stays.**
 
