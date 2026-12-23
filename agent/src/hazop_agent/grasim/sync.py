@@ -1,0 +1,261 @@
+"""The push to Grasim: compares what Grasim should hold (mapping.py) with what was sent, and sends the difference.
+
+grasim_studies: the Hazop a drawing is linked to, and how its last push went.
+grasim_items: every row sent, under which Grasim parent, and the body last sent. grasim_id NULL: a create whose answer was lost."""
+import json
+import mimetypes
+import sqlite3
+from contextlib import closing
+from datetime import date
+
+from .. import study_package, worksheets
+from ..pipeline import edits, jobs
+from . import mapping
+from .assumptions import CHILDREN, CLOSED_REVISIONS, PATCH_REQUIRED
+from .client import GrasimError
+
+KINDS = ('node', 'deviation', 'cause', 'recommendation')  # parents first
+CHILD_OF = dict(zip(KINDS, KINDS[1:]))
+PID = 'pid'  # our id of the drawing's own PDF among the files
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS grasim_studies (
+    study_id TEXT PRIMARY KEY, hazop_id INTEGER NOT NULL, hazop_name TEXT NOT NULL DEFAULT '', revision_id INTEGER NOT NULL,
+    pushed_by TEXT, last_error TEXT, held TEXT NOT NULL DEFAULT '[]', synced_at TEXT);
+CREATE TABLE IF NOT EXISTS grasim_items (
+    study_id TEXT NOT NULL, kind TEXT NOT NULL, our_id TEXT NOT NULL, parent_id INTEGER NOT NULL DEFAULT 0,
+    grasim_id INTEGER, payload TEXT NOT NULL, PRIMARY KEY (study_id, kind, our_id, parent_id));
+"""
+
+
+def _connect():
+    path = worksheets.db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.executescript(_SCHEMA)
+    return conn
+
+
+# --- what --------------------------------------------------------------------------------------
+
+def _nodes(study_id):
+    """(the nodes as the viewer shows them, whether that is all of them: every page has a result and every node its identity)."""
+    pages = edits.current_document(study_id)['pages']
+    failed = [p for p in pages if not p.get('nodes') and (p.get('skipped') or any((p.get('diagnostics') or {}).get(k) for k in ('skipped', 'modelError')))]
+    nodes = [n for p in pages for n in p.get('nodes') or []]
+    return nodes, not failed and all(n.get('nodeUuid') for n in nodes)
+
+
+def _index(detail_nodes):
+    """{kind: {grasim id: its fields}} of the whole worksheet, each with _parent."""
+    live, level = {k: {} for k in KINDS}, [(0, n) for n in detail_nodes or []]
+    for kind in KINDS:
+        live[kind] = {row['id']: {**row, '_parent': parent} for parent, row in level}
+        level = [(row['id'], child) for _, row in level for child in row.get(CHILDREN.get(kind)) or []]
+    return live
+
+
+class _Items:
+    """grasim_items of one study, saved after every successful call so a retry continues where it stopped."""
+    def __init__(self, conn, study_id):
+        self.conn, self.study_id = conn, study_id
+        self.all = {(r['kind'], r['our_id'], r['parent_id']): {**dict(r), 'payload': json.loads(r['payload'])}
+                    for r in conn.execute('SELECT * FROM grasim_items WHERE study_id = ?', (study_id,))}
+
+    def save(self, kind, our_id, parent, grasim_id, payload):
+        with self.conn:
+            self.conn.execute('INSERT OR REPLACE INTO grasim_items VALUES (?,?,?,?,?,?)', (self.study_id, kind, our_id, parent, grasim_id, json.dumps(payload)))
+        item = self.all[kind, our_id, parent] = {'kind': kind, 'our_id': our_id, 'parent_id': parent, 'grasim_id': grasim_id, 'payload': payload}
+        return item
+
+    def drop(self, item):
+        key = item['kind'], item['our_id'], item['parent_id']
+        with self.conn:
+            self.conn.execute('DELETE FROM grasim_items WHERE study_id = ? AND kind = ? AND our_id = ? AND parent_id = ?', (self.study_id, *key))
+        self.all.pop(key, None)
+
+    def ids(self, kind):
+        return {i['grasim_id'] for i in self.all.values() if i['kind'] == kind and i['grasim_id']}
+
+    def tree(self, item):
+        """The item and everything we sent under it."""
+        yield item
+        for c in list(self.all.values()):
+            if item['grasim_id'] and c['kind'] == CHILD_OF.get(item['kind']) and c['parent_id'] == item['grasim_id']:
+                yield from self.tree(c)
+
+
+def _lost(live, items, kind, parent, payload):
+    """The row a create made although its answer never came: new under that parent since then, with the same text, not ours yet."""
+    for gid, row in live[kind].items():
+        if (row['_parent'] == parent and gid not in payload['before'] and gid not in items.ids(kind)
+                and (row.get('description') or '').strip() == (payload['description'] or '').strip()):
+            return row
+    return None
+
+
+def _put(client, ref, items, live, row, parent):
+    """Creates or updates one row; returns its Grasim id."""
+    item, body = items.all.get((row.kind, row.our_id, parent)), row.body
+    if item is None or not item['grasim_id']:
+        made = _lost(live, items, row.kind, parent, item['payload']) if item else None
+        if made:
+            item = items.save(row.kind, row.our_id, parent, made['id'], {})
+        else:
+            before = [gid for gid, r in live[row.kind].items() if r['_parent'] == parent]
+            item = items.save(row.kind, row.our_id, parent, None, {'before': before, 'description': body['description']})
+            try:
+                made = client.create(ref, row.kind, parent, {k: v for k, v in body.items() if v is not None and k != 'deviation'})
+            except GrasimError as err:
+                if err.refused:
+                    items.drop(item)
+                raise
+            # Grasim writes its own deviation text on create; ours follows as an update, below.
+            item = items.save(row.kind, row.our_id, parent, made['id'], {**body, **({'deviation': made.get('deviation')} if 'deviation' in body else {})})
+            live[row.kind][made['id']] = {**made, '_parent': parent}
+    gid, sent = item['grasim_id'], item['payload']
+    changed = {k: v for k, v in body.items() if k not in sent or sent[k] != v}
+    if not changed:
+        return gid
+    now = live[row.kind].get(gid)
+    if now is None:
+        raise GrasimError('it was deleted in Grasim', 404)
+    update = {k: v for k, v in changed.items() if k not in row.soft or (now.get(k) or None) == sent.get(k)}
+    if update:
+        update |= {k: now.get(k) or body.get(k) for k in PATCH_REQUIRED[row.kind] if k not in update}
+        client.update(ref, row.kind, parent, gid, update)
+    items.save(row.kind, row.our_id, parent, gid, body)
+    return gid
+
+
+def _foreign(live, items, item):
+    """Whether someone added rows under this one in Grasim: deleting it would delete theirs."""
+    ids, kind = {item['grasim_id']}, item['kind']
+    while kind := CHILD_OF.get(kind):
+        ids = {gid for gid, r in live[kind].items() if r['_parent'] in ids}
+        if ids - items.ids(kind):
+            return True
+    return False
+
+
+def sync(study_id, client):
+    """Brings the linked Hazop in line with our study. Returns the held rows [{kind, id, label, reason}].
+    Raises GrasimError when it has to stop; everything sent so far is recorded."""
+    with closing(_connect()) as conn:
+        study = conn.execute('SELECT * FROM grasim_studies WHERE study_id = ?', (study_id,)).fetchone()
+        try:
+            nodes, complete = _nodes(study_id)
+        except FileNotFoundError:  # linked before its first run: nothing to send, and nothing to delete
+            return []
+        tree = worksheets.get_worksheet(study_id)
+        detail = client.detail(study['hazop_id'])['currentRevisionDetail']
+        if not detail:
+            raise GrasimError('The Hazop has no working revision, so nothing was sent.')
+        if detail['id'] != study['revision_id']:
+            raise GrasimError(f"The Hazop moved to another revision ({detail.get('name')}) after it was linked, so nothing more was sent.")
+        if detail.get('status') in CLOSED_REVISIONS:
+            raise GrasimError(f"The Hazop's revision is {detail['status']}, so nothing more was sent.")
+        ref, live, items = (study['hazop_id'], study['revision_id']), _index(detail.get('hazopNodes')), _Items(conn, study_id)
+        sent = {(kind, our_id): i['payload'] for (kind, our_id, _), i in items.all.items() if i['grasim_id']}
+        known = mapping.catalogue(client.parameters()) if tree else {}
+        rows = mapping.rows(nodes, tree, known, sent, date.today())
+        held, used, waiting = [], set(), set()
+
+        def hold(kind, our_id, label, reason):
+            held.append({'kind': kind, 'id': our_id, 'label': label, 'reason': reason})
+
+        # Our id -> Grasim id of every possible parent. Nodes sent earlier count even when they left the breakdown.
+        at = {('node', i['our_id']): i['grasim_id'] for i in items.all.values() if i['kind'] == 'node' and i['grasim_id']}
+        for row in rows:
+            parent = 0 if row.kind == 'node' else at.get((KINDS[KINDS.index(row.kind) - 1], row.parent))
+            old = items.all.get((row.kind, row.our_id, parent))
+            gid = old['grasim_id'] if old else None
+            if row.held:
+                hold(row.kind, row.our_id, row.label, row.held)
+            elif parent is not None:
+                try:
+                    gid = _put(client, ref, items, live, row, parent)
+                except GrasimError as err:
+                    if not err.refused:
+                        raise
+                    hold(row.kind, row.our_id, row.label, str(err))
+            if gid:
+                at[row.kind, row.our_id] = gid
+                used.add((row.kind, row.our_id, parent))
+            else:
+                waiting.add((row.kind, row.our_id))
+        _put_files(client, study['hazop_id'], study_id, items, hold)
+        _delete_gone(client, ref, items, live, used, waiting, complete, hold)
+        return held
+
+
+def _files(study_id):
+    """{our id: (path, file name, category)}: the P&ID and the study package's documents."""
+    name = jobs.read_manifest(study_id).get('fileName') or 'pid.pdf'
+    out = {PID: (jobs.source_path(study_id), name, 'PidDrawing')}
+    with closing(study_package._connect()) as conn:
+        for d in conn.execute('SELECT id, study_id, file_name FROM study_documents WHERE study_id = ? ORDER BY uploaded_at', (study_id,)):
+            out[d['id']] = (study_package._documents_dir(study_id) / d['id'] / d['file_name'], d['file_name'], 'ReferenceDocument')
+    return out
+
+
+def _put_files(client, hazop_id, study_id, items, hold):
+    # shortcut: an upload whose answer is lost is attached again on Retry; match detail's hazopAttachments if that happens in practice
+    ours = _files(study_id)
+    for our_id, (path, name, category) in ours.items():
+        if ('file', our_id, 0) in items.all or not path.exists():
+            continue
+        try:
+            made = client.attach(hazop_id, name, path.read_bytes(), mimetypes.guess_type(name)[0] or 'application/octet-stream', category)
+            items.save('file', our_id, 0, made['id'], {'description': name})
+        except GrasimError as err:
+            if not err.refused:
+                raise
+            hold('file', our_id, name, str(err))
+    for item in [i for i in items.all.values() if i['kind'] == 'file' and i['our_id'] not in ours]:
+        try:
+            client.detach(hazop_id, item['grasim_id'])
+        except GrasimError as err:
+            if err.status != 404:
+                if not err.refused:
+                    raise
+                hold('file', item['our_id'], item['payload']['description'], str(err))
+                continue
+        items.drop(item)
+
+
+def _delete_gone(client, ref, items, live, used, waiting, complete, hold):
+    for item in sorted((i for i in items.all.values() if i['kind'] in KINDS), key=lambda i: KINDS.index(i['kind'])):  # parents first: their rows go with them
+        key = item['kind'], item['our_id'], item['parent_id']
+        if key in used or key not in items.all:
+            continue
+        if not item['grasim_id']:
+            made = _lost(live, items, item['kind'], item['parent_id'], item['payload'])
+            if not made:
+                items.drop(item)
+                continue
+            item = items.save(*key, made['id'], {})
+        below = list(items.tree(item))
+        label = item['payload'].get('description') or ''
+        if any((i['kind'], i['our_id']) in waiting for i in below):
+            continue  # the row could not be put in its new place yet, so its old copy stays
+        if any((i['kind'], i['our_id'], i['parent_id']) in used for i in below):
+            hold(item['kind'], item['our_id'], label, 'it is no longer in the breakdown but still has worksheet rows here, so it was not deleted in Grasim')
+            continue
+        if item['kind'] == 'node' and not complete:
+            hold(item['kind'], item['our_id'], label, 'the last run did not give every node (a failed page, or a node without identity), so it was not deleted in Grasim')
+            continue
+        if _foreign(live, items, item):
+            hold(item['kind'], item['our_id'], label, 'someone added rows under it in Grasim, so it was not deleted there')
+            continue
+        try:
+            client.delete(ref, item['kind'], item['parent_id'], item['grasim_id'])
+        except GrasimError as err:
+            if err.status != 404:  # 404: already gone
+                if not err.refused:
+                    raise
+                hold(item['kind'], item['our_id'], label, str(err))
+                continue
+        for i in below:
+            items.drop(i)
