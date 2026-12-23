@@ -1,7 +1,57 @@
 # Handoff to frontend: Grasim
 
 Not part of the connector work. Design: `docs/superpowers/specs/2026-12-23-grasim-connector-design.md`.
-The service routes for these do not exist yet.
+The routes for these are in "Connecting to the service" below, each marked with whether it is built.
+
+## Connecting to the service
+Grasim routes are served by the AI service under `/agent/grasim`, on the same base URL as every other call
+(`VITE_AGENT_URL`; empty means same site). `{studyId}` is the drawing's job id, as in `/agent/hazop/studies/{studyId}`.
+
+**Authentication:** the existing session token, nothing new. Call with `agentFetch(agentUrl('/agent/grasim/…'))`
+(`src/lib/agentClient.ts`). It sends `Authorization: Bearer <token>` (the token from `POST /agent/auth/login`, kept in
+`localStorage` as `inklayer.session`) and, when `VITE_AGENT_API_KEY` is set, `X-API-Key`. The browser never holds or
+sends a Grasim token.
+
+| Method, path | Body | Response | Who | State |
+|---|---|---|---|---|
+| GET `/agent/grasim/hazops?page=1&pageSize=50` (max 200) | - | `{count, items: [{id, name, pidNumber, site, department, state, revision}]}` | any signed-in user | planned, not built yet |
+| GET `/agent/grasim/studies/{studyId}` | - | status | any signed-in user | planned, not built yet |
+| PUT `/agent/grasim/studies/{studyId}/link` | `{hazopId}` | 200 status; the push starts | admin, member | planned, not built yet |
+| POST `/agent/grasim/studies/{studyId}/sync` (Retry) | - | 202 status | admin, member | planned, not built yet |
+
+### Status
+```json
+{"linked": true, "state": "unlinked|syncing|synced|failed", "hazop": {"id": 7, "name": "HAZOP-7", "revisionId": 70},
+ "error": null, "signInNeeded": false, "held": [{"kind": "deviation", "id": "…", "label": "…", "reason": "…"}], "syncedAt": "…"}
+```
+`held` lists what was not sent, with the reason. `error` is why the last push stopped; show it as it is.
+
+### Errors and refusals
+Errors carry `{detail: "…"}` (`agentError` reads it).
+- Every route: 404 `Grasim is not set up on this server` when the connector is off. Hide the Grasim controls then.
+- A viewer calling PUT or POST: 403.
+- Link: 404 no such drawing; 422 a Harness result (only Workflow results can be sent); 409 already sent to another
+  Hazop, or the Hazop has no working revision. Linking the same Hazop again is 200.
+- Retry: 409 when the drawing is not linked.
+- GET hazops and link, when Grasim itself fails: 401 sign-in needed; 403 and 404 passed through; anything else 502.
+- A failed push never fails the person's own save. It shows in the status (`state: "failed"`).
+
+**Watch out:** `agentFetch` treats any 401 as an ended session and goes to `/login`. Until Grasim sign-in is built the
+service uses one test token (`GRASIM_TOKEN`); if it is missing or expired, GET hazops and link answer 401, and signing
+in again does not help. The server's token has to be replaced.
+
+### Linking a drawing
+- Link after the first Workflow run, because the drawing must exist. Nothing is pushed until it is linked; after
+  that each save is pushed by itself.
+- Show the Hazop's name and P&ID number and ask for confirmation first (see "Wrong Hazop picked" below).
+- Poll the status while `state` is `syncing`. Retry is `POST …/sync`.
+- If `signInNeeded`, ask the person to sign in again; the push then continues by itself (once sign-in is built).
+
+### Recommendation fields (planned, not built yet)
+- `targetDate` (`YYYY-MM-DD`), `responsibleUserId`, `residualSeverity` and `residualProbability` (1 to 5).
+- Send them on `POST /agent/hazop/consequences/{id}/recommendations` or `PATCH /agent/hazop/recommendations/{id}`.
+- null clears a field; the worksheet returns them under the same names.
+- There is no route yet that lists Grasim users.
 
 ## Recommendation fields Grasim needs
 The app has no inputs for these today. Collect them on each recommendation and send them to the AI service.
