@@ -58,6 +58,8 @@ When in doubt the service changes nothing in Grasim and lists the row in `held`:
   CAPA, an applied action, an updated risk or a reference is not moved, so it stays where it was.
 - When a row could not be updated, nothing under it is deleted. Rows under a held row are not listed one by one: only
   the row itself, or the first one left undeleted, appears.
+- Switching between the full and the reduced breakdown deletes no node in Grasim. The nodes of the view now shown are
+  sent beside those of the other one, which stay and are listed. Someone has to remove the extra ones in Grasim.
 
 ### Linking a drawing
 `PUT /agent/grasim/studies/{studyId}/link` with `{"hazopId": 7}` -> 200

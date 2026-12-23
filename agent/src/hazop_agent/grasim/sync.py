@@ -350,6 +350,7 @@ def sync(study_id, client):
         known = mapping.catalogue(client.parameters()) if tree else {}
         rows = mapping.rows(nodes, tree, known, sent, date.today())
         held, used, waiting, failed = [], set(), set(), set()
+        view = edits.view_base(study_id)  # the breakdown the viewer shows: its full one or the reduced one
 
         def hold(kind, our_id, label, reason):
             held.append({'kind': kind, 'id': our_id, 'label': label, 'reason': reason})
@@ -374,12 +375,14 @@ def sync(study_id, client):
             if gid:
                 at[row.kind, row.our_id] = gid
                 used.add((row.kind, row.our_id, parent))
+                if row.kind == 'node' and (item := items.all.get((row.kind, row.our_id, parent))) and item['payload'].get('_view') != view:
+                    items.save(row.kind, row.our_id, parent, gid, {**item['payload'], '_view': view})
             else:
                 waiting.add((row.kind, row.our_id))
         _put_files(client, study['hazop_id'], study_id, items, hold)
         if any(i['kind'] in KINDS and key not in used for key, i in items.all.items()):
             live = _index(_revision(client, study).get('hazopNodes'))  # again: rows may have been added or changed during the push
-        _delete_gone(client, ref, items, live, used, waiting, failed, complete, hold)
+        _delete_gone(client, ref, items, live, used, waiting, failed, complete, view, hold)
         return held
 
 
@@ -418,7 +421,7 @@ def _put_files(client, hazop_id, study_id, items, hold):
         items.drop(item)
 
 
-def _delete_gone(client, ref, items, live, used, waiting, failed, complete, hold):
+def _delete_gone(client, ref, items, live, used, waiting, failed, complete, view, hold):
     stuck, kept = waiting | failed, set()  # (kind, our_id) not updated, and those left alone under one of them
     for item in sorted((i for i in items.all.values() if i['kind'] in KINDS), key=lambda i: KINDS.index(i['kind'])):  # parents first: their rows go with them
         key = item['kind'], item['our_id'], item['parent_id']
@@ -445,6 +448,9 @@ def _delete_gone(client, ref, items, live, used, waiting, failed, complete, hold
             continue
         if any((i['kind'], i['our_id'], i['parent_id']) in used for i in below):
             hold(item['kind'], item['our_id'], label, 'it is no longer in the breakdown but still has worksheet rows here, so it was not deleted in Grasim')
+            continue
+        if item['kind'] == 'node' and item['payload'].get('_view', view) != view:
+            hold(item['kind'], item['our_id'], label, 'it belongs to the other breakdown view (full or reduced), so it was not deleted in Grasim')
             continue
         if item['kind'] == 'node' and not complete:
             hold(item['kind'], item['our_id'], label, 'the last run did not give every node (a failed page, or a node without identity), so it was not deleted in Grasim')

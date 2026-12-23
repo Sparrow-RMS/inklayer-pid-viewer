@@ -342,3 +342,18 @@ def test_causes_stay_until_their_deviation_is_updated(grasim):
     grasim.fail.clear()
     push(grasim)
     assert grasim.rows['cause'] == {} and next(iter(grasim.rows['deviation'].values()))['isNfh'] is True
+
+
+def test_switching_the_breakdown_view_deletes_no_node(grasim):
+    push(grasim)
+    grouped = {**_node(1, ['a', 'b']), 'id': 'p0-cnode-1', 'label': 'N1 Both tanks', 'subNodeIds': ['p0-node-1', 'p0-node-2']}
+    node_identity.assign_reduced_node_uuids(JOB, {'pages': [{'pageIndex': 0, 'nodes': [grouped]}]}, base_document=jobs.read_artifact(JOB, 'step3'),
+                                            step1=STEP1, publish=lambda d: jobs.write_artifact(JOB, 'step3-consolidated', d))
+    edits.set_view_base(JOB, 'step3-consolidated')
+    held = push(grasim)
+    assert grasim.texts('node') == ['Both tanks', 'Tank 1', 'Tank 2']
+    assert [('view' in h['reason'], h['kind']) for h in held] == [(True, 'node'), (True, 'node')]
+    edits.set_view_base(JOB, 'step3')
+    for _ in range(2):
+        (held,) = push(grasim)
+        assert 'view' in held['reason'] and len(grasim.rows['node']) == 3
