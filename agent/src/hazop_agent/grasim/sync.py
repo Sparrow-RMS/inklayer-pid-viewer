@@ -63,10 +63,10 @@ def start(study_id):
         key, user_id = (tenancy.current_tenant_id(), study_id), tenancy.current_user_id()
         if not user_id:
             return
-        with closing(_connect()) as conn, conn:
-            if conn.execute('UPDATE grasim_studies SET last_error = ?, pushed_by = ? WHERE study_id = ?', (NOT_SENT, user_id, study_id)).rowcount == 0:
-                return
-        with _lock:
+        with _lock:  # the mark and the queue entry change together, so status() never sees the mark alone and calls it failed
+            with closing(_connect()) as conn, conn:
+                if conn.execute('UPDATE grasim_studies SET last_error = ?, pushed_by = ? WHERE study_id = ?', (NOT_SENT, user_id, study_id)).rowcount == 0:
+                    return
             if key in _active:
                 _active[key] = user_id
                 return
@@ -147,11 +147,11 @@ def after_write(request: Request, user=Depends(signed_in)):
 
 
 def status(study_id):
-    with closing(_connect()) as conn:
+    with _lock, closing(_connect()) as conn:
         row = conn.execute('SELECT * FROM grasim_studies WHERE study_id = ?', (study_id,)).fetchone()
+        running = (tenancy.current_tenant_id(), study_id) in _active
     if row is None:
         return {'linked': False, 'state': 'unlinked', 'hazop': None, 'error': None, 'signInNeeded': False, 'held': [], 'syncedAt': None}
-    running = (tenancy.current_tenant_id(), study_id) in _active
     return {'linked': True, 'state': 'syncing' if running else 'failed' if row['last_error'] else 'synced',
             'hazop': {'id': row['hazop_id'], 'name': row['hazop_name'], 'revisionId': row['revision_id']},
             'error': None if running else row['last_error'], 'signInNeeded': not running and row['last_error'] == SIGN_IN,

@@ -14,6 +14,7 @@ from .. import grasim, tenancy
 from ..auth import signed_in
 from ..pipeline import jobs
 from . import accounts, sync
+from .assumptions import CLOSED_REVISIONS
 from .client import GrasimError
 
 
@@ -66,6 +67,8 @@ def link(study_id: str, body: LinkIn, user=Depends(signed_in)):
     revision = detail.get('currentRevisionDetail')
     if not revision:
         raise HTTPException(409, 'this Hazop has no working revision')
+    if revision.get('status') in CLOSED_REVISIONS:
+        raise HTTPException(409, f"this Hazop's revision is {revision['status']}, so nothing can be sent to it")
     with closing(sync._connect()) as conn, conn:
         conn.execute('BEGIN IMMEDIATE')
         row = conn.execute('SELECT hazop_id FROM grasim_studies WHERE study_id = ?', (study_id,)).fetchone()
@@ -73,6 +76,8 @@ def link(study_id: str, body: LinkIn, user=Depends(signed_in)):
         running = (tenancy.current_tenant_id(), study_id) in sync._active  # its rows are not recorded yet
         if row and row['hazop_id'] != body.hazopId and (sent or running):
             raise HTTPException(409, 'this drawing was already sent to another Hazop')
+        if conn.execute('SELECT 1 FROM grasim_studies WHERE hazop_id = ? AND study_id != ?', (body.hazopId, study_id)).fetchone():
+            raise HTTPException(409, 'another drawing is already linked to this Hazop')
         if not sent:  # nothing is there yet, so the revision is read afresh
             sync.forget_refused_files(conn, study_id)
             conn.execute('INSERT OR REPLACE INTO grasim_studies (study_id, hazop_id, hazop_name, revision_id) VALUES (?,?,?,?)',

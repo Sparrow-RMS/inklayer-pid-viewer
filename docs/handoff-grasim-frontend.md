@@ -21,6 +21,9 @@ sends a Grasim token.
 
 Built and tested against a stand-in for Grasim only. Nothing has been tried against the live Grasim API.
 
+**Set `GRASIM_*` only on a server with a single organisation.** Until sign-in exists there is one token, so anyone
+signed in to the server, of any organisation, can list the client's Hazops and send to them with it.
+
 ### List the Hazops
 `GET /agent/grasim/hazops?page=1&pageSize=50` -> 200
 ```json
@@ -56,8 +59,9 @@ When in doubt the service changes nothing in Grasim and lists the row in `held`:
   there, or that has rows added by someone under it.
 - A merge or undo moves rows by creating them again under the other node. Values set in Grasim go along. A row with a
   CAPA, an applied action, an updated risk or a reference is not moved, so it stays where it was.
-- When a row could not be updated, nothing under it is deleted. Rows under a held row are not listed one by one: only
-  the row itself, or the first one left undeleted, appears.
+- When a row could not be updated, nothing under it is deleted; only the first row left undeleted is listed under it.
+- Rows under a row Grasim does not have yet (a held node or deviation) are not sent and **not listed**. They follow
+  once the listed row is fixed.
 - Switching between the full and the reduced breakdown deletes no node in Grasim. The nodes of the view now shown are
   sent beside those of the other one, which stay and are listed. Someone has to remove the extra ones in Grasim.
 - A file Grasim refused (`kind: file`). It is not uploaded again until its contents change or Retry is pressed. So show
@@ -72,6 +76,9 @@ When in doubt the service changes nothing in Grasim and lists the row in `held`:
 - Link after the first Workflow run, because the drawing must exist. Nothing is pushed until it is linked.
 - Show the Hazop's name and P&ID number and ask for confirmation first (see "Wrong Hazop picked" below).
 - Poll the status while `state` is `syncing`.
+- A push is queued just after a write answers, so the first status read after a save can still show the last `synced`.
+  Keep polling for a few seconds after any write, then while `syncing`.
+- One Hazop takes one drawing. That includes a revised PDF of the same drawing, which is a new drawing here.
 - After linking there is nothing more to call. A push follows each Workflow run or reopening of the drawing, Generate,
   chat or Bot node change and undo, worksheet edit, accepted proposal, and study document upload or delete.
 - Not sent: Harness results, changes made in the review of open questions (Harness), edits drawn on the drawing.
@@ -85,8 +92,9 @@ Errors carry `{detail: "…"}` (`agentError` reads it).
 - Every route: 404 `Grasim is not set up on this server` when the connector is off. Hide the Grasim controls then.
 - A viewer calling PUT or POST: 403.
 - Link: 404 no such drawing; 422 a Harness result (only Workflow results can be sent); 409
-  `this drawing was already sent to another Hazop` (also while its first push is still running), or
-  `this Hazop has no working revision`. Linking the same Hazop again is 200.
+  `this drawing was already sent to another Hazop` (also while its first push is still running),
+  `another drawing is already linked to this Hazop`, `this Hazop has no working revision`, or
+  `this Hazop's revision is Published, so nothing can be sent to it` (or Superseded). Linking the same Hazop again is 200.
 - GET hazops and link, when Grasim itself fails: 403 and 404 passed through; anything else 502, including a missing or
   expired Grasim token (`Sign in again to reach Grasim.`).
 - A failed push never fails the person's own save. It shows in the status (`state: "failed"`).

@@ -1,4 +1,6 @@
 """Linking, status, Retry and what starts a push (grasim/routes.py, sync.start)."""
+import threading
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -171,3 +173,39 @@ def test_retry_uploads_a_refused_file_again(fake):
     assert fake.files == {} and client.get(G).json()['held'][0]['kind'] == 'file'
     client.post(f'{G}/sync')
     assert [f[0] for f in fake.files.values()] == ['pid-sample.pdf'] and client.get(G).json()['held'] == []
+
+
+def test_a_hazop_takes_one_drawing(fake):
+    link()
+    jobs.ensure_job('other-000000000000', fileName='other.pdf')
+    r = client.put('/agent/grasim/studies/other-000000000000/link', json={'hazopId': 7})
+    assert r.status_code == 409 and 'another drawing' in r.json()['detail']
+
+
+@pytest.mark.parametrize('revision', ['Published', 'Superseded'])
+def test_a_closed_hazop_is_refused_at_link(fake, revision):
+    fake.revision['status'] = revision
+    r = link()
+    assert r.status_code == 409 and revision in r.json()['detail'] and client.get(G).json()['state'] == 'unlinked'
+
+
+def test_a_queued_push_is_never_reported_as_failed(fake, monkeypatch):
+    link()
+    monkeypatch.setattr(sync, '_active', {})
+    monkeypatch.setattr(sync._pool, 'submit', lambda *a: None)  # queued, not yet running
+    lock, seen, asking = threading.Lock(), [], []
+
+    class Watched:  # asks for the status each time the queue is about to be touched
+        def __enter__(self):
+            if not asking:
+                asking.append(1)
+                seen.append(sync.status(JOB)['state'])
+                asking.pop()
+            lock.acquire()
+
+        def __exit__(self, *_):
+            lock.release()
+    monkeypatch.setattr(sync, '_lock', Watched())
+    with tenancy.acting_for(TEST_TENANT, 'test-admin'):
+        sync.start(JOB)
+        assert 'failed' not in seen and sync.status(JOB)['state'] == 'syncing'
