@@ -1,30 +1,184 @@
 # Handoff to frontend: Grasim
 
-Not part of the connector work. Design: `docs/superpowers/specs/2026-12-23-grasim-connector-design.md`.
-The routes for these are in "Connecting to the service" below, each marked with whether it is built.
+For the developer of the Grasim frontend (`Sparrow-RMS/esg`, branch `deepika-grasim`). Its viewer is in
+`src/components/HAZOP/hazop-viewer/` (file names below are relative to that folder unless they start with `src/` or are
+at the repo root). The service is `agent/` in this repo, branch `grazim-service`.
+Design of the connector: `docs/superpowers/specs/2026-12-23-grasim-connector-design.md`.
 
-## Connecting to the service
+How it fits together: the viewer calls only the AI service (`/agent/...`); the service writes the results to Grasim.
+
+Every `/agent` route the viewer's `lib/*.ts` clients call exists in the service with the same method and parameters
+(checked by reading both, not by running them together). Nothing has been tried against the live Grasim API.
+
+## What to do to connect
+
+### 1. Get the service running locally
+You need Python 3.12 and `uv`, and the `grazim-service` branch (**not pushed yet: ask for it**).
+
+```bash
+cd agent
+uv sync
+cp .env.example .env
+```
+Set these in `agent/.env` (names only here; get the values from the team, never commit them):
+
+| Variable | Needed for |
+|---|---|
+| `OPENAI_API_KEY` | runs, Generate worksheet, chat |
+| `AGENT_SESSION_SECRET` | keeps people signed in across restarts (any long random string) |
+| `AGENT_API_KEYS` | optional locally; if set, step 2 needs one of them |
+| `PIPELINE_JOBS_DIR` | where everything is stored (default `data/jobs` in the repo) |
+| `ANTHROPIC_API_KEY` | only the 3D view |
+| `E2B_API_KEY` | only Harness runs |
+| `GRASIM_BASE_URL` | turns the push to Grasim on. **Use the same Grasim your frontend talks to**, or `hazopId` means another Hazop |
+| `GRASIM_REFRESH_TOKEN` (or `GRASIM_TOKEN`) | the Grasim account that writes (testing only). It must be able to edit the Hazop |
+
+Leave `AGENT_PORT` unset: your `vite.config.ts` proxies `/agent` to port 4002.
+
+Make a development account (the password needs 10 characters; you are asked for it):
+```bash
+uv run hazop-agent create-operator --email operator@example.test
+uv run hazop-agent create-tenant --name "Grasim" --admin-email admin@example.test --operator operator@example.test
+uv run hazop-agent serve
+```
+
+### 2. Environment of the frontend
+None of these are in your `.env.example` yet.
+
+| Variable | Value |
+|---|---|
+| `VITE_HAZOP_AGENT_ENABLED` | `true`; otherwise the viewer makes no `/agent` call (`lib/features.ts`) |
+| `VITE_AGENT_URL` | empty: same origin, through your vite proxy in development |
+| `HAZOP_AGENT_API_KEY` | only if the service has `AGENT_API_KEYS`; your vite proxy adds it as `X-API-Key`, it stays out of the bundle |
+
+Open the pidViewer page and a drawing. The first call that needs a session shows "P&ID service sign-in needed" with the
+development sign-in form (`design/dev/DevAgentSignIn.tsx`): sign in with the admin email above.
+
+In a deployment, either:
+- **same origin (recommended):** a reverse proxy sends `/agent/` to the service, adds `X-API-Key` if keys are set, does
+  not buffer (runs and chat are streamed; the service sends `X-Accel-Buffering: no` and a keep-alive every 15 s) and
+  accepts PDF-sized uploads (nginx stops at 1 MB unless `client_max_body_size` is raised); or
+- **another origin:** set `VITE_AGENT_URL` to the service and `AGENT_CORS_ORIGINS` on the service to your app's origin.
+  CORS is off until that is set. This works only without `AGENT_API_KEYS`, because the viewer sends no key.
+
+Neither has been tried behind a real proxy.
+
+### 3. Send `hazopId` with the run
+`HazopViewer.tsx` and `HazopViewerApp.tsx` already receive `hazopId` from the route. It stops at `<App>`.
+
+- `HazopViewerApp.tsx`: `<App embedded sample={sample} hazopId={sample ? undefined : hazopId} />` (so the development
+  sample is never sent to a Hazop).
+- `App.tsx`: accept `hazopId`, pass it to `runPipeline` in `handleRunPipeline`, and add it to that callback's
+  dependencies.
+- `lib/runPipeline.ts`: take `hazopId?: number` and `if (hazopId) params.set('hazopId', String(hazopId))`.
+
+The service then links the drawing before the run and pushes the result when it ends, even if the tab is closed. A
+refused Hazop refuses the whole run before any model work; `agentError` already shows the reason. A drawing that is not
+linked can still be run without sending: leave `hazopId` out. A drawing that is already linked is pushed to its Hazop
+whether or not the run carries `hazopId`.
+
+Ask the user to confirm before a run that carries `hazopId` ("this drawing will be sent to <Hazop name>"): the viewer
+accepts any PDF, and a wrong one cannot be taken back (see "Wrong drawing on a Hazop").
+
+### 4. Drawings that already have results (opened from Recent or matched, no run)
+Call `PUT /agent/grasim/studies/{studyId}/link` with `{"hazopId": …}`.
+
+**Which `studyId`:** the `studyId` state in `App.tsx`, the job the viewer is showing. After a Workflow run it equals
+`studyIdFor(fileName, pdf)` (`lib/hazopApi.ts`, the same rule as the service's job id) and the run's `jobId`. For a
+drawing opened from Recent, or matched to a saved job under another file name, it can differ from `studyIdFor`, so do
+not recompute it.
+
+Do not link just because a drawing was opened: Recent lists every drawing of the organisation, so that could send
+another plant's drawing to this Hazop. Read the status, and if it is `unlinked` offer a "Send to this HAZOP" button.
+A Harness job (id ending `-h…`) cannot be linked (422).
+
+### 5. Show status, held rows and Retry (recommended)
+Without this nobody sees that something was not sent. A small client next to the others
+(`agentFetch(agentUrl('/agent/grasim/studies/…'))`):
+- read the status when a drawing opens and after a run or a save; poll while it is `waiting` during a run or `syncing`;
+- show `error` and every `held` row; offer Retry when `state` is `failed` or `held` has a file;
+- a 404 `Grasim is not set up on this server` means hide all of it.
+
+### 6. Recommendation fields
+Grasim needs more than your model has: `Recommendation` in `lib/hazopApi.ts` has `text`, `owner` and `status` only. Add
+`targetDate`, `responsibleUserId`, `residualSeverity` and `residualProbability` there, with inputs where
+recommendations are edited (`components/HazopWorksheet.tsx`, `components/RecommendationsModal.tsx`). `updateItem` can
+send them as they are. Until then placeholders are sent (see "Recommendation fields").
+
+## Blocks production
+1. **Sign-in.** Only `design/dev/DevAgentSignIn.tsx`, which exists in development builds only, writes
+   `inklayer.session`. A production build has no way to sign in, so every call but the health check answers 401.
+   Owner: whoever builds sign-in (see "Sign-in" at the end). Not the connector.
+2. **One organisation and a test token.** Until sign-in exists the service writes to Grasim as one account, and anyone
+   signed in to the server, of any organisation, reaches the client's Hazops with it. Set `GRASIM_*` only on a server
+   with a single organisation.
+3. **Storage must persist.** `PIPELINE_JOBS_DIR` holds the drawings, worksheets, accounts and the record of what was
+   sent to which Grasim row. If it is lost, the next push creates everything again beside the old rows. Run one service
+   process: the run queue and the push are not shared between processes.
+4. **The branch must be pushed and deployed**, and tried against the real Grasim API.
+
+## Behaviour to know
+
+### The main HAZOP screens and the viewer do not stay in step
+Your HAZOP screens edit Grasim directly. **Those edits never come back into the viewer's copy:** its nodes, worksheet
+and Excel export keep the old values. The service writes to Grasim only after a change made through the service, and
+compares with **what it last sent**, not with what Grasim holds now:
+- A value edited in Grasim stays, until the same value is changed in the viewer. Then the viewer's value replaces it.
+- A cause's consequences and safeguards are one text field each in Grasim. Changing any one of them in the viewer
+  rewrites the whole field.
+- Not written over when changed in Grasim: placeholder dates and ratings, a recommendation's remarks, and a deviation
+  text reworded there while ours is blank or cleared.
+- A row added in Grasim is never changed or deleted, and does not appear in the viewer.
+- A row deleted in Grasim is not created again. If it is then changed in the viewer, it is listed in `held`.
+- A row deleted in the viewer is deleted in Grasim only if nothing was done to it there (see "What is held back").
+
+### Revisions
+The service writes to the Hazop's **working revision**, whatever `revisionId` the page shows. Once something was sent,
+the drawing stays on that revision: after it is published or a new revision is started, nothing more is sent
+("The Hazop moved to another revision"), linking again does not move it, and no other drawing can take that Hazop.
+Today only a database edit frees it.
+
+### Harness
+The viewer offers Harness runs. Their results cannot be sent to Grasim, and neither can changes made in the review of
+open questions, or edits drawn on the drawing.
+
+### Roles
+`lib/grasimUser.ts` makes a Grasim admin an `admin` and everyone else a `viewer`, so in the viewer only admins can
+change anything. The service does not read that: it enforces the role of the service account that is signed in.
+
+| Service role | May |
+|---|---|
+| admin | everything: run, Generate, chat, documents, worksheet edits, link |
+| member | worksheet edits, comments, link and Retry |
+| viewer | read |
+
+Nobody is a `member` today (the TODO in that file). With the development sign-in the service therefore allows what the
+signed-in development account may do, whoever the Grasim user is; only the viewer's hidden controls follow the Grasim
+user.
+
+## Reference
+
+### Connecting to the service
 Grasim routes are served by the AI service under `/agent/grasim`, on the same base URL as every other call
 (`VITE_AGENT_URL`; empty means same site). `{studyId}` is the drawing's job id, as in `/agent/hazop/studies/{studyId}`.
 
-**Authentication:** the existing session token, nothing new. Call with `agentFetch(agentUrl('/agent/grasim/…'))`
-(`src/lib/agentClient.ts`). It sends `Authorization: Bearer <token>` (the token from `POST /agent/auth/login`, kept in
-`localStorage` as `inklayer.session`) and, when `VITE_AGENT_API_KEY` is set, `X-API-Key`. The browser never holds or
-sends a Grasim token.
+**Authentication:** the service's session token. `lib/agentClient.ts` sends it as `Authorization: Bearer <token>` from
+`localStorage` `inklayer.session` (from `POST /agent/auth/login`), and no API key and no cookies. The browser never
+holds or sends a Grasim token.
 
 | Method, path | Body | Response | Who | State |
 |---|---|---|---|---|
+| POST `/agent/run?fileName=…&maxNodes=…&hazopId=…` | the PDF | the run's event stream; links the drawing first | admin | built |
 | GET `/agent/grasim/hazops?page=1&pageSize=50` (max 200) | - | `{count, items: [{id, name, pidNumber, site, department, state, revision}]}` | any signed-in user | built |
 | GET `/agent/grasim/studies/{studyId}` | - | status | any signed-in user | built |
 | PUT `/agent/grasim/studies/{studyId}/link` | `{hazopId}` | 200 status; the push starts | admin, member | built |
 | POST `/agent/grasim/studies/{studyId}/sync` (Retry) | - | 202 status | admin, member | built |
 
-Built and tested against a stand-in for Grasim only. Nothing has been tried against the live Grasim API.
-
-**Set `GRASIM_*` only on a server with a single organisation.** Until sign-in exists there is one token, so anyone
-signed in to the server, of any organisation, can list the client's Hazops and send to them with it.
+Built and tested against a stand-in for Grasim only.
 
 ### List the Hazops
+Not needed by the viewer: it has the `hazopId` from its route.
+
 `GET /agent/grasim/hazops?page=1&pageSize=50` -> 200
 ```json
 {"count": 1, "items": [{"id": 7, "name": "HAZOP-7", "pidNumber": "PID-1", "site": "Nagda", "department": null,
@@ -84,14 +238,14 @@ When in doubt the service changes nothing in Grasim and lists the row in `held`:
   the link stays and the state stays `waiting`; run again. Without Grasim on the server, `hazopId` is ignored.
 - **For a drawing that already has results:** call this route. Before that the drawing must exist (a run, finished or
   linked by `hazopId`). Nothing is pushed until it is linked.
-- Show the Hazop's name and P&ID number and ask for confirmation first (see "Wrong Hazop picked" below).
+- Show the Hazop's name and ask for confirmation first (see "Wrong drawing on a Hazop").
 - Poll the status while `state` is `syncing`.
 - A push is queued just after a write answers, so the first status read after a save can still show the last `synced`.
   Keep polling for a few seconds after any write, then while `syncing`.
 - One Hazop takes one drawing. That includes a revised PDF of the same drawing, which is a new drawing here.
-- After linking there is nothing more to call. A push follows each Workflow run or reopening of the drawing, Generate,
-  chat or Bot node change and undo, worksheet edit, accepted proposal, and study document upload or delete.
-- Not sent: Harness results, changes made in the review of open questions (Harness), edits drawn on the drawing.
+- After linking there is nothing more to call. A push follows each Workflow run (also the replay of a drawing already run),
+  Generate, chat or Bot node change and undo, worksheet edit, accepted proposal, and study document upload or delete.
+  Opening a saved drawing pushes nothing.
 
 ### Retry
 `POST /agent/grasim/studies/{studyId}/sync`, no body -> 202 with the status. Unlinked:
@@ -105,7 +259,8 @@ Errors carry `{detail: "…"}` (`agentError` reads it).
   `this drawing was already sent to another Hazop` (also while its first push is still running),
   `another drawing is already linked to this Hazop`, `this Hazop has no working revision`, or
   `this Hazop's revision is Published, so nothing can be sent to it` (or Superseded). Linking the same Hazop again is 200.
-- GET hazops and link, when Grasim itself fails: 403 and 404 passed through; anything else 502, including a missing or
+- `POST /agent/run` with `hazopId` answers the same 409s, before any model work.
+- GET hazops, link and a run with `hazopId`, when Grasim itself fails: 403 and 404 passed through; anything else 502, including a missing or
   expired Grasim token (`Sign in again to reach Grasim.`), or `Grasim could not renew the sign-in. Try again.`
 - A failed push never fails the person's own save. It shows in the status (`state: "failed"`).
 
@@ -117,11 +272,10 @@ settings:
 - `GRASIM_TOKEN`: only an access token, which stops working when it expires. Ignored when the refresh token is set.
 
 So `signInNeeded` and the 502 above mean the server's token has to be replaced; signing in again in the app does not
-help. It is 502 and not 401
-because `agentFetch` treats any 401 as an ended session and goes to `/login`. The sign-in work may change it to 401,
-and will then continue a person's unfinished pushes after they sign in.
+help. It is 502 and not 401 because a 401 makes the viewer say "P&ID service sign-in needed", which is about the
+service session. The sign-in work may change it, and will then continue a person's unfinished pushes after they sign in.
 
-### Recommendation fields (built)
+### Recommendation fields
 | Field | Rule |
 |---|---|
 | `targetDate` | `YYYY-MM-DD`, or null |
@@ -153,10 +307,7 @@ and will then continue a person's unfinished pushes after they sign in.
 `PATCH /agent/hazop/recommendations/{id}` with `{"targetDate": null, "responsibleUserId": 12}` answers 200 with the
 same shape, `"targetDate": null, "responsibleUserId": 12`.
 
-## Recommendation fields Grasim needs
-The screens have no inputs for these today. Collect them on each recommendation and send them to the AI service
-(it accepts them, see above).
-Until then the service sends placeholders, and says so in the Grasim remarks:
+Until the screens collect them, the service sends placeholders, and says so in the Grasim remarks:
 - target date: 90 days after it is first sent
 - residual severity and probability: the cause's current ratings, nothing if unrated
 - responsible user: nothing (not yet tested against Grasim)
@@ -170,16 +321,29 @@ Until then the service sends placeholders, and says so in the Grasim remarks:
 | Residual severity | `residualSeverity` | 1 to 5 |
 | Residual probability | `residualProbability` | 1 to 5 |
 
-## Also needed on screen
-- Pick the Grasim Hazop for a drawing (created beforehand in Grasim). Nothing is pushed until it is picked.
-- Sign-in with the Grasim login. It replaces our own sign-in, signup and invitations.
-- Sync status per drawing: what was held back or failed, and Retry.
+### Parameters and guide words
+Grasim's lists are the source of truth; nothing is added to them. A deviation whose parameter or guide word Grasim
+does not have is not sent and appears in `held`. Our More and Less are sent as High and Low where Grasim's parameter
+has no More or Less. On the dev server on 2026-12-23 the lists were: Flow (Less, More, Reverse, Other than) and
+Pressure (High, Low).
+
+### Wrong drawing on a Hazop
+The viewer accepts any PDF on any Hazop's page. Once a wrong one has been sent:
+- The drawing's Hazop cannot be changed, and the Hazop cannot take another drawing: the right one is refused (409),
+  even after the wrong entries are removed by hand in Grasim. There is no unlink route; today only a database edit frees
+  it. An unlink route for administrators would solve this.
+- A revised or renamed PDF of the same drawing is a new drawing here, so it is refused the same way.
+- So confirm before sending. Before anything was sent (the run failed or has not ended) the Hazop can still be changed
+  with the link route.
 
 ## Sign-in (someone else's work; not built by the connector)
 Decided with the client owner on 2026-12-23:
 - The Grasim login replaces our own sign-in.
 - Only Grasim administrators may run the pipeline. Otherwise our existing role rules apply.
 - One shared organisation in our app for all Grasim users.
+
+In the Grasim frontend the person is already signed in to Grasim, so what is missing is a way to get a service session
+from that. The design below was written for the service's own viewer.
 
 What the connector needs from it: `grasim.accounts.client_for(user_id)` returns a client using that person's token
 (today a stand-in reads `GRASIM_REFRESH_TOKEN` or `GRASIM_TOKEN`; remove it), and `grasim.sync.resume(tenant_id, user_id)` is called after sign-in (nothing
@@ -247,23 +411,3 @@ def test_a_refused_refresh_asks_for_sign_in_and_an_outage_does_not(server):
 ```
 **Run** `uv run pytest tests/test_grasim_accounts.py tests/test_auth.py tests/test_roles.py tests/test_tenants.py -q` -> all pass.
 **Commit** `Sign in with Grasim when GRASIM_BASE_URL is set`
-
-## Wrong Hazop picked for a drawing (for the application to handle; not built by the connector)
-Example: the Pump House drawing is linked to the Boiler Hazop by mistake, so the Boiler Hazop gets the Pump House
-nodes and worksheet.
-- As planned, the connector refuses to change a drawing's Hazop once anything has been sent.
-- The application needs to handle this: make the choice hard to get wrong (show the Hazop's name and P&ID number and
-  ask for confirmation before linking) and decide how a wrong link is corrected.
-- If switching is to be allowed, the link route must be changed to permit it, and the entries already in the wrong
-  Hazop must be removed by hand in Grasim.
-
-## Parameters and guide words
-Grasim's lists are the source of truth; nothing is added to them. A deviation whose parameter or guide word Grasim
-does not have is not sent and appears in `held`. Our More and Less are sent as High and Low where Grasim's parameter
-has no More or Less. On the dev server on 2026-12-23 the lists were: Flow (Less, More, Reverse, Other than) and
-Pressure (High, Low).
-
-**A wrong link also blocks the right drawing.** A Hazop can be linked to only one drawing, and there is no unlink
-route. If Pump House is linked to the Boiler Hazop and has been sent, linking the Boiler drawing to it is refused
-(409), even after the wrong entries are removed in Grasim. Today only a database edit frees it. An unlink route for
-administrators would solve this.
