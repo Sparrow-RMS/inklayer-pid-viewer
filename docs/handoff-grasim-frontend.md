@@ -105,6 +105,15 @@ Grasim needs more than your model has: `Recommendation` in `lib/hazopApi.ts` has
 recommendations are edited (`components/HazopWorksheet.tsx`, `components/RecommendationsModal.tsx`). `updateItem` can
 send them as they are. Until then placeholders are sent (see "Recommendation fields").
 
+## Result of the first live run (dev Grasim, 2026-12-23)
+One Workflow run with `hazopId` against an empty draft Hazop. Read back from Grasim:
+- **Worked:** 2 nodes, the P&ID attachment, and the worksheet of one node (7 of 15 deviations, with 13 causes).
+- **Held, expected:** 8 deviations whose parameter or guide word Grasim does not have (Composition, Level,
+  Temperature, Flow "No").
+- **Held, not yet solved: every recommendation (6 of 6).** Grasim answers 422 unless `responsibleUserId` is a real
+  user and `residualSeverity` and `residualProbability` are 1 to 5. A recommendation is therefore sent only once
+  your screen supplies those three. They are required, whatever the Swagger suggests.
+
 ## Blocks production
 1. **Sign-in.** Only `design/dev/DevAgentSignIn.tsx`, which exists in development builds only, writes
    `inklayer.session`. A production build has no way to sign in, so every call but the health check answers 401.
