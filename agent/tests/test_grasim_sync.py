@@ -214,3 +214,38 @@ def test_the_drawing_and_the_study_documents_are_attached_once(grasim):
     client.delete(f"{H}/documents/{doc['id']}")
     (held,) = push(grasim)
     assert (held['kind'], held['label']) == ('file', 'big.dwg') and [f[0] for f in grasim.files.values()] == ['pid-sample.pdf']
+
+
+def node_of(grasim, name='Tank 1'):
+    return next(g for g, r in grasim.rows['node'].items() if r['description'] == name)
+
+
+def lose(grasim, kind, how=LOST):
+    grasim.fail['create', kind] = how
+    with pytest.raises(GrasimError):
+        push(grasim)
+    grasim.fail.clear()
+
+
+def test_a_persons_row_with_the_same_text_is_not_taken_for_ours(grasim):
+    push(grasim)
+    d = deviation()
+    lose(grasim, 'deviation', GrasimError('Grasim could not be reached. Try again.'))  # it was never made
+    theirs = grasim.add('deviation', node_of(grasim), description='no flow p0-node-1', deviation='typed by a person')
+    push(grasim)
+    assert theirs['deviation'] == 'typed by a person' and len(grasim.rows['deviation']) == 2
+    client.delete(f"{H}/deviations/{d['id']}")
+    push(grasim)
+    assert list(grasim.rows['deviation'].values()) == [theirs]
+
+
+@pytest.mark.parametrize('adopted_first', [False, True])
+def test_a_row_matched_only_by_its_contents_is_never_deleted(grasim, adopted_first):
+    push(grasim)
+    d = deviation()
+    lose(grasim, 'deviation')
+    if adopted_first:
+        push(grasim)
+    client.delete(f"{H}/deviations/{d['id']}")
+    held = push(grasim)
+    assert len(grasim.rows['deviation']) == 1 and any('matched' in h['reason'] for h in held)

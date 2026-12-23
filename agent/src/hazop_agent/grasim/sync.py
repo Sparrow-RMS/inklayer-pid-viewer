@@ -18,7 +18,7 @@ from .. import grasim, study_package, tenancy, worksheets
 from ..auth import signed_in
 from ..pipeline import edits, jobs
 from . import accounts, mapping
-from .assumptions import CHILDREN, CLOSED_REVISIONS, PATCH_REQUIRED
+from .assumptions import CHILDREN, CLOSED_REVISIONS, FIELDS, PATCH_REQUIRED, REFS
 from .client import SIGN_IN, GrasimError
 
 log = logging.getLogger(__name__)
@@ -167,11 +167,24 @@ def _nodes(study_id):
     return nodes, not failed and all(n.get('nodeUuid') for n in nodes)
 
 
+def _flat(row):
+    """A Grasim row with its referenced objects as the ids we send."""
+    return {**row, **{key: (row[name] or {}).get('id') for key, name in REFS.items() if name in row}}
+
+
+def _same(key, a, b):
+    """Whether two values of a field say the same: blank is none, and only the day of a target date counts."""
+    a, b = (v.replace('\r\n', '\n').strip() if isinstance(v, str) else v for v in (a, b))
+    if key == 'targetDate':
+        a, b = (v[:10] if v else v for v in (a, b))
+    return (a or None) == (b or None)
+
+
 def _index(detail_nodes):
     """{kind: {grasim id: its fields}} of the whole worksheet, each with _parent."""
     live, level = {k: {} for k in KINDS}, [(0, n) for n in detail_nodes or []]
     for kind in KINDS:
-        live[kind] = {row['id']: {**row, '_parent': parent} for parent, row in level}
+        live[kind] = {row['id']: {**_flat(row), '_parent': parent} for parent, row in level}
         level = [(row['id'], child) for _, row in level for child in row.get(CHILDREN.get(kind)) or []]
     return live
 
@@ -207,12 +220,17 @@ class _Items:
 
 
 def _lost(live, items, kind, parent, payload):
-    """The row a create made although its answer never came: new under that parent since then, with the same text, not ours yet."""
+    """The row a create made although its answer never came: new under that parent since then, with all we sent, not ours yet."""
     for gid, row in live[kind].items():
         if (row['_parent'] == parent and gid not in payload['before'] and gid not in items.ids(kind)
-                and (row.get('description') or '').strip() == (payload['description'] or '').strip()):
+                and all(_same(k, row.get(k), v) for k, v in payload['body'].items() if v is not None and k in FIELDS[kind])):
             return row
     return None
+
+
+def _adopt(items, key, gid, payload):
+    """Records a row found by _lost. Its contents are all that say it is ours, so it is never deleted (_delete_gone)."""
+    return items.save(*key, gid, {**{k: v for k, v in payload['body'].items() if k != 'deviation'}, '_matched': True})
 
 
 def _put(client, ref, items, live, row, parent):
@@ -221,14 +239,15 @@ def _put(client, ref, items, live, row, parent):
     if item is None or not item['grasim_id']:
         made = _lost(live, items, row.kind, parent, item['payload']) if item else None
         if made:
-            item = items.save(row.kind, row.our_id, parent, made['id'], {})
+            item = _adopt(items, (row.kind, row.our_id, parent), made['id'], item['payload'])
         else:
             before = [gid for gid, r in live[row.kind].items() if r['_parent'] == parent]
-            item = items.save(row.kind, row.our_id, parent, None, {'before': before, 'description': body['description']})
+            create = {k: v for k, v in body.items() if v is not None and k != 'deviation'}
+            item = items.save(row.kind, row.our_id, parent, None, {'before': before, 'body': create})
             try:
-                made = client.create(ref, row.kind, parent, {k: v for k, v in body.items() if v is not None and k != 'deviation'})
+                made = client.create(ref, row.kind, parent, create)
             except GrasimError as err:
-                if err.refused:
+                if err.not_made:
                     items.drop(item)
                 raise
             # Grasim writes its own deviation text on create; ours follows as an update, below.
@@ -241,11 +260,11 @@ def _put(client, ref, items, live, row, parent):
     now = live[row.kind].get(gid)
     if now is None:
         raise GrasimError('it was deleted in Grasim', 404)
-    update = {k: v for k, v in changed.items() if k not in row.soft or (now.get(k) or None) == sent.get(k)}
+    update = {k: v for k, v in changed.items() if k not in row.soft or _same(k, now.get(k), sent.get(k))}
     if update:
         update |= {k: now.get(k) or body.get(k) for k in PATCH_REQUIRED[row.kind] if k not in update}
         client.update(ref, row.kind, parent, gid, update)
-    items.save(row.kind, row.our_id, parent, gid, body)
+    items.save(row.kind, row.our_id, parent, gid, {**sent, **body})
     return gid
 
 
@@ -355,7 +374,7 @@ def _delete_gone(client, ref, items, live, used, waiting, complete, hold):
             if not made:
                 items.drop(item)
                 continue
-            item = items.save(*key, made['id'], {})
+            item = _adopt(items, key, made['id'], item['payload'])
         below = list(items.tree(item))
         label = item['payload'].get('description') or ''
         if any((i['kind'], i['our_id']) in waiting for i in below):
@@ -365,6 +384,9 @@ def _delete_gone(client, ref, items, live, used, waiting, complete, hold):
             continue
         if item['kind'] == 'node' and not complete:
             hold(item['kind'], item['our_id'], label, 'the last run did not give every node (a failed page, or a node without identity), so it was not deleted in Grasim')
+            continue
+        if any(i['payload'].get('_matched') for i in below):
+            hold(item['kind'], item['our_id'], label, 'it was matched to a Grasim row only by its contents, after the answer to its create was lost, so it was not deleted there')
             continue
         if _foreign(live, items, item):
             hold(item['kind'], item['our_id'], label, 'someone added rows under it in Grasim, so it was not deleted there')

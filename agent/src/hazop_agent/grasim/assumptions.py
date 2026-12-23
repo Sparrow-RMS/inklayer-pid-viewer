@@ -9,3 +9,10 @@ PATCH_REQUIRED = {'node': ('nodeNumber', 'description', 'designIntent'), 'deviat
                   'cause': ('description',), 'recommendation': ('description', 'targetDate')}
 # Where /hazops/{id}/detail nests each kind's children.
 CHILDREN = {'node': 'hazopDeviations', 'deviation': 'hazopCauses', 'cause': 'hazopRecommendations'}
+# The fields we send, per kind.
+FIELDS = {'node': ('nodeNumber', 'description', 'designIntent'),
+          'deviation': ('hazopParameterId', 'hazopGuidewordId', 'description', 'isNfh', 'deviation'),
+          'cause': ('description', 'consequences', 'existingSafeguards', 'severity', 'probability'),
+          'recommendation': ('description', 'targetDate', 'residualSeverity', 'residualProbability', 'responsibleUserId', 'remarks')}
+# /detail and create answers give these ids as objects.
+REFS = {'hazopParameterId': 'hazopParameter', 'hazopGuidewordId': 'hazopGuideword', 'responsibleUserId': 'responsibleUser'}

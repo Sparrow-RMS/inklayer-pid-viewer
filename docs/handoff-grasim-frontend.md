@@ -47,6 +47,12 @@ After a push that left one row out:
   finished: Retry.
 - While `syncing`, `error` is null and `held` and `syncedAt` are those of the last successful push.
 
+### What is held back
+When in doubt the service changes nothing in Grasim and lists the row in `held`:
+- A value Grasim would refuse or has refused (empty, too long, unknown parameter or guide word).
+- A row whose create got no answer and was later found in Grasim by its contents: it is updated, but never deleted
+  there. If the person deletes it in our app, they are told to remove it in Grasim.
+
 ### Linking a drawing
 `PUT /agent/grasim/studies/{studyId}/link` with `{"hazopId": 7}` -> 200
 ```json

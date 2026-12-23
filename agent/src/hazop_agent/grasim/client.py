@@ -11,14 +11,19 @@ _PATHS = {'node': 'nodes', 'deviation': 'nodes/{parent}/deviations', 'cause': 'd
 
 
 class GrasimError(Exception):
-    """str() is safe to show. status None: no answer, so the change may or may not have happened."""
-    def __init__(self, message, status=None):
+    """str() is safe to show. status None: no answer, so the change may or may not have happened; unsent: no connection was made."""
+    def __init__(self, message, status=None, unsent=False):
         super().__init__(message)
-        self.status = status
+        self.status, self.unsent = status, unsent
 
     @property
     def refused(self):
         return self.status in REFUSED
+
+    @property
+    def not_made(self):
+        """The change certainly did not happen."""
+        return self.unsent or (self.status is not None and self.status < 500)
 
 
 class SignInNeeded(GrasimError):
@@ -58,8 +63,9 @@ class Client:
             headers['Authorization'] = f'Bearer {self._token()}'
         try:
             response = self._http.request(method, path, headers=headers, **kw)
-        except httpx.HTTPError:
-            raise GrasimError('Grasim could not be reached. Try again.') from None
+        except httpx.HTTPError as err:
+            unsent = isinstance(err, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
+            raise GrasimError('Grasim could not be reached. Try again.', unsent=unsent) from None
         if response.status_code == 401:
             raise SignInNeeded()
         if response.status_code >= 300:

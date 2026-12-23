@@ -4,12 +4,20 @@ from hazop_agent.grasim.client import GrasimError
 from hazop_agent.grasim.sync import CHILD_OF, KINDS
 
 LOST = 'lost'  # fail[...] = LOST: the change happens, the answer does not arrive
+# As the Swagger has them: create answers and /detail give these ids as objects, and PATCH takes no null for them.
+REFS = {'hazopParameterId': 'hazopParameter', 'hazopGuidewordId': 'hazopGuideword', 'responsibleUserId': 'responsibleUser'}
+NOT_NULL = ('hazopParameterId', 'responsibleUserId', 'residualSeverity', 'residualProbability', 'targetDate')
+
+
+def _dto(row):
+    return {REFS.get(k, k): ({'id': v} if k in REFS and v is not None else v) for k, v in row.items() if k != '_parent'}
 
 
 class FakeGrasim:
     def __init__(self):
         self.rows = {k: {} for k in KINDS}
         self.files, self.calls, self.fail, self.last_id = {}, [], {}, 1000
+        self.patches = []
         self.revision = {'id': 70, 'name': 'Rev-01', 'status': 'Draft'}
 
     def __enter__(self):
@@ -37,10 +45,13 @@ class FakeGrasim:
     def create(self, ref, kind, parent, body):
         assert ref == (7, 70) and (kind == 'node' or parent in self.rows[KINDS[KINDS.index(kind) - 1]])
         assert None not in body.values() and 'deviation' not in body
-        return dict(self._do('create', kind, lambda: self.add(kind, parent, **body, **({'deviation': 'built by Grasim'} if kind == 'deviation' else {}))))
+        return _dto(self._do('create', kind, lambda: self.add(kind, parent, **body, **({'deviation': 'built by Grasim'} if kind == 'deviation' else {}))))
 
     def update(self, ref, kind, parent, item, body):
         assert self.rows[kind][item]['_parent'] == parent
+        if any(k in body and body[k] is None for k in NOT_NULL):
+            raise GrasimError('Grasim answered 400: null', 400)
+        self.patches.append((kind, dict(body)))
         self._do('update', kind, lambda: self.rows[kind][item].update(body))
 
     def delete(self, ref, kind, parent, item):
@@ -54,7 +65,7 @@ class FakeGrasim:
                 self._remove(child, gid)
 
     def _nested(self, kind, parent):
-        return [{**{k: v for k, v in r.items() if k != '_parent'}, **({CHILDREN[kind]: self._nested(CHILD_OF[kind], r['id'])} if kind in CHILDREN else {})}
+        return [{**_dto(r), **({CHILDREN[kind]: self._nested(CHILD_OF[kind], r['id'])} if kind in CHILDREN else {})}
                 for r in self.rows[kind].values() if r['_parent'] == parent]
 
     def detail(self, hazop_id):

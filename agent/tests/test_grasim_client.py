@@ -72,6 +72,8 @@ def error(response):
     def handler(request):
         if response is None:
             raise httpx.ConnectError('secret', request=request)
+        if isinstance(response, type):
+            raise response('secret', request=request)
         return response
     with client(handler) as c, pytest.raises(GrasimError) as raised:
         c.detail(7)
@@ -81,6 +83,9 @@ def error(response):
 def test_errors_are_mapped():
     e = error(None)
     assert (str(e), e.status, e.refused, e.__cause__) == ('Grasim could not be reached. Try again.', None, False, None)
+    assert e.not_made  # never connected, so nothing was created
+    for response, not_made in ((httpx.ReadTimeout, False), (httpx.Response(503), False), (httpx.Response(403), True), (httpx.Response(429), True)):
+        assert error(response).not_made is not_made
     e = error(httpx.Response(401))
     assert isinstance(e, SignInNeeded) and str(e) == 'Sign in again to reach Grasim.'
     e = error(httpx.Response(422, json={'errors': {'designIntent': ['required']}}))
