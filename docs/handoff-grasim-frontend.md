@@ -252,3 +252,8 @@ Grasim's lists are the source of truth; nothing is added to them. A deviation wh
 does not have is not sent and appears in `held`. Our More and Less are sent as High and Low where Grasim's parameter
 has no More or Less. On the dev server on 2026-12-23 the lists were: Flow (Less, More, Reverse, Other than) and
 Pressure (High, Low).
+
+**A wrong link also blocks the right drawing.** A Hazop can be linked to only one drawing, and there is no unlink
+route. If Pump House is linked to the Boiler Hazop and has been sent, linking the Boiler drawing to it is refused
+(409), even after the wrong entries are removed in Grasim. Today only a database edit frees it. An unlink route for
+administrators would solve this.
