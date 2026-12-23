@@ -49,9 +49,10 @@ def _problem(response):
 
 
 class Client:
-    """token: a function returning a valid access token, asked before every call."""
-    def __init__(self, token=None, transport=None):
-        self._token = token
+    """token: a function returning a valid access token, asked before every call.
+    rejected: told of a token Grasim answered 401 to, when token() can then give another; the call is sent once more."""
+    def __init__(self, token=None, transport=None, rejected=None):
+        self._token, self._rejected = token, rejected
         self._http = httpx.Client(base_url=base_url(), timeout=httpx.Timeout(30.0, read=120.0), transport=transport)
 
     def __enter__(self):
@@ -62,13 +63,18 @@ class Client:
 
     def _call(self, method, path, headers=None, **kw):
         headers = dict(headers or {})
-        if self._token:
-            headers['Authorization'] = f'Bearer {self._token()}'
-        try:
-            response = self._http.request(method, path, headers=headers, **kw)
-        except httpx.HTTPError as err:
-            unsent = isinstance(err, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
-            raise GrasimError('Grasim could not be reached. Try again.', unsent=unsent) from None
+        for again in (bool(self._rejected), False):
+            if self._token:
+                token = self._token()
+                headers['Authorization'] = f'Bearer {token}'
+            try:
+                response = self._http.request(method, path, headers=headers, **kw)
+            except httpx.HTTPError as err:
+                unsent = isinstance(err, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
+                raise GrasimError('Grasim could not be reached. Try again.', unsent=unsent) from None
+            if response.status_code != 401 or not again:
+                break
+            self._rejected(token)
         if response.status_code == 401:
             raise SignInNeeded()
         if response.status_code >= 300:

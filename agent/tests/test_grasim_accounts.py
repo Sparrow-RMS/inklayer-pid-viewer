@@ -23,11 +23,12 @@ class Server:
     """Grasim's refresh call, and any other call, which records the token it was given."""
     def __init__(self):
         self.refreshes, self.used, self.lasts, self.answer, self.replacement, self.slow = [], [], timedelta(hours=1), None, None, 0
+        self.rejected = set()  # access tokens Grasim no longer takes, whatever their expiry said
 
     def handle(self, request):
         if request.url.path != '/api/auth/refresh':
             self.used.append(request.headers['authorization'])
-            return httpx.Response(200, json={})
+            return httpx.Response(401 if self.used[-1].removeprefix('Bearer ') in self.rejected else 200, json={})
         assert request.method == 'POST' and request.url.params['useCookies'] == 'false' and 'authorization' not in request.headers
         self.refreshes.append(json.loads(request.content)['refreshToken'])
         time.sleep(self.slow)
@@ -115,4 +116,24 @@ def test_a_plain_access_token_still_works(server, monkeypatch):
     monkeypatch.delenv('GRASIM_REFRESH_TOKEN')
     monkeypatch.setenv('GRASIM_TOKEN', 'plain')
     call()
+    assert server.used == ['Bearer plain'] and server.refreshes == []
+
+
+def test_a_rejected_access_token_is_renewed_and_the_call_sent_once_more(server):
+    call()
+    server.rejected = {'access-1'}
+    call()
+    assert server.used == ['Bearer access-1', 'Bearer access-1', 'Bearer access-2'] and len(server.refreshes) == 2
+    server.rejected = {'access-2', 'access-3'}
+    with pytest.raises(SignInNeeded):
+        call()
+    assert server.used[-2:] == ['Bearer access-2', 'Bearer access-3'] and len(server.refreshes) == 3
+
+
+def test_a_rejected_plain_access_token_is_not_retried(server, monkeypatch):
+    monkeypatch.delenv('GRASIM_REFRESH_TOKEN')
+    monkeypatch.setenv('GRASIM_TOKEN', 'plain')
+    server.rejected = {'plain'}
+    with pytest.raises(SignInNeeded):
+        call()
     assert server.used == ['Bearer plain'] and server.refreshes == []

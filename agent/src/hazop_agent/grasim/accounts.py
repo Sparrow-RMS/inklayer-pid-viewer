@@ -18,10 +18,18 @@ def client_for(user_id):
     """A Client that acts as this person; SignInNeeded when there is no token."""
     # shortcut: one account from the environment, for testing only; whoever builds sign-in replaces this with the signed-in person's tokens
     if os.environ.get('GRASIM_REFRESH_TOKEN'):
-        return Client(token=_renewed)
+        return Client(token=_renewed, rejected=_forget)
     if os.environ.get('GRASIM_TOKEN'):
         return Client(token=lambda: os.environ['GRASIM_TOKEN'])
     raise SignInNeeded()
+
+
+def _forget(token):
+    """Grasim rejected this access token before its time: the next call renews. Another push may already have."""
+    global _access
+    with _lock:
+        if _access and _access[1] == token:
+            _access = None
 
 
 def _renewed():
