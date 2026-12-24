@@ -1,4 +1,4 @@
-"""The client's backend (Grasim): the push of nodes and worksheets. Off unless GRASIM_BASE_URL is set."""
+"""The client's backend (Grasim): signing in with its token, and the push of nodes and worksheets. Off unless GRASIM_BASE_URL is set."""
 import os
 
 

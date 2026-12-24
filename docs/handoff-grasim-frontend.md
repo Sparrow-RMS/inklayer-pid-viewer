@@ -5,10 +5,39 @@ For the developer of the Grasim frontend (`Sparrow-RMS/esg`, branch `deepika-gra
 at the repo root). The service is `agent/` in this repo, branch `grazim-service`.
 Design of the connector: `docs/superpowers/specs/2026-12-23-grasim-connector-design.md`.
 
-How it fits together: the viewer calls only the AI service (`/agent/...`); the service writes the results to Grasim.
+How it fits together: the viewer calls only the AI service (`/agent/...`), with the person's Grasim access token; the
+service asks Grasim who that is, and writes the results to Grasim as that person.
 
 Every `/agent` route the viewer's `lib/*.ts` clients call exists in the service with the same method and parameters
-(checked by reading both, not by running them together). Nothing has been tried against the live Grasim API.
+(checked by reading both, not by running them together). Sign-in, the Owner check and reopening a drawing have only
+run against a stand-in for Grasim.
+
+## What the frontend does
+1. **Send the token.** On every `/agent` call send the person's current Grasim `access_token` as
+   `Authorization: Bearer <token>`: your `getAuthToken()` (`src/client/core/authToken.ts`) in place of
+   `inklayer.session` in `lib/agentClient.ts`. No development sign-in (`design/dev/DevAgentSignIn.tsx`) is needed.
+   This needs Grasim's token login, `VITE_USE_COOKIE_AUTH=false`: with cookie login there is no token to send.
+2. **On 401** refresh the Grasim token and retry once. 403 (no right to do this, an inactive account, an organisation
+   not set up on the service) and 502 (Grasim not reachable) are not sign-in problems: show `detail`.
+3. **Pass `hazopId`** to `POST /agent/run` (section 3 below).
+4. **On opening a Hazop** call `GET /agent/grasim/hazops/{hazopId}/drawing` -> `{"jobId": "…", "canEdit": true}`, or
+   `{"jobId": null, "canEdit": false}` when no drawing is linked. With a `jobId`, load
+   `GET /agent/jobs/{jobId}/source.pdf` and `GET /agent/jobs/{jobId}/nodes` (404 from `nodes`: the run has not
+   finished). Grasim's own 403 and 404 for the Hazop are passed through.
+5. **Controls:** show the worksheet's editing controls (rows, comments, proposals, review answers, Retry) when
+   `canEdit` is true, and Run and Generate only to the role `admin` (`GET /agent/auth/me`). A Hazop's Owner has the
+   role `viewer` and `canEdit: true`, so do not decide the editing controls by role.
+6. **Keep polling during a run** with the current token (the status in section 5). The service pushes with the newest
+   token it has seen from the person, and holds it in memory only: if it has expired by the end of a run, or the
+   service restarted, the push fails and goes on at that person's next request with a new token.
+7. **API key:** if the service has `AGENT_API_KEYS`, your proxy still adds `X-API-Key`; the token does not replace it.
+
+**Every Grasim user of the organisation can read all of its drawings** in the service; only editing is limited.
+
+**Operator step, once per Grasim organisation** (until then its people get 403, which names the id):
+```bash
+uv run hazop-agent map-grasim-organisation --org-id 1 --tenant "Grasim"   # --org-id: account.organization.id in Grasim's /profile
+```
 
 ## What to do to connect
 
@@ -25,20 +54,21 @@ Set these in `agent/.env` (names only here; get the values from the team, never 
 | Variable | Needed for |
 |---|---|
 | `OPENAI_API_KEY` | runs, Generate worksheet, chat |
-| `AGENT_SESSION_SECRET` | keeps people signed in across restarts (any long random string) |
+| `AGENT_SESSION_SECRET` | keeps local accounts signed in across restarts (any long random string) |
 | `AGENT_API_KEYS` | optional locally; if set, step 2 needs one of them |
 | `PIPELINE_JOBS_DIR` | where everything is stored (default `data/jobs` in the repo) |
 | `ANTHROPIC_API_KEY` | only the 3D view |
 | `E2B_API_KEY` | only Harness runs |
-| `GRASIM_BASE_URL` | turns the push to Grasim on. **Use the same Grasim your frontend talks to**, or `hazopId` means another Hazop |
-| `GRASIM_REFRESH_TOKEN` (or `GRASIM_TOKEN`) | the Grasim account that writes (testing only). It must be able to edit the Hazop |
+| `GRASIM_BASE_URL` | turns Grasim sign-in and the push on. **Use the same Grasim your frontend talks to**, or your token is refused and `hazopId` means another Hazop |
+| `GRASIM_REFRESH_TOKEN` (or `GRASIM_TOKEN`) | local accounts only (testing): the Grasim account they write as. **Empty in production** |
 
 Leave `AGENT_PORT` unset: your `vite.config.ts` proxies `/agent` to port 4002.
 
-Make a development account (the password needs 10 characters; you are asked for it):
+Make the organisation your Grasim users go to, and map it (the password needs 10 characters; you are asked for it):
 ```bash
 uv run hazop-agent create-operator --email operator@example.test
 uv run hazop-agent create-tenant --name "Grasim" --admin-email admin@example.test --operator operator@example.test
+uv run hazop-agent map-grasim-organisation --org-id 1 --tenant "Grasim"
 uv run hazop-agent serve
 ```
 
@@ -51,8 +81,7 @@ None of these are in your `.env.example` yet.
 | `VITE_AGENT_URL` | empty: same origin, through your vite proxy in development |
 | `HAZOP_AGENT_API_KEY` | only if the service has `AGENT_API_KEYS`; your vite proxy adds it as `X-API-Key`, it stays out of the bundle |
 
-Open the pidViewer page and a drawing. The first call that needs a session shows "P&ID service sign-in needed" with the
-development sign-in form (`design/dev/DevAgentSignIn.tsx`): sign in with the admin email above.
+Sign in to Grasim as usual, then open the pidViewer page and a drawing.
 
 In a deployment, either:
 - **same origin (recommended):** a reverse proxy sends `/agent/` to the service, adds `X-API-Key` if keys are set, does
@@ -115,12 +144,9 @@ One Workflow run with `hazopId` against an empty draft Hazop. Read back from Gra
   your screen supplies those three. They are required, whatever the Swagger suggests.
 
 ## Blocks production
-1. **Sign-in.** Only `design/dev/DevAgentSignIn.tsx`, which exists in development builds only, writes
-   `inklayer.session`. A production build has no way to sign in, so every call but the health check answers 401.
-   Owner: whoever builds sign-in (see "Sign-in" at the end). Not the connector.
-2. **One organisation and a test token.** Until sign-in exists the service writes to Grasim as one account, and anyone
-   signed in to the server, of any organisation, reaches the client's Hazops with it. Set `GRASIM_*` only on a server
-   with a single organisation.
+1. **Sign-in not yet tried against the real Grasim API** (only against a stand-in).
+2. **The server's own tokens.** `GRASIM_REFRESH_TOKEN` and `GRASIM_TOKEN` must be empty: a local account, of any
+   organisation, would reach the client's Hazops with them.
 3. **Storage must persist.** `PIPELINE_JOBS_DIR` holds the drawings, worksheets, accounts and the record of what was
    sent to which Grasim row. If it is lost, the next push creates everything again beside the old rows. Run one service
    process: the run queue and the push are not shared between processes.
@@ -152,18 +178,18 @@ The viewer offers Harness runs. Their results cannot be sent to Grasim, and neit
 open questions, or edits drawn on the drawing.
 
 ### Roles
-`lib/grasimUser.ts` makes a Grasim admin an `admin` and everyone else a `viewer`, so in the viewer only admins can
-change anything. The service does not read that: it enforces the role of the service account that is signed in.
+The service takes a Grasim person's role from Grasim, whatever `lib/grasimUser.ts` says: `isAdmin` makes an `admin`,
+everyone else a `viewer`. A viewer who is an Owner of a Hazop (asked of Grasim, kept for a minute) may edit the drawing
+linked to that Hazop, and no other.
 
-| Service role | May |
+| Who | May |
 |---|---|
-| admin | everything: run, Generate, chat, documents, worksheet edits, link |
-| member | worksheet edits, comments, link and Retry |
+| admin | everything: run, Generate, chat, documents, send review answers, worksheet edits, link |
+| member (local accounts only) | worksheet edits, comments, review answers, link and Retry |
+| viewer who is the Hazop's Owner, on its drawing | worksheet edits, comments, review answers, Retry |
 | viewer | read |
 
-Nobody is a `member` today (the TODO in that file). With the development sign-in the service therefore allows what the
-signed-in development account may do, whoever the Grasim user is; only the viewer's hidden controls follow the Grasim
-user.
+Accounts of Grasim people are managed in Grasim: the service's invitation and user-change routes answer them 403.
 
 ## Reference
 
@@ -171,17 +197,18 @@ user.
 Grasim routes are served by the AI service under `/agent/grasim`, on the same base URL as every other call
 (`VITE_AGENT_URL`; empty means same site). `{studyId}` is the drawing's job id, as in `/agent/hazop/studies/{studyId}`.
 
-**Authentication:** the service's session token. `lib/agentClient.ts` sends it as `Authorization: Bearer <token>` from
-`localStorage` `inklayer.session` (from `POST /agent/auth/login`), and no API key and no cookies. The browser never
-holds or sends a Grasim token.
+**Authentication:** the person's Grasim access token as `Authorization: Bearer <token>`, and no cookies. The service
+checks it with Grasim's `GET /profile` (asked again after a minute). A local account's session token (from
+`POST /agent/auth/login`) still works. `POST /agent/auth/logout` makes the service drop a Grasim token it holds.
 
 | Method, path | Body | Response | Who | State |
 |---|---|---|---|---|
 | POST `/agent/run?fileName=…&maxNodes=…&hazopId=…` | the PDF | the run's event stream; links the drawing first | admin | built |
 | GET `/agent/grasim/hazops?page=1&pageSize=50` (max 200) | - | `{count, items: [{id, name, pidNumber, site, department, state, revision}]}` | any signed-in user | built |
+| GET `/agent/grasim/hazops/{hazopId}/drawing` | - | `{jobId, canEdit}` | any signed-in user Grasim shows the Hazop to | built |
 | GET `/agent/grasim/studies/{studyId}` | - | status | any signed-in user | built |
 | PUT `/agent/grasim/studies/{studyId}/link` | `{hazopId}` | 200 status; the push starts | admin, member | built |
-| POST `/agent/grasim/studies/{studyId}/sync` (Retry) | - | 202 status | admin, member | built |
+| POST `/agent/grasim/studies/{studyId}/sync` (Retry) | - | 202 status | admin, member, the Hazop's Owner | built |
 
 Built and tested against a stand-in for Grasim only.
 
@@ -263,26 +290,22 @@ When in doubt the service changes nothing in Grasim and lists the row in `held`:
 ### Errors and refusals
 Errors carry `{detail: "…"}` (`agentError` reads it).
 - Every route: 404 `Grasim is not set up on this server` when the connector is off. Hide the Grasim controls then.
-- A viewer calling PUT or POST: 403.
+- A viewer calling PUT or POST: 403, except the Hazop's Owner calling Retry.
 - Link: 404 no such drawing; 422 a Harness result (only Workflow results can be sent); 409
   `this drawing was already sent to another Hazop` (also while its first push is still running),
   `another drawing is already linked to this Hazop`, `this Hazop has no working revision`, or
   `this Hazop's revision is Published, so nothing can be sent to it` (or Superseded). Linking the same Hazop again is 200.
 - `POST /agent/run` with `hazopId` answers the same 409s, before any model work.
 - GET hazops, link and a run with `hazopId`, when Grasim itself fails: 403 and 404 passed through; anything else 502, including a missing or
-  expired Grasim token (`Sign in again to reach Grasim.`), or `Grasim could not renew the sign-in. Try again.`
+  expired server token for a local account (`Sign in again to reach Grasim.`), or
+  `Grasim could not renew the sign-in. Try again.` When it is the person's own Grasim token that Grasim refuses: 401.
 - A failed push never fails the person's own save. It shows in the status (`state: "failed"`).
 
-**Grasim sign-in is not built.** For testing only, the service uses one account for everyone, from the server's
-settings:
-- `GRASIM_REFRESH_TOKEN`: the account's refresh token. The service renews the access token itself (`POST /auth/refresh`).
-  A replacement refresh token, if Grasim sends one, is kept in `<data directory>/grasim-token.json`; a new value in the
-  setting overrides it.
-- `GRASIM_TOKEN`: only an access token, which stops working when it expires. Ignored when the refresh token is set.
-
-So `signInNeeded` and the 502 above mean the server's token has to be replaced; signing in again in the app does not
-help. It is 502 and not 401 because a 401 makes the viewer say "P&ID service sign-in needed", which is about the
-service session. The sign-in work may change it, and will then continue a person's unfinished pushes after they sign in.
+**Whose account writes:** the person's own, with their Grasim token, so Grasim records who did it. `signInNeeded` in
+the status means the service has no working token for them: their next request with a new one sends what was left.
+Only local accounts (testing) use the server's `GRASIM_REFRESH_TOKEN` (renewed by the service with `POST /auth/refresh`,
+a replacement kept in `<data directory>/grasim-token.json`) or else `GRASIM_TOKEN`; for them the same failure is 502
+and the server's token has to be replaced.
 
 ### Recommendation fields
 | Field | Rule |
@@ -294,7 +317,7 @@ service session. The sign-in work may change it, and will then continue a person
 - Send them on `POST /agent/hazop/consequences/{id}/recommendations`, `PATCH /agent/hazop/recommendations/{id}`, or
   inside `recommendations` when adding a deviation, cause or consequence.
 - They are optional. In a PATCH, a field left out stays as it is and null clears it. An empty string is refused: send null.
-- Anything else (another date format, a rating of 6) is 422. Who may call: admin, member.
+- Anything else (another date format, a rating of 6) is 422. Who may call: admin, member, the Hazop's Owner.
 - The worksheet returns all four under the same names, null until filled.
 - **A responsible user cannot be cleared in Grasim** (its update takes no empty user). null clears it here; Grasim keeps
   the last one sent, and it can be changed there but not removed by us.
@@ -345,78 +368,12 @@ The viewer accepts any PDF on any Hazop's page. Once a wrong one has been sent:
 - So confirm before sending. Before anything was sent (the run failed or has not ended) the Hazop can still be changed
   with the link route.
 
-## Sign-in (someone else's work; not built by the connector)
-Decided with the client owner on 2026-12-23:
-- The Grasim login replaces our own sign-in.
-- Only Grasim administrators may run the pipeline. Otherwise our existing role rules apply.
-- One shared organisation in our app for all Grasim users.
+## Sign-in (built)
+Decided with the client owner: the Grasim login replaces our own sign-in; only Grasim administrators run the pipeline;
+a Hazop's Owners edit its drawing.
 
-In the Grasim frontend the person is already signed in to Grasim, so what is missing is a way to get a service session
-from that. The design below was written for the service's own viewer.
-
-What the connector needs from it: `grasim.accounts.client_for(user_id)` returns a client using that person's token
-(today a stand-in reads `GRASIM_REFRESH_TOKEN` or `GRASIM_TOKEN`; remove it), and `grasim.sync.resume(tenant_id, user_id)` is called after sign-in (nothing
-calls it yet). `grasim/routes.py` answers a missing token with 502; change that to 401 if the viewer should show sign-in.
-
-### A starting design (a suggestion from planning, not reviewed or approved)
-- **Which sign-in:** `GET /agent/health` -> `signIn: "own" | "grasim"`. With `grasim`, hide signup, invitations and role changes; those routes answer 404. `GET /agent/users` still works.
-- **Sign-in:** `POST /agent/auth/login` `{email, password, twoFactorCode?}` -> `{token, user}` as today.
-  - `email` also takes a Grasim user name, so the input must not be `type="email"`.
-  - 401 with detail `two-factor code required`: ask for the code and send all three again.
-  - 502: Grasim is not reachable; show the detail.
-
-#### Sign in with Grasim
-**Modify** `grasim/accounts.py`, `tests/test_grasim_accounts.py`, `grasim/client.py` (it has `refresh`, but no login call yet),
-`auth.py`, `server.py`.
-
-**Table** (add to `auth._SCHEMA`):
-```sql
-CREATE TABLE IF NOT EXISTS grasim_sessions (
-    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, access_token BLOB NOT NULL, access_expires_at TEXT NOT NULL,
-    refresh_token BLOB, updated_at TEXT NOT NULL);
-```
-
-**`accounts.py`**
-```python
-sign_in(who, password, code=None, transport=None) -> str   # our user id
-forget(user_id)
-token_for(user_id, transport=None) -> str                  # needs the organisation set; SignInNeeded when impossible
-client_for(user_id) -> Client
-```
-- **User row:** id `grasim-<id>`, `password_hash='grasim'` (never verifies). Upsert `ON CONFLICT (id)` updates email, name, role. If another id already holds the email, store `'<user_id>:<email>'`; never merge or change the other row.
-- **Organisation:** one for the whole deployment. Its id is kept in `meta` under `grasim_tenant`, so renaming it in the console is safe. First time: use the organisation named `TENANT_NAME`, or create it.
-- **Encryption:** `bots.secrets.encrypt/decrypt`, inside `tenancy.acting_for(tenant_id)`.
-- **`token_for`:** return the stored token if it has more than 60 s left. Otherwise refresh under one lock, re-reading the row inside the lock. Treat an expiry without a timezone as UTC. A refused refresh -> `SignInNeeded`; an outage -> plain `GrasimError`.
-
-**`auth.py`** (import `accounts` inside functions; it imports `auth`)
-- `LoginIn` gets `twoFactorCode: str | None = None`.
-- `login`: when enabled, `accounts.sign_in(body.email.strip(), …)` replaces the password check. The existing organisation-open and API-key checks and `make_token` still run after it.
-  - `TwoFactorNeeded` -> 401 `'two-factor code required'`
-  - `SignInNeeded` -> 401 `'wrong email or password'`
-  - other `GrasimError` -> 502 with its text, after `attempt_succeeded(key)`, so an outage locks nobody out
-- `logout`: also `accounts.forget(user['id'])` when enabled.
-- New dependency `own_accounts()` raises 404 `'accounts are managed in Grasim'` when enabled. Add `dependencies=[Depends(own_accounts)]` to: `invitations/check`, `auth/signup`, the three `/invitations` routes, and PATCH and DELETE `/users/{id}`. `GET /users` stays.
-
-**`server.py`** health: add `'signIn': 'grasim' if grasim.enabled() else 'own'`.
-
-**Tests.** Patch `grasim.client.httpx.Client` to use an `httpx.MockTransport` server. Replace conftest's `admin_user` fixture as `test_auth.py` does. Fake people: `admin` (id 5, isAdmin, Asha Rao, email `Asha@Grasim.example`) and `op@grasim.example` (id 6).
-```python
-def test_a_grasim_login_gives_our_session_with_a_mapped_role_and_one_shared_organisation(server):
-    assert (a['id'], a['email'], a['name'], a['role']) == ('grasim-5', 'asha@grasim.example', 'Asha Rao', 'admin')
-    assert m['role'] == 'member' and a['organisation'] == m['organisation'] and a['organisation']['name'] == 'Grasim'
-    assert [r.url.path for r in logins] == ['/api/auth/login/username', '/api/auth/login/email'] and logins[0].url.params['useCookies'] == 'false'
-    server.people['admin']['isAdmin'] = False
-    assert sign_in().json()['user'] == {**a, 'role': 'member'}
-def test_an_own_account_with_the_same_email_is_not_taken_over(server):
-    make_org(admin='asha@grasim.example')
-    assert sign_in().json()['user']['id'] == 'grasim-5'      # and the old users row is unchanged
-def test_our_own_passwords_invitations_and_signup_are_off(server):
-    # an own account's right password -> 401; each of the 7 closed routes -> 404; GET /agent/users -> 200; health signIn == 'grasim'
-def test_refusals(server):
-    # 2fa -> 401 'two-factor code required', with twoFactorCode -> 200; LOGIN_FAILURES+1 outages -> all 502; then wrong passwords -> 5 x 401, then 429
-def test_tokens_are_encrypted_refreshed_and_dropped_at_sign_out(server, caplog):
-    # raw columns lack b'access-admin'; an ending token is refreshed once for two calls; after logout token_for raises SignInNeeded; no token or password in caplog
-def test_a_refused_refresh_asks_for_sign_in_and_an_outage_does_not(server):
-```
-**Run** `uv run pytest tests/test_grasim_accounts.py tests/test_auth.py tests/test_roles.py tests/test_tenants.py -q` -> all pass.
-**Commit** `Sign in with Grasim when GRASIM_BASE_URL is set`
+- A token the service did not sign is shown to Grasim's `GET /profile`; it is never only decoded.
+- The person's row is `grasim-<their Grasim id>`, in the organisation mapped to `account.organization.id`, with the
+  name and email from the profile. It has no password. A local account with the same email is left as it is.
+- Their token is held in memory only (never written or logged) and used for the calls and pushes made as them.
+- It depends on Grasim's token login. With cookie login the browser has no token to send, and this would break.

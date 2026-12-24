@@ -228,9 +228,16 @@ GET                /agent/mcp-servers/{id}/tools   connection test: what the ser
 
 With `GRASIM_BASE_URL` set, a drawing linked to a Grasim Hazop (`/agent/grasim/...`) has its nodes,
 worksheet rows and files pushed there after every change. Unset, nothing changes. Harness results
-are not sent. Until Grasim sign-in is built (testing only), every push uses one account, from
-`GRASIM_REFRESH_TOKEN` or `GRASIM_TOKEN`, so Grasim records everything as that person. Code: `src/hazop_agent/grasim/` (what was never tried against the live
-API is in `assumptions.py`). Routes for the frontend: `../docs/handoff-grasim-frontend.md`.
+are not sent.
+
+People sign in with their Grasim access token as the `Authorization: Bearer` session token (with `AGENT_API_KEYS`,
+`X-API-Key` is still needed). Say first which organisation here a Grasim organisation's people go to:
+`uv run hazop-agent map-grasim-organisation --org-id 1 --tenant "Grasim"`. A Grasim admin is an `admin`, everyone else
+a `viewer`, who may edit only the drawing linked to a Hazop they are an Owner of; every one of them can read all the
+organisation's drawings. Each push is made with that person's own token, which is held in memory only.
+`GRASIM_REFRESH_TOKEN` or `GRASIM_TOKEN` serve local accounts only (testing); leave them empty in production.
+Code: `src/hazop_agent/grasim/` and `auth.py` (what was never tried against the live API is in `assumptions.py`).
+Routes for the frontend: `../docs/handoff-grasim-frontend.md`.
 
 ## Tracing
 
