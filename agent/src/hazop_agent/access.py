@@ -28,6 +28,7 @@ user's organisation has the shared key switched off.
 """
 import hmac
 import os
+import time
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -102,6 +103,49 @@ class ApiKeyMiddleware:
         await self.app(scope, receive, send)
 
 
+# Bodies of these carry passwords, tokens or keys: only the request line is logged.
+_NO_BODY = ('/auth/', '/operator', '/invitations', '/api-keys')
+
+
+class ResponseLogMiddleware:
+    """With AGENT_OUT_LOG set, appends each request and the response it got to that file.
+    Response bodies are written as they are sent (streams line by line). No headers, no request bodies."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        out = os.environ.get('AGENT_OUT_LOG')
+        if not out or scope['type'] != 'http':
+            return await self.app(scope, receive, send)
+        path = scope['path']
+        query = scope.get('query_string', b'').decode('latin-1')
+        line = f"{scope['method']} {path}{'?' + query if query else ''}"
+        started, status, text = time.monotonic(), None, False
+
+        def write(msg):
+            with open(out, 'a', encoding='utf-8') as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
+
+        async def logged(message):
+            nonlocal status, text
+            if message['type'] == 'http.response.start':
+                status = message['status']
+                kind = Headers(raw=message['headers']).get('content-type', '')
+                text = ('json' in kind) and not any(p in path for p in _NO_BODY)
+                write(f'{line} -> {status} {kind}')
+            elif message['type'] == 'http.response.body':
+                body = message.get('body', b'')
+                if text and body.strip():  # a blank line is the stream's heartbeat
+                    write(f"{line} body: {body.decode('utf-8', 'replace').rstrip()}")
+                if not message.get('more_body'):
+                    write(f'{line} done {status} in {time.monotonic() - started:.1f}s')
+            await send(message)
+
+        write(f'{line} received')
+        await self.app(scope, receive, logged)
+
+
 def install(app: FastAPI):
     """Adds the key check, then CORS around it, so a 401 still carries CORS headers."""
     app.add_middleware(ApiKeyMiddleware)
@@ -116,6 +160,7 @@ def install(app: FastAPI):
             allow_credentials=False,
             max_age=3600,
         )
+    app.add_middleware(ResponseLogMiddleware)  # outermost, so refused requests are logged too
 
     def openapi():
         if app.openapi_schema:
