@@ -25,7 +25,7 @@ def fake(jobs_dir, monkeypatch):
     monkeypatch.setenv('GRASIM_BASE_URL', 'https://grasim.example/api')
     server = FakeGrasim()
     server.asked_as = []
-    monkeypatch.setattr(accounts, 'client_for', lambda user_id: (server.asked_as.append(user_id), server)[1])
+    monkeypatch.setattr(accounts, 'client_for', lambda user_id, **_: (server.asked_as.append(user_id), server)[1])
     monkeypatch.setattr(sync._pool, 'submit', lambda run, *args: run(*args))  # at once, in this thread
     jobs.ensure_job(JOB, fileName='pid-sample.pdf')
     publish(_node(1, ['a']), _node(2, ['b']))

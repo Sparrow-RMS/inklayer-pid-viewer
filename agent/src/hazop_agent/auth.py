@@ -67,7 +67,7 @@ import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import api_keys, grasim, tenancy
+from . import access, api_keys, grasim, tenancy
 from .grasim import accounts
 from .grasim.client import GrasimError, SignInNeeded
 from .pipeline import jobs
@@ -143,7 +143,8 @@ _INVITATIONS = """CREATE TABLE IF NOT EXISTS {name} (
 _INVITATION_COLUMNS = 'id, tenant_id, email, role, token_hash, invited_by, expires_at, used_at, revoked_at, created_at'
 _SCHEMA = _SCHEMA.format(invitations=_INVITATIONS.format(name='invitations'))
 
-EMAIL = r'^[^@\s]+@[^@\s]+\.[^@\s]+$'
+# No ':' before the @: that is how a Grasim person's email is stored (_shown_email), which no account of ours may take.
+EMAIL = r'^[^@\s:]+@[^@\s]+\.[^@\s]+$'
 
 
 def accounts_db_path():
@@ -356,8 +357,13 @@ def session_revoked(conn, account_id, claims):
     return row is not None and float(claims.get('iat', 0)) <= float(row['value'])
 
 
+def _shown_email(user):
+    """A Grasim person's email is stored as '<user id>:<email>', so it never takes that address from our accounts."""
+    return user['email'].removeprefix(f"{user['id']}:")
+
+
 def _public(user):
-    return {'id': user['id'], 'email': user['email'], 'name': user['name'], 'role': user['role']}
+    return {'id': user['id'], 'email': _shown_email(user), 'name': user['name'], 'role': user['role']}
 
 
 def _with_organisation(user):
@@ -374,7 +380,8 @@ GRASIM_CHECK_FAILED = 'Grasim could not check your sign-in. Try again.'
 def _grasim_sign_in(token):
     """-> (user id, whether this token is new) for a Grasim access token, saving the person's users row.
     Grasim says whose token it is (/profile); it is never just decoded."""
-    if not token or not token.isascii():
+    # One of our own API keys sent as the session token is refused here: keys are never sent to Grasim.
+    if not token or not token.isascii() or api_keys.looks_like_own(token) or access.key_is_valid(token, access.api_keys()):
         raise _unauthorized('invalid or expired session')
     if user_id := accounts.known(token):
         return user_id, False
@@ -397,9 +404,7 @@ def _grasim_sign_in(token):
         mapped = conn.execute('SELECT value FROM meta WHERE key = ?', (f'grasim_org:{org_id}',)).fetchone()
         if mapped is None:
             raise HTTPException(403, f'your Grasim organisation (id {org_id}) is not set up here; ask Sparrow support')
-        email = _email(str(person.get('email') or user_id))
-        if conn.execute('SELECT 1 FROM users WHERE email = ? AND id != ?', (email, user_id)).fetchone():
-            email = f'{user_id}:{email}'  # another account has it: that one is left as it is
+        email = f"{user_id}:{_email(str(person.get('email') or ''))}"
         name = ' '.join(filter(None, (account.get('firstName'), account.get('lastName'))))
         role = 'admin' if person.get('isAdmin') is True else 'viewer'
         # 'grasim' is no password hash, so no password ever signs in to this row.
@@ -444,6 +449,7 @@ def current_user(request: Request):
     user = dict(row)
     del user['password_hash']
     del user['tenant_shared_key']
+    user['email'] = _shown_email(user)
     if fresh:
         from .grasim import sync  # it imports this module
         sync.resume(user['tenant_id'], user['id'])
@@ -507,10 +513,17 @@ def writes_need(*roles):
     return check
 
 
+MANAGED_IN_GRASIM = 'accounts are managed in Grasim'
+
+
+def _refuse_grasim_person(user_id):
+    if accounts.is_grasim(user_id):
+        raise HTTPException(403, MANAGED_IN_GRASIM)
+
+
 def local_admin(admin=Depends(require('admin'))):
     """An admin with one of our own accounts: Grasim's people are invited, changed and removed in Grasim."""
-    if accounts.is_grasim(admin['id']):
-        raise HTTPException(403, 'accounts are managed in Grasim')
+    _refuse_grasim_person(admin['id'])
     return admin
 
 
@@ -646,7 +659,8 @@ def pending_invite(conn, tenant_id, email):
 
 
 def seats_used(conn, tenant_id, pending_invites=True):
-    used = conn.execute('SELECT COUNT(*) FROM users WHERE tenant_id = ?', (tenant_id,)).fetchone()[0]
+    # Grasim people are not invited here and take no seat.
+    used = conn.execute('SELECT COUNT(*) FROM users WHERE tenant_id = ? AND id NOT LIKE ?', (tenant_id, accounts.PREFIX + '%')).fetchone()[0]
     if pending_invites:
         used += conn.execute('SELECT COUNT(DISTINCT email) FROM invitations WHERE tenant_id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?',
                              (tenant_id, _now())).fetchone()[0]
@@ -733,6 +747,7 @@ def _refused_or_missing(conn, user_id, tenant_id):
 
 @router.patch('/users/{user_id}')
 def update_user(user_id: str, patch: UserPatch, admin=Depends(local_admin)):
+    _refuse_grasim_person(user_id)
     tid = admin['tenant_id']
     with closing(_connect()) as conn:
         with conn:
@@ -749,6 +764,7 @@ def update_user(user_id: str, patch: UserPatch, admin=Depends(local_admin)):
 
 @router.delete('/users/{user_id}', status_code=204)
 def delete_user(user_id: str, admin=Depends(local_admin)):
+    _refuse_grasim_person(user_id)
     tid = admin['tenant_id']
     with closing(_connect()) as conn:
         with conn:

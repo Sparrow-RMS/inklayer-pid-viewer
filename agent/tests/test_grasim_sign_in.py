@@ -209,6 +209,65 @@ def test_accounts_of_grasim_people_are_managed_in_grasim(server, org):
     assert client.post('/agent/invitations', json={'email': 'a@b.co', 'role': 'member'}, headers=local).status_code == 201
 
 
+def test_no_admin_of_ours_changes_or_removes_a_grasim_person(server, org):
+    assert me('tok-viewer').status_code == 200
+    before, local = row('grasim-6'), sign_in()
+    for method, body in (('PATCH', {'role': 'member'}), ('PATCH', {'name': 'N'}), ('DELETE', None)):
+        r = client.request(method, '/agent/users/grasim-6', json=body, headers=local)
+        assert r.status_code == 403 and r.json()['detail'] == 'accounts are managed in Grasim', method
+    assert row('grasim-6') == before
+
+
+def test_a_grasim_sign_in_takes_no_email_from_our_accounts(server, org):
+    assert me('tok-admin').json()['user']['email'] == 'asha@grasim.example'
+    assert me('tok-viewer').status_code == 200
+    asha, vik = row('grasim-5'), row('grasim-6')
+    assert asha['email'] == 'grasim-5:asha@grasim.example'
+    local = sign_in()
+    listed = {u['email'] for u in client.get('/agent/users', headers=local).json()}
+    assert listed == {'boss@example.com', 'asha@grasim.example', 'vik@grasim.example'}
+    r = client.post('/agent/invitations', json={'email': 'asha@grasim.example', 'role': 'member'}, headers=local)
+    assert r.status_code == 201, r.text
+    r = client.post('/agent/auth/signup', json={'token': r.json()['token'], 'name': 'Asha', 'password': PASSWORD})
+    assert r.status_code == 201 and r.json()['email'] == 'asha@grasim.example', r.text
+    assert auth.add_admin('Grasim', 'vik@grasim.example', PASSWORD) == 'created'
+    server.people['tok-cara'] = person(7, email='cara@grasim.example')
+    assert me('tok-cara').status_code == 200
+    make_org('Other', admin='cara@grasim.example')
+    # The stored form is not an address anyone can be given.
+    with pytest.raises(ValueError):
+        auth.add_admin('Grasim', 'grasim-5:asha@grasim.example', PASSWORD)
+    assert client.post('/agent/invitations', json={'email': 'grasim-9:x@y.co', 'role': 'member'}, headers=local).status_code == 422
+    assert row('grasim-5') == asha and row('grasim-6') == vik
+
+
+def test_our_own_keys_are_never_sent_to_grasim(server, org, monkeypatch):
+    assert me('inkl_abc').status_code == 401
+    monkeypatch.setenv('AGENT_API_KEYS', 'app-key,other-key')
+    for headers in ({}, {'X-API-Key': 'app-key'}):
+        for token in ('app-key', 'other-key', 'inkl_abc'):
+            assert me(token, **headers).status_code == 401
+    assert server.calls == []
+
+
+def test_a_token_still_vouched_for_is_held_again_when_none_is(server, org):
+    server.people['tok-second'] = person(5, admin=True)
+    assert me('tok-admin').status_code == 200 and me('tok-second').status_code == 200
+    assert me('tok-admin').status_code == 200 and accounts._tokens == {'grasim-5': 'tok-second'}  # the newer one stays
+    accounts.forget('tok-second')  # as when Grasim rejects it
+    assert me('tok-admin').status_code == 200 and accounts._tokens == {'grasim-5': 'tok-admin'}
+    assert server.profiles == ['tok-admin', 'tok-second']
+
+
+def test_grasim_people_take_no_seats(server):
+    make_org('Grasim', seats=2)
+    auth.map_grasim_organisation(1, 'Grasim')
+    assert me('tok-admin').status_code == 200 and me('tok-viewer').status_code == 200
+    r = client.post('/agent/invitations', json={'email': 'a@b.co', 'role': 'member'}, headers=sign_in())
+    assert r.status_code == 201, r.text
+    assert client.post('/agent/auth/signup', json={'token': r.json()['token'], 'name': 'A', 'password': PASSWORD}).status_code == 201
+
+
 def test_a_token_grasim_stops_taking_asks_a_grasim_person_to_sign_in_again(server, org, monkeypatch):
     assert me('tok-viewer').status_code == 200
     del server.people['tok-viewer']

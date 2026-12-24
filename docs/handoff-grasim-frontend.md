@@ -189,7 +189,8 @@ linked to that Hazop, and no other.
 | viewer who is the Hazop's Owner, on its drawing | worksheet edits, comments, review answers, Retry |
 | viewer | read |
 
-Accounts of Grasim people are managed in Grasim: the service's invitation and user-change routes answer them 403.
+Accounts of Grasim people are managed in Grasim: the service's invitation and user-change routes answer them 403,
+and no admin of the service can change or remove them.
 
 ## Reference
 

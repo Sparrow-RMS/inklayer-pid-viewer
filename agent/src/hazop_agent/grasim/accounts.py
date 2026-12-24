@@ -7,6 +7,7 @@ import json
 import os
 import threading
 import time
+from concurrent.futures import Future
 from datetime import datetime, timedelta, timezone
 
 from ..pipeline import jobs
@@ -17,11 +18,13 @@ _access = None  # (which GRASIM_REFRESH_TOKEN, access token, when it ends)
 
 PREFIX = 'grasim-'
 CHECK_SECONDS = 60  # how long Grasim's word on a token, or on an Owner, is taken
+CHECK_TIMEOUT = 10  # a person is waiting on these checks (a push keeps Client's long default)
 # shortcut: per process, like the run queue; share it if the service runs as several workers
 _checked = {}  # sha256 of a token -> (user id, until)
 _tokens = {}   # user id -> their latest token, for the calls and pushes made as them
 _owners = {}   # (user id, hazop id) -> until
-_people = threading.Lock()  # guards the three above
+_asking = {}   # sha256 of a token -> the Future of its /profile call under way
+_people = threading.Lock()  # guards the four above
 
 
 def is_grasim(user_id):
@@ -33,20 +36,35 @@ def _digest(token):
 
 
 def known(token):
-    """The user id Grasim gave for this token a moment ago, else None."""
+    """The user id Grasim gave for this token a moment ago, else None. Holds the token again if none is held for them."""
     with _people:
         user_id, until = _checked.get(_digest(token), (None, 0))
-    return user_id if until > time.monotonic() else None
+        if until <= time.monotonic():
+            return None
+        _tokens.setdefault(user_id, token)
+    return user_id
 
 
 def profile(token):
-    """Grasim's /profile for this token: Grasim, not our reading of the token, says who this is."""
-    try:
-        with Client(token=lambda: token, timeout=10) as client:
-            return client.profile()
-    except SignInNeeded:
-        forget(token)
-        raise
+    """Grasim's /profile for this token: Grasim, not our reading of the token, says who this is.
+    Requests arriving together with one token share one call and its outcome."""
+    key = _digest(token)
+    with _people:
+        asked = _asking.get(key)
+        if first := asked is None:
+            asked = _asking[key] = Future()
+    if first:
+        try:
+            with Client(token=lambda: token, timeout=CHECK_TIMEOUT) as client:
+                asked.set_result(client.profile())
+        except BaseException as err:  # those waiting must get it too
+            if isinstance(err, SignInNeeded):
+                forget(token)
+            asked.set_exception(err)
+        finally:
+            with _people:
+                del _asking[key]
+    return asked.result()
 
 
 def remember(token, user_id):
@@ -75,7 +93,7 @@ def owns(user_id, hazop_id):
     with _people:
         if _owners.get((user_id, hazop_id), 0) > time.monotonic():
             return True
-    with client_for(user_id) as client:
+    with client_for(user_id, timeout=CHECK_TIMEOUT) as client:
         found = int(user_id.removeprefix(PREFIX)) in client.owners(hazop_id)
     if found:
         with _people:
@@ -83,14 +101,14 @@ def owns(user_id, hazop_id):
     return found
 
 
-def client_for(user_id):
-    """A Client that acts as this person; SignInNeeded when there is no token."""
+def client_for(user_id, timeout=None):
+    """A Client that acts as this person; SignInNeeded when there is no token. timeout: for a Grasim person only."""
     if is_grasim(user_id):  # their own token or none, never the server's
         def held():
             if token := _tokens.get(user_id):
                 return token
             raise SignInNeeded()
-        return Client(token=held, rejected=forget)
+        return Client(token=held, rejected=forget, timeout=timeout)
     # shortcut: local accounts share one account from the environment, for testing only
     if os.environ.get('GRASIM_REFRESH_TOKEN'):
         return Client(token=_renewed, rejected=_forget)
