@@ -226,9 +226,13 @@ GET                /agent/mcp-servers/{id}/tools   connection test: what the ser
 
 ## Grasim
 
-With `GRASIM_BASE_URL` set, a drawing linked to a Grasim Hazop (`/agent/grasim/...`) has its nodes,
-worksheet rows and files pushed there after every change. Unset, nothing changes. Harness results
+With `GRASIM_BASE_URL` set, a drawing linked to a Grasim Hazop (`/agent/grasim/...`) has its accepted
+nodes, their worksheet rows and its files pushed there after every change. Unset, nothing changes. Harness results
 are not sent.
+
+A node is accepted or rejected with `PUT /agent/hazop/studies/{study}/nodes/{nodeUuid}/status`. One not accepted is not
+sent; one already there stays without a decision; a rejected one is deleted there with everything under it, unless Grasim
+tracks something on it (a CAPA, a reference).
 
 People sign in with their Grasim access token as the `Authorization: Bearer` session token (with `AGENT_API_KEYS`,
 `X-API-Key` is still needed). Say first which organisation here a Grasim organisation's people go to:

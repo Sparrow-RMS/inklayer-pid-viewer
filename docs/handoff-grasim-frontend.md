@@ -12,6 +12,30 @@ Every `/agent` route the viewer's `lib/*.ts` clients call exists in the service 
 (checked by reading both, not by running them together). Sign-in, the Owner check and reopening a drawing have only
 run against a stand-in for Grasim.
 
+## Only accepted nodes are sent (new, needs frontend work)
+**Until the frontend calls the PUT below, no new node or worksheet row reaches Grasim.** The P&ID file is still attached
+when a run ends, and nodes sent before this change stay there and keep updating.
+
+| Method, path | Body | Response |
+|---|---|---|
+| PUT `/agent/hazop/studies/{studyId}/nodes/{nodeUuid}/status` | `{"status": "accepted"}`, `"rejected"` or `"pending"` | 200, the drawing's decisions |
+| GET `/agent/hazop/studies/{studyId}/node-statuses` | - | 200, `{"<nodeUuid>": "accepted" or "rejected"}` |
+
+- `nodeUuid` is the field of that name on each node, not its `id`. A node missing from the answer is pending.
+- Who may PUT: admin, member, the Hazop's Owner (as for worksheet edits). Anyone signed in may GET.
+- PUT answers 409 when the drawing has no such node any more (reload the nodes), 422 for another status.
+- **Call GET every time a drawing opens, and again after a run or a replay of it.** A re-run can give a changed node a new
+  `nodeUuid`, which starts as pending.
+- **After a PUT, poll the status** (section 5) as after any save: the push follows it.
+- **Accepted:** the node and its worksheet are sent. **Pending:** a node never sent is not sent and not listed in `held`;
+  one already in Grasim stays and is still updated, so going back to `pending` removes nothing.
+- **Rejected: a node in Grasim is deleted there, with everything under it, including rows typed in Grasim.** Warn first.
+  No route says which nodes were sent, so warn whenever the drawing is linked (status `linked`). The worksheet here
+  stays, and accepting the node again creates it anew in Grasim (without what was typed there).
+- A rejected node is not deleted when Grasim holds a CAPA, an applied action, an updated risk or a reference under it,
+  when we only matched it by its contents (see "What is held back"), or when Grasim refuses: it is listed in `held`.
+- A rejected node cannot be merged (the chat answers `Not merged: …`).
+
 ## What the frontend does
 1. **Send the token.** On every `/agent` call send the person's current Grasim `access_token` as
    `Authorization: Bearer <token>`: your `getAuthToken()` (`src/client/core/authToken.ts`) in place of
@@ -24,7 +48,8 @@ run against a stand-in for Grasim.
    `{"jobId": null, "canEdit": false}` when no drawing is linked. With a `jobId`, load
    `GET /agent/jobs/{jobId}/source.pdf` and `GET /agent/jobs/{jobId}/nodes` (404 from `nodes`: the run has not
    finished). Grasim's own 403 and 404 for the Hazop are passed through.
-5. **Controls:** show the worksheet's editing controls (rows, comments, proposals, review answers, Retry) when
+5. **Controls:** show the worksheet's editing controls (rows, comments, proposals, review answers, Accept/Reject,
+   Retry) when
    `canEdit` is true, and Run and Generate only to the role `admin` (`GET /agent/auth/me`). A Hazop's Owner has the
    role `viewer` and `canEdit: true`, so do not decide the editing controls by role.
 6. **Keep polling during a run** with the current token (the status in section 5). The service pushes with the newest
@@ -101,7 +126,8 @@ Neither has been tried behind a real proxy.
   dependencies.
 - `lib/runPipeline.ts`: take `hazopId?: number` and `if (hazopId) params.set('hazopId', String(hazopId))`.
 
-The service then links the drawing before the run and pushes the result when it ends, even if the tab is closed. A
+The service then links the drawing before the run and attaches the P&ID when it ends, even if the tab is closed; the
+nodes follow as they are accepted. A
 refused Hazop refuses the whole run before any model work; `agentError` already shows the reason. A drawing that is not
 linked can still be run without sending: leave `hazopId` out. A drawing that is already linked is pushed to its Hazop
 whether or not the run carries `hazopId`.
@@ -163,9 +189,11 @@ compares with **what it last sent**, not with what Grasim holds now:
   rewrites the whole field.
 - Not written over when changed in Grasim: placeholder dates and ratings, a recommendation's remarks, and a deviation
   text reworded there while ours is blank or cleared.
-- A row added in Grasim is never changed or deleted, and does not appear in the viewer.
+- A row added in Grasim is never changed, and does not appear in the viewer. It is deleted only when the node above it is
+  rejected in the viewer.
 - A row deleted in Grasim is not created again. If it is then changed in the viewer, it is listed in `held`.
 - A row deleted in the viewer is deleted in Grasim only if nothing was done to it there (see "What is held back").
+  Rejecting a node is stronger: see "Only accepted nodes are sent".
 
 ### Revisions
 The service writes to the Hazop's **working revision**, whatever `revisionId` the page shows. Once something was sent,
@@ -184,9 +212,9 @@ linked to that Hazop, and no other.
 
 | Who | May |
 |---|---|
-| admin | everything: run, Generate, chat, documents, send review answers, worksheet edits, link |
-| member (local accounts only) | worksheet edits, comments, review answers, link and Retry |
-| viewer who is the Hazop's Owner, on its drawing | worksheet edits, comments, review answers, Retry |
+| admin | everything: run, Generate, chat, documents, send review answers, worksheet edits, node decisions, link |
+| member (local accounts only) | worksheet edits, node decisions, comments, review answers, link and Retry |
+| viewer who is the Hazop's Owner, on its drawing | worksheet edits, node decisions, comments, review answers, Retry |
 | viewer | read |
 
 Accounts of Grasim people are managed in Grasim: the service's invitation and user-change routes answer them 403,
@@ -208,6 +236,8 @@ checks it with Grasim's `GET /profile` (asked again after a minute). A local acc
 | GET `/agent/grasim/hazops?page=1&pageSize=50` (max 200) | - | `{count, items: [{id, name, pidNumber, site, department, state, revision}]}` | any signed-in user | built |
 | GET `/agent/grasim/hazops/{hazopId}/drawing` | - | `{jobId, canEdit}` | any signed-in user Grasim shows the Hazop to | built |
 | GET `/agent/grasim/studies/{studyId}` | - | status | any signed-in user | built |
+| PUT `/agent/hazop/studies/{studyId}/nodes/{nodeUuid}/status` | `{status}` | the decisions | admin, member, the Hazop's Owner | built |
+| GET `/agent/hazop/studies/{studyId}/node-statuses` | - | the decisions | any signed-in user | built |
 | PUT `/agent/grasim/studies/{studyId}/link` | `{hazopId}` | 200 status; the push starts | admin, member | built |
 | POST `/agent/grasim/studies/{studyId}/sync` (Retry) | - | 202 status | admin, member, the Hazop's Owner | built |
 
@@ -246,16 +276,20 @@ After a push that left one row out:
 When in doubt the service changes nothing in Grasim and lists the row in `held`:
 - A value Grasim would refuse or has refused (empty, too long, unknown parameter or guide word).
 - A row whose create got no answer and was later found in Grasim by its contents: it is updated, but never deleted
-  there. If the person deletes it in our app, they are told to remove it in Grasim.
+  there. If the person deletes it in our app, or rejects such a node, they are told to remove it in Grasim.
 - Deleting a row someone changed in Grasim, or that has a CAPA, an applied action, an updated risk or a reference
-  there, or that has rows added by someone under it.
+  there, or that has rows added by someone under it. A rejected node is held only for the CAPA and the like: changes
+  and added rows are deleted with it.
+- A node that left the breakdown (a re-run gave it a new identity) while some node is neither accepted nor already in
+  Grasim. It goes once the new nodes are decided. A node merged into another is not held by this.
 - A merge or undo moves rows by creating them again under the other node. Values set in Grasim go along. A row with a
   CAPA, an applied action, an updated risk or a reference is not moved, so it stays where it was.
 - When a row could not be updated, nothing under it is deleted; only the first row left undeleted is listed under it.
+- Nodes not accepted and never sent, and their rows, are not sent and **not listed**.
 - Rows under a row Grasim does not have yet (a held node or deviation) are not sent and **not listed**. They follow
   once the listed row is fixed.
 - Switching between the full and the reduced breakdown deletes no node in Grasim. The nodes of the view now shown are
-  sent beside those of the other one, which stay and are listed. Someone has to remove the extra ones in Grasim.
+  sent, once accepted, beside those of the other one, which stay and are listed. Someone has to remove the extra ones in Grasim.
 - A file Grasim refused (`kind: file`). It is not uploaded again until its contents change or Retry is pressed. So show
   Retry when `held` has a file, not only when `state` is `failed`.
 - A deviation with no text of ours (never typed, or cleared here) shows the text Grasim writes from the parameter, guide
@@ -269,8 +303,9 @@ When in doubt the service changes nothing in Grasim and lists the row in `held`:
 {"linked": true, "state": "syncing", "hazop": {"id": 7, "name": "HAZOP-7", "revisionId": 70}, "error": null,
  "signInNeeded": false, "held": [], "syncedAt": null}
 ```
-- **With a Workflow run:** `POST /agent/run?fileName=…&hazopId=7` links the drawing before the run, and the finished
-  result is pushed with no other call, even if the browser has gone. A refusal answers the run request itself, before any
+- **With a Workflow run:** `POST /agent/run?fileName=…&hazopId=7` links the drawing before the run, and a push follows
+  the finished run with no other call, even if the browser has gone. It attaches the P&ID; of the nodes it sends only
+  those accepted or already in Grasim, so `synced` does not mean that every node is there. A refusal answers the run request itself, before any
   model work, with the same statuses and texts as this route (except 404 no such drawing and 422). If the run then fails,
   the link stays and the state stays `waiting`; run again. Without Grasim on the server, `hazopId` is ignored.
 - **For a drawing that already has results:** call this route. Before that the drawing must exist (a run, finished or
@@ -280,9 +315,9 @@ When in doubt the service changes nothing in Grasim and lists the row in `held`:
 - A push is queued just after a write answers, so the first status read after a save can still show the last `synced`.
   Keep polling for a few seconds after any write, then while `syncing`.
 - One Hazop takes one drawing. That includes a revised PDF of the same drawing, which is a new drawing here.
-- After linking there is nothing more to call. A push follows each Workflow run (also the replay of a drawing already run),
-  Generate, chat or Bot node change and undo, worksheet edit, accepted proposal, and study document upload or delete.
-  Opening a saved drawing pushes nothing.
+- After linking there is nothing more to call but the node decisions. A push follows each Workflow run (also the replay
+  of a drawing already run), node decision, Generate, chat or Bot node change and undo, worksheet edit, accepted
+  proposal, and study document upload or delete. Opening a saved drawing pushes nothing.
 
 ### Retry
 `POST /agent/grasim/studies/{studyId}/sync`, no body -> 202 with the status. Unlinked:
