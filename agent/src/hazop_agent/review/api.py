@@ -2,7 +2,7 @@
 (effective.refresh) never races a decision.
 
 Roles, per route: reads and the cost estimate/preview = any signed-in user; answering, reusing, comments,
-Accept/Reject/Undo and manual changes = admin or member; Send (the paid pass) = admin. The acting user
+Accept/Reject/Undo and manual changes = admin or member (or the drawing's Grasim Owner, auth.may_edit); Send (the paid pass) = admin. The acting user
 is the session's user; a `user` in a request body is ignored."""
 import asyncio
 import json

@@ -11,7 +11,7 @@ there (sweep_anchors) when an item is deleted.
     PATCH  /agent/hazop/comment-threads/{id}/anchors         {anchors}: move the pin; thread author or admin -> thread
     DELETE /agent/hazop/comment-threads/{id}                 thread author or admin -> 204
 
-Writes need admin or member (server.py); viewers read only.
+Writes need admin or member (server.py), or the drawing's Grasim Owner (auth.may_edit); other viewers read only.
 """
 import uuid
 from contextlib import closing

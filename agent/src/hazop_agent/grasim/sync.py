@@ -120,18 +120,37 @@ def push(study_id, user_id):
                      'WHERE study_id = ?', (error, None if held is None else json.dumps(held), error, jobs.now_iso(), study_id))
 
 
+def hazop_of(study_id):
+    """The Hazop this drawing is linked to; None when it is not."""
+    with closing(_connect()) as conn:
+        row = conn.execute('SELECT hazop_id FROM grasim_studies WHERE study_id = ?', (study_id,)).fetchone()
+    return row['hazop_id'] if row else None
+
+
+# The drawing of a row, by the route segment before the row's id.
+_STUDY_OF_ROW = {
+    'proposals': 'SELECT study_id FROM hazop_proposals WHERE id = ?',
+    'documents': 'SELECT study_id FROM study_documents WHERE id = ?',
+    'comment-threads': 'SELECT study_id FROM comment_threads WHERE id = ?',
+    'comments': 'SELECT t.study_id FROM comments c JOIN comment_threads t ON t.id = c.thread_id WHERE c.id = ?',
+    'notes': 'SELECT d.study_id FROM hazop_notes n JOIN hazop_deviations d ON d.id = n.deviation_id WHERE n.id = ?',
+}
+
+
 def study_of(path):
-    """The drawing a worksheet or study-package route changes, from its path; None when there is none."""
-    parts = path.split('/')  # /agent/hazop/<what>/<id>/...
+    """The drawing a worksheet, comment, study-package or review route changes, from its path; None when there is none."""
+    parts = path.split('/')  # /agent/hazop/<what>/<id>/... or /agent/jobs/<job>/...
+    if parts[2:3] == ['jobs']:
+        return parts[3] if len(parts) > 4 else None
     what, item_id = (parts[3], parts[4]) if len(parts) > 4 else ('', '')
     if what == 'studies':
         return jobs.package_study(item_id) if parts[5:] == ['documents'] else item_id  # where an upload is filed
-    table = {'proposals': 'hazop_proposals', 'documents': 'study_documents'}.get(what)
+    query = _STUDY_OF_ROW.get(what)
     with closing(worksheets._connect()) as conn:
         try:
             if what in worksheets.KINDS:
-                table, item_id = 'hazop_deviations', worksheets._deviation_of(conn, what, item_id)
-            row = conn.execute(f'SELECT study_id FROM {table} WHERE id = ?', (item_id,)).fetchone() if table else None
+                query, item_id = 'SELECT study_id FROM hazop_deviations WHERE id = ?', worksheets._deviation_of(conn, what, item_id)
+            row = conn.execute(query, (item_id,)).fetchone() if query else None
         except (HTTPException, sqlite3.OperationalError):  # no such row, or no document was ever attached
             return None
     return row['study_id'] if row else None

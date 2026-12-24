@@ -62,6 +62,8 @@ class LinkIn(BaseModel):
 
 @router.put('/studies/{study_id}/link')
 def link(study_id: str, body: LinkIn, user=Depends(signed_in)):
+    if user['role'] not in ('admin', 'member'):  # a Hazop's Owner edits its drawing, but does not say which drawing that is
+        raise HTTPException(403, f"your role ({user['role']}) can't do this")
     manifest = jobs.read_manifest(study_id)
     if not manifest and not sync.status(study_id)['linked']:  # linked by its run, which has not saved anything yet
         raise HTTPException(404, 'no such drawing; run the Workflow first')

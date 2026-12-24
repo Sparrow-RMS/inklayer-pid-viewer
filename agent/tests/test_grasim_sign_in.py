@@ -1,4 +1,4 @@
-"""Signing in with the Grasim frontend's access token (auth.py, grasim/accounts.py), against a mock Grasim."""
+"""Signing in with the Grasim frontend's access token, and what a Hazop's Owner may edit (auth.py, grasim/accounts.py), against a mock Grasim."""
 import logging
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -10,7 +10,7 @@ import jwt
 import pytest
 from fastapi.testclient import TestClient
 
-from hazop_agent import auth, cli, operators, tenancy
+from hazop_agent import auth, cli, operators, tenancy, worksheets
 from hazop_agent.grasim import accounts, sync
 from hazop_agent.grasim.client import Client
 from hazop_agent.pipeline import jobs
@@ -256,3 +256,127 @@ def test_the_mapping_command(server, monkeypatch, capsys):
     assert cli.main(['map-grasim-organisation', '--org-id', '1', '--tenant', 'grasim']) == 0
     assert cli.main(['map-grasim-organisation', '--org-id', '2', '--tenant', 'Nobody']) == 1
     assert me('tok-admin').status_code == 200
+
+
+# --- the Owner of a Hazop (a Grasim viewer here) edits the drawing linked to it, and no other ---
+
+H = '/agent/hazop'
+MINE, THEIRS, LOOSE = 'mine-000000000000', 'theirs-000000000000', 'loose-000000000000'
+OWNER, ADMIN = bearer('tok-viewer'), bearer('tok-admin')
+
+
+@pytest.fixture
+def drawings(org, server, monkeypatch):
+    """Three drawings: MINE is linked to Hazop 7, whose Owner is the viewer; THEIRS to Hazop 8; LOOSE to none."""
+    monkeypatch.setattr(sync, '_active', {})
+    monkeypatch.setattr(sync._pool, 'submit', lambda *a: None)  # the pushes themselves are test_grasim_sync.py's
+    server.owner_ids = {7: [6]}
+    with tenancy.acting_for(org):
+        for job in (MINE, THEIRS, LOOSE):
+            jobs.ensure_job(job, fileName=f'{job}.pdf')
+        with closing(sync._connect()) as conn, conn:
+            conn.executemany('INSERT INTO grasim_studies (study_id, hazop_id, revision_id) VALUES (?,?,70)', [(MINE, 7), (THEIRS, 8)])
+    return org
+
+
+def call(method, path, who=OWNER, body=None):
+    return client.request(method, path, headers=who, json=body)
+
+
+def worksheet(study):
+    return call('GET', f'{H}/studies/{study}/worksheet', ADMIN).json()
+
+
+def rows(org, study):
+    """A deviation with a cause, a note, a comment by the admin and a proposal, made by the admin."""
+    note = {'kind': 'information', 'item': 'the set pressure'}
+    body = {'nodeId': 'n1', 'parameter': 'Flow', 'guideword': 'NO', 'deviation': 'no flow', 'notes': [note], 'causes': [{'text': 'valve closed'}]}
+    d = call('POST', f'{H}/studies/{study}/deviations', ADMIN, body).json()
+    thread = call('POST', f'{H}/studies/{study}/comments', ADMIN, {'anchors': [{'kind': 'deviations', 'itemId': d['id']}], 'body': 'why?'}).json()
+    with tenancy.acting_for(org), closing(worksheets._connect()) as conn, conn:
+        conn.execute("INSERT INTO hazop_proposals (id, study_id, node_id, run_id, created_at, change_type, value, key) "
+                     "VALUES (?, ?, 'n1', 'r', 'now', 'add_cause', '{}', 'k')", (f'p-{study}', study))
+        note_id = conn.execute('SELECT id FROM hazop_notes WHERE deviation_id = ?', (d['id'],)).fetchone()[0]
+    return {'study': study, 'dev': d['id'], 'cause': d['causes'][0]['id'], 'note': note_id, 'thread': thread['id'],
+            'comment': thread['comments'][0]['id'], 'proposal': f'p-{study}'}
+
+
+def writes(r):
+    study = r['study']
+    return [
+        ('POST', f'{H}/studies/{study}/deviations', {'nodeId': 'n1', 'parameter': 'Flow', 'guideword': 'MORE', 'deviation': 'more'}),
+        ('POST', f"{H}/deviations/{r['dev']}/causes", {'text': 'pump trip'}),
+        ('PATCH', f"{H}/causes/{r['cause']}", {'text': 'valve shut'}),
+        ('DELETE', f"{H}/notes/{r['note']}", None),
+        ('POST', f'{H}/studies/{study}/comments', {'anchors': [{'kind': 'causes', 'itemId': r['cause']}], 'body': 'mine'}),
+        ('POST', f"{H}/comment-threads/{r['thread']}/replies", {'body': 'because'}),
+        ('PATCH', f"{H}/comment-threads/{r['thread']}", {'status': 'resolved'}),
+        ('POST', f"{H}/proposals/{r['proposal']}/reject", None),
+        ('PUT', f'/agent/jobs/{study}/review/items/i', {'answer': 'yes'}),
+        ('POST', f'/agent/grasim/studies/{study}/sync', None),
+        ('DELETE', f"{H}/causes/{r['cause']}", None),
+    ]
+
+
+@pytest.mark.usefixtures('drawings')
+def test_an_owner_writes_on_the_linked_drawing(drawings):
+    r = rows(drawings, MINE)
+    for method, path, body in writes(r):
+        status = call(method, path, body=body).status_code
+        # no review item 'i' exists, so that answer is 404: past the role check
+        assert status in ((404,) if '/review/' in path else (200, 201, 202, 204)), f'{method} {path} -> {status}'
+    comment = call('POST', f"{H}/comment-threads/{r['thread']}/replies", body={'body': 'own'}).json()['comments'][-1]['id']
+    assert call('PATCH', f'{H}/comments/{comment}', body={'body': 'own, edited'}).status_code == 200
+    assert call('PATCH', f"{H}/comments/{r['comment']}", body={'body': 'not mine'}).status_code == 403
+    assert call('DELETE', f"{H}/comments/{r['comment']}").status_code == 403
+    assert call('DELETE', f"{H}/comment-threads/{r['thread']}").status_code == 403
+    assert call('DELETE', f'{H}/comments/{comment}').status_code == 200
+    assert me('tok-viewer').json()['user']['role'] == 'viewer'
+
+
+@pytest.mark.usefixtures('drawings')
+@pytest.mark.parametrize('study', [THEIRS, LOOSE])
+def test_and_on_no_other(drawings, study):
+    r = rows(drawings, study)
+    before = worksheet(study)
+    for method, path, body in [*writes(r), ('PATCH', f"{H}/comments/{r['comment']}", {'body': 'x'})]:
+        status = call(method, path, body=body).status_code
+        assert status == 403, f'{method} {path} -> {status}'
+    assert worksheet(study) == before
+
+
+@pytest.mark.usefixtures('drawings')
+def test_what_stays_with_admins(drawings):
+    for method, path, body in (('POST', f'{H}/studies/{MINE}/nodes/n1/generate', None), ('POST', '/agent/run', None),
+                               ('POST', '/agent/chat', {'threadId': MINE, 'message': 'hi'}),
+                               ('POST', f'{H}/studies/{MINE}/documents?docType=pfd&fileName=a.pdf', None),
+                               ('POST', f'/agent/jobs/{MINE}/review/send', {'batchId': 'b'}),
+                               ('PUT', f'/agent/grasim/studies/{MINE}/link', {'hazopId': 7})):
+        status = call(method, path, body=body).status_code
+        assert status == 403, f'{method} {path} -> {status}'
+
+
+DEVIATION = ('POST', f'{H}/studies/{MINE}/deviations', {'nodeId': 'n1', 'parameter': 'Flow', 'guideword': 'NO', 'deviation': 'x'})
+
+
+@pytest.mark.usefixtures('drawings')
+def test_ownership_is_asked_again_after_a_minute(server, clock):
+    method, path, body = DEVIATION
+    assert call(method, path, body=body).status_code == 201
+    server.owner_ids = {}
+    assert call(method, path, body=body).status_code == 201
+    later(clock)
+    assert call(method, path, body=body).status_code == 403
+    server.owner_ids = {7: [6]}  # a no is not kept
+    assert call(method, path, body=body).status_code == 201
+
+
+@pytest.mark.usefixtures('drawings')
+@pytest.mark.parametrize('answer,status', [(500, 502), (403, 403), (404, 403), (401, 401)])
+def test_nothing_is_written_when_grasim_does_not_say_owner(server, answer, status):
+    method, path, body = DEVIATION
+    assert me('tok-viewer').status_code == 200
+    server.down = answer
+    assert call(method, path, body=body).status_code == status
+    server.down = None
+    assert worksheet(MINE) == []

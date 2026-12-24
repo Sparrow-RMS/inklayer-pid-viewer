@@ -124,7 +124,7 @@ async def _bad_id(request, err):
 
 
 # Sign-in, invitations and users (auth.py) check their own roles; the rest need a signed-in user:
-# reads for anyone, writes for the roles listed (worksheet edits: members too). Every check goes
+# reads for anyone, writes for the roles listed (worksheet edits: members too, and a Hazop's Owner on its drawing). Every check goes
 # through auth.signed_in, which sets the user's organisation for the request (tenancy.py).
 app.include_router(auth_router)
 # The operator console (operators.py): its own sign-in and token, for Sparrow's operators only, never a user's.

@@ -39,6 +39,8 @@ that Bearer token instead. A token we did not sign is shown to Grasim (GET /prof
 after a minute), which says who it is: the users row is grasim-<their Grasim id>, admin for a
 Grasim admin and viewer for everyone else, in the organisation mapped to theirs
 (`map-grasim-organisation`). Their accounts are managed in Grasim, not by the routes here.
+A Grasim viewer who is an Owner of a Hazop may also make a member's changes on the drawing linked
+to it, and on no other (may_edit).
 
 Accounts live in their own database, accounts.sqlite3 at the top of the data
 directory (ACCOUNTS_DB moves it), apart from the drawings and worksheets, which
@@ -456,19 +458,50 @@ async def signed_in(user=Depends(current_user)):
     return user
 
 
+def may_edit(user, study_id):
+    """Whether this person may edit this drawing's worksheet: an admin or member may; a Grasim viewer only when the
+    drawing is linked to a Hazop they are an Owner of, as Grasim says. Never yes on an error."""
+    if user['role'] in ('admin', 'member'):
+        return True
+    if not (study_id and grasim.enabled() and accounts.is_grasim(user['id'])):
+        return False
+    from .grasim import sync  # it imports this module
+    hazop_id = sync.hazop_of(study_id)
+    if hazop_id is None:
+        return False
+    try:
+        return accounts.owns(user['id'], hazop_id)
+    except SignInNeeded as err:
+        raise _unauthorized(str(err)) from None
+    except GrasimError as err:
+        if err.status in (403, 404):
+            return False
+        raise HTTPException(502, 'Grasim could not check your rights on this drawing. Try again.') from None
+
+
+def _may(user, roles, request):
+    """The user's role is listed, or members may do this and the person may edit the drawing it changes."""
+    if user['role'] in roles:
+        return True
+    if 'member' not in roles or not accounts.is_grasim(user['id']):
+        return False
+    from .grasim import sync  # it imports this module
+    return may_edit(user, sync.study_of(request.scope['path']))
+
+
 def require(*roles):
-    """Route dependency: the signed-in user must have one of these roles."""
-    def check(user=Depends(signed_in)):
-        if user['role'] not in roles:
+    """Route dependency: the signed-in user must have one of these roles (or be the drawing's Owner, see _may)."""
+    def check(request: Request, user=Depends(signed_in)):
+        if not _may(user, roles, request):
             raise HTTPException(403, f"your role ({user['role']}) can't do this")
         return user
     return check
 
 
 def writes_need(*roles):
-    """Router dependency: reads (GET/HEAD) for any signed-in user, everything else needs one of these roles."""
+    """Router dependency: reads (GET/HEAD) for any signed-in user, everything else as in require."""
     def check(request: Request, user=Depends(signed_in)):
-        if request.method not in ('GET', 'HEAD') and user['role'] not in roles:
+        if request.method not in ('GET', 'HEAD') and not _may(user, roles, request):
             raise HTTPException(403, f"your role ({user['role']}) can't do this")
         return user
     return check
