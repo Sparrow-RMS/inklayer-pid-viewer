@@ -133,6 +133,23 @@ def test_errors_and_limits(fake, monkeypatch):
     assert client.get(G).status_code == 404
 
 
+def decide(node_uuid, status, study=JOB):
+    return client.put(f'{H}/studies/{study}/nodes/{node_uuid}/status', json={'status': status})
+
+
+def test_node_decisions_are_kept_and_checked(fake):
+    first, second = uuid_of('p0-node-1'), uuid_of('p0-node-2')
+    assert client.get(f'{H}/studies/other-000000000000/node-statuses').json() == {}
+    assert decide(first, 'rejected').status_code == 200 and decide(second, 'accepted').status_code == 200
+    assert client.get(f'{H}/studies/{JOB}/node-statuses').json() == {first: 'rejected', second: 'accepted'}
+    assert decide(second, 'pending').json() == {first: 'rejected'}
+    assert decide('no-such-node', 'accepted').status_code == 409 and decide(first, 'accepted', 'other-000000000000').status_code == 409
+    assert decide(first, 'maybe').status_code == 422
+    assert sync.study_of(f'{H}/studies/{JOB}/nodes/{first}/status') == JOB
+    app.dependency_overrides[current_user] = lambda: user_as('viewer')
+    assert decide(first, 'accepted').status_code == 403 and client.get(f'{H}/studies/{JOB}/node-statuses').status_code == 200
+
+
 def test_off_or_unlinked_costs_nothing(fake, monkeypatch):
     monkeypatch.setattr(sync._pool, 'submit', lambda *a: pytest.fail('pushed'))
     deviation()

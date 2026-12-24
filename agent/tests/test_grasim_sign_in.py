@@ -373,6 +373,7 @@ def writes(r):
         ('POST', f"{H}/proposals/{r['proposal']}/reject", None),
         ('PUT', f'/agent/jobs/{study}/review/items/i', {'answer': 'yes'}),
         ('POST', f'/agent/grasim/studies/{study}/sync', None),
+        ('PUT', f'{H}/studies/{study}/nodes/n1/status', {'status': 'accepted'}),
         ('DELETE', f"{H}/causes/{r['cause']}", None),
     ]
 
@@ -382,8 +383,9 @@ def test_an_owner_writes_on_the_linked_drawing(drawings):
     r = rows(drawings, MINE)
     for method, path, body in writes(r):
         status = call(method, path, body=body).status_code
-        # no review item 'i' exists, so that answer is 404: past the role check
-        assert status in ((404,) if '/review/' in path else (200, 201, 202, 204)), f'{method} {path} -> {status}'
+        # no review item 'i' and no node 'n1' exist, so those answers are 404 and 409: past the role check
+        allowed = (404,) if '/review/' in path else (409,) if path.endswith('/status') else (200, 201, 202, 204)
+        assert status in allowed, f'{method} {path} -> {status}'
     comment = call('POST', f"{H}/comment-threads/{r['thread']}/replies", body={'body': 'own'}).json()['comments'][-1]['id']
     assert call('PATCH', f'{H}/comments/{comment}', body={'body': 'own, edited'}).status_code == 200
     assert call('PATCH', f"{H}/comments/{r['comment']}", body={'body': 'not mine'}).status_code == 403

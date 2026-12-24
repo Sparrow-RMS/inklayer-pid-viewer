@@ -15,6 +15,8 @@ Numbered 1 / 1.1 / 1.1.1 / 1.1.1.1 by position, as worksheets are read.
     GET    /agent/hazop/studies/{study}/proposals                 cards Generate proposed (harness jobs, node already has rows)
     POST   /agent/hazop/proposals/{id}/accept|reject|undo         decide a card
     DELETE /agent/hazop/notes/{id}                                dismiss a note (an edit of its row)
+    PUT    /agent/hazop/studies/{study}/nodes/{nodeUuid}/status   {status: accepted|rejected|pending}: the decision on a node
+    GET    /agent/hazop/studies/{study}/node-statuses             {nodeUuid: accepted|rejected}
     POST   /agent/hazop/studies/{study}/deviations                add a deviation
     POST   /agent/hazop/studies/{study}/deviations/bulk           add deviations with their whole subtree
     POST   /agent/hazop/studies/{study}/nodes/{nodeId}/generate   draft a node's worksheet with the model (step 4);
@@ -108,6 +110,8 @@ CREATE TABLE IF NOT EXISTS hazop_notes (
     id TEXT PRIMARY KEY, deviation_id TEXT NOT NULL REFERENCES hazop_deviations(id) ON DELETE CASCADE,
     cause_id TEXT REFERENCES hazop_causes(id) ON DELETE CASCADE, kind TEXT NOT NULL, item TEXT NOT NULL DEFAULT '',
     blocks TEXT NOT NULL DEFAULT '', decides TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
+-- A person's decision on a node (pending: no row). Only accepted nodes are sent to Grasim.
+CREATE TABLE IF NOT EXISTS node_statuses (study_id TEXT NOT NULL, node_uuid TEXT NOT NULL, status TEXT NOT NULL, PRIMARY KEY (study_id, node_uuid));
 CREATE TABLE IF NOT EXISTS comment_threads ({threads});
 CREATE INDEX IF NOT EXISTS comment_threads_study ON comment_threads (study_id);
 CREATE TABLE IF NOT EXISTS comments ({comments});
@@ -274,6 +278,14 @@ def _current_nodes(study_id, base=None):
     nodes = [node for page in current.get('pages', []) for node in (page.get('nodes') or [])]
     counts = Counter(node.get('nodeUuid') for node in nodes)
     return [node if counts[node.get('nodeUuid')] == 1 else {**node, 'nodeUuid': None} for node in nodes]
+
+
+def node_statuses(study_id):
+    """{nodeUuid: 'accepted' | 'rejected'}; a node with no decision is not in it."""
+    if not db_path().exists():
+        return {}
+    with closing(_connect()) as conn:
+        return dict(conn.execute('SELECT node_uuid, status FROM node_statuses WHERE study_id = ?', (study_id,)).fetchall())
 
 
 def _unique_node(nodes, node_id, label=None):
@@ -663,6 +675,28 @@ def clear_needs_review(study_id: str, node_id: str, body: ClearIn):
         conn.execute(f'UPDATE hazop_deviations SET needs_review = NULL, needs_review_at = NULL WHERE study_id = ? AND {condition} '
                      'AND needs_review IS NOT NULL AND (needs_review_at IS NULL OR needs_review_at <= ?)', (study_id, *args, body.seenAt or ''))
         return _tree(conn, study_id, None if owner else node_id, node_uuid=owner, nodes=nodes)
+
+
+class NodeStatusIn(BaseModel):
+    status: Literal['accepted', 'rejected', 'pending']
+
+
+@router.put('/studies/{study_id}/nodes/{node_uuid}/status')
+def set_node_status(study_id: str, node_uuid: str, body: NodeStatusIn):
+    """'pending' takes the decision back. Returns the drawing's decisions."""
+    if node_uuid not in {n.get('nodeUuid') for n in _current_nodes(study_id)}:
+        raise HTTPException(409, 'The node changed while it was open. Reload the nodes.')
+    with closing(_connect()) as conn, conn:
+        if body.status == 'pending':
+            conn.execute('DELETE FROM node_statuses WHERE study_id = ? AND node_uuid = ?', (study_id, node_uuid))
+        else:
+            conn.execute('INSERT OR REPLACE INTO node_statuses VALUES (?,?,?)', (study_id, node_uuid, body.status))
+    return node_statuses(study_id)
+
+
+@router.get('/studies/{study_id}/node-statuses')
+def get_node_statuses(study_id: str):
+    return node_statuses(study_id)
 
 
 @router.post('/studies/{study_id}/deviations', status_code=201)
