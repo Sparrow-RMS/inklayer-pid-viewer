@@ -607,22 +607,82 @@ def test_a_reject_taken_back_during_the_push_deletes_nothing(grasim, monkeypatch
     assert push(grasim) == [] and grasim.writes() == [] and everything(grasim) == [2, 1, 1, 1]
 
 
-def test_a_sent_node_merged_into_one_never_accepted_is_replaced_by_the_merged_one(grasim):
+def test_a_sent_node_merged_into_one_never_accepted_stays_until_the_merged_one_is(grasim):
     first, second = uuid_of('p0-node-1'), uuid_of('p0-node-2')
     decide(first, 'pending')
-    publish(_node(1, ['a']), _node(2, ['b']), _node(3, ['c']), accept=False)  # node 3 is new, and undecided
+    push(grasim)
     deviation('p0-node-2')
     push(grasim)
-    assert grasim.texts('node') == ['Tank 2']
-    decide(second, 'pending')
-    edits.merge_nodes(JOB, ['p0-node-1', 'p0-node-2'], 'Both')
+    edits.merge_nodes(JOB, ['p0-node-1', 'p0-node-2'], 'Both')  # node 2 was accepted; the merged node, under node 1's uuid, is not
+    grasim.writes()
+    held = push(grasim)
+    assert [h['kind'] for h in held] == ['deviation', 'cause', 'recommendation', 'node']
+    assert all('stays where it was' in h['reason'] for h in held[:3]) and (held[3]['id'], 'merged into' in held[3]['reason']) == (second, True)
+    assert grasim.writes() == [] and grasim.texts('node') == ['Tank 2'] and everything(grasim) == [1, 1, 1, 1]
+    decide(first, 'accepted')
     assert push(grasim) == [] and grasim.texts('node') == ['Both'] and everything(grasim) == [1, 1, 1, 1]
     assert push(grasim) == [] and everything(grasim) == [1, 1, 1, 1]
+
+
+@pytest.mark.parametrize('verb', ['create', 'update'])
+def test_a_merged_node_stays_while_grasim_refuses_the_node_it_went_into(grasim, verb):
+    first, second = uuid_of('p0-node-1'), uuid_of('p0-node-2')
+    if verb == 'create':
+        decide(first, 'pending')
+    push(grasim)
+    edits.merge_nodes(JOB, ['p0-node-1', 'p0-node-2'], 'Both')
+    decide(first, 'accepted')
+    there = grasim.texts('node')
+    grasim.fail[verb, 'node'] = GrasimError('Grasim answered 422', 422)
+    held = push(grasim)
+    assert [(h['id'], 'merged into' in h['reason']) for h in held] == [(first, False), (second, True)]
+    assert grasim.texts('node') == there
+    grasim.fail.clear()
+    assert push(grasim) == [] and grasim.texts('node') == ['Both']
+
+
+def test_undoing_a_merge_brings_back_a_node_that_was_in_grasim_without_a_decision(grasim):
+    first, second = uuid_of('p0-node-1'), uuid_of('p0-node-2')
+    deviation('p0-node-1')
+    deviation('p0-node-2')
+    push(grasim)
+    decide(first, 'pending')
+    decide(second, 'pending')
+    edits.merge_nodes(JOB, ['p0-node-1', 'p0-node-2'])
+    assert push(grasim) == [] and worksheets.node_statuses(JOB) == {second: 'accepted'}  # it was in Grasim: so it comes back
+    edits.undo_last(JOB)
+    assert push(grasim) == [] and grasim.texts('node') == ['Tank 1', 'Tank 2']
+    assert sorted((r['description'], grasim.rows['node'][r['_parent']]['description']) for r in grasim.rows['deviation'].values()) == [
+        ('no flow p0-node-1', 'Tank 1'), ('no flow p0-node-2', 'Tank 2')]
+
+
+@pytest.mark.parametrize('why', ['not accepted', 'refused'])
+def test_a_rejected_node_with_another_nodes_rows_still_under_it_is_not_deleted(grasim, why):
+    deviation('p0-node-1')
+    deviation('p0-node-2')
+    push(grasim)
+    edits.merge_nodes(JOB, ['p0-node-1', 'p0-node-2'])
+    push(grasim)
+    edits.undo_last(JOB)
+    decide(uuid_of('p0-node-1'), 'rejected')
+    if why == 'refused':
+        grasim.fail['create', 'deviation'] = GrasimError('Grasim answered 422', 422)
+    else:
+        decide(uuid_of('p0-node-2'), 'pending')
+    grasim.writes()
+    held = push(grasim)
+    assert [h['kind'] for h in held if 'still under it' in h['reason']] == ['node']
+    assert ('delete', 'node') not in grasim.writes() and 'no flow p0-node-2' in grasim.texts('deviation')
+    assert any('stays where it was' in h['reason'] for h in held) == (why == 'not accepted')
+    grasim.fail.clear()
+    decide(uuid_of('p0-node-2'), 'accepted')
+    assert push(grasim) == [] and grasim.texts('node') == ['Tank 2'] and grasim.texts('deviation') == ['no flow p0-node-2']
 
 
 def test_a_rerun_with_a_new_identity_keeps_the_old_node_until_the_new_one_is_decided(grasim):
     push(grasim)
     before = uuid_of('p0-node-2')
+    decide(before, 'pending')  # in Grasim from before there were decisions
     publish(_node(1, ['a']), _node(2, ['c', 'd']), accept=False)
     assert uuid_of('p0-node-2') != before
     grasim.writes()
@@ -631,3 +691,14 @@ def test_a_rerun_with_a_new_identity_keeps_the_old_node_until_the_new_one_is_dec
     assert grasim.writes() == [] and grasim.texts('node') == ['Tank 1', 'Tank 2']
     decide(uuid_of('p0-node-2'), 'accepted')
     assert push(grasim) == [] and grasim.writes() == [('create', 'node'), ('delete', 'node')]
+
+
+def test_an_accepted_node_that_a_rerun_gave_a_new_identity_is_never_deleted(grasim):
+    push(grasim)
+    before = uuid_of('p0-node-2')
+    publish(_node(1, ['a']), _node(2, ['c', 'd']))
+    assert uuid_of('p0-node-2') != before
+    for _ in range(2):
+        (held,) = push(grasim)
+        assert (held['id'], 'was accepted' in held['reason']) == (before, True)
+        assert grasim.texts('node') == ['Tank 1', 'Tank 2', 'Tank 2']
