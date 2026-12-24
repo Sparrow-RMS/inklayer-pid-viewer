@@ -209,3 +209,37 @@ def test_a_queued_push_is_never_reported_as_failed(fake, monkeypatch):
     with tenancy.acting_for(TEST_TENANT, 'test-admin'):
         sync.start(JOB)
         assert 'failed' not in seen and sync.status(JOB)['state'] == 'syncing'
+
+
+def drawing(hazop=7):
+    return client.get(f'/agent/grasim/hazops/{hazop}/drawing')
+
+
+def test_a_hazop_reopens_its_drawing(fake):
+    assert drawing().json() == {'jobId': None, 'canEdit': False}
+    link()
+    assert drawing().json() == {'jobId': JOB, 'canEdit': True} and drawing(8).json() == {'jobId': None, 'canEdit': False}
+    assert drawing(0).status_code == 422
+
+
+def test_who_may_edit_the_reopened_drawing(fake):
+    link()
+    owner = user_as('viewer') | {'id': 'grasim-6'}
+    fake.owned = {6}
+    for user, may in ((user_as('member'), True), (user_as('viewer'), False), (owner, True), (owner | {'id': 'grasim-9'}, False)):
+        app.dependency_overrides[current_user] = lambda: user
+        assert drawing().json() == {'jobId': JOB, 'canEdit': may}, user['id']
+
+
+def test_grasim_says_who_may_see_the_hazop_before_its_drawing_is_named(fake):
+    link()
+    for code in (403, 404):
+        fake.fail['get', 'detail'] = GrasimError('no', code)
+        r = drawing()
+        assert r.status_code == code and r.json() == {'detail': 'no'}
+
+
+def test_another_organisation_does_not_get_the_drawing(fake):
+    link()
+    app.dependency_overrides[current_user] = lambda: user_as('admin', 'other-tenant')
+    assert drawing().json() == {'jobId': None, 'canEdit': False}

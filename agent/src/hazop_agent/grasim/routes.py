@@ -1,6 +1,7 @@
 """Linking a drawing to a Grasim Hazop, and how its push stands.
 
     GET  /agent/grasim/hazops?page=&pageSize=          the Hazops this person can see in Grasim
+    GET  /agent/grasim/hazops/{hazop_id}/drawing       {jobId, canEdit}: the drawing linked to this Hazop, to open it again
     GET  /agent/grasim/studies/{study_id}              link and push status
     PUT  /agent/grasim/studies/{study_id}/link         {hazopId} -> status; the first push starts
                                                        (POST /agent/run?hazopId= links the same way, server.py)
@@ -8,11 +9,11 @@
 """
 from contextlib import closing
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, Field
 
 from .. import grasim, tenancy
-from ..auth import signed_in
+from ..auth import may_edit, signed_in
 from ..pipeline import jobs
 from . import accounts, sync
 from .assumptions import CLOSED_REVISIONS
@@ -49,6 +50,16 @@ def list_hazops(page: int = Query(1, ge=1), pageSize: int = Query(50, ge=1, le=2
         {'id': h['id'], 'name': h['name'], 'pidNumber': (h.get('hazopPid') or {}).get('number'), 'site': _name(h.get('site')),
          'department': _name(h.get('department')), 'state': h.get('workflowState'), 'revision': _name(h.get('currentRevision'))}
         for h in (row['resource'] for row in found['data'] or [])]}
+
+
+@router.get('/hazops/{hazop_id}/drawing')
+def drawing(hazop_id: int = Path(ge=1), user=Depends(signed_in)):
+    _ask(user, lambda c: c.detail(hazop_id))  # first: only someone Grasim shows the Hazop to learns of its drawing
+    with closing(sync._connect()) as conn:  # the caller's organisation's own database
+        row = conn.execute('SELECT study_id FROM grasim_studies WHERE hazop_id = ?', (hazop_id,)).fetchone()
+    if row is None:
+        return {'jobId': None, 'canEdit': False}
+    return {'jobId': row['study_id'], 'canEdit': may_edit(user, row['study_id'])}
 
 
 @router.get('/studies/{study_id}')
