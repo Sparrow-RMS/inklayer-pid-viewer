@@ -3,6 +3,7 @@ import json
 import logging
 import sqlite3
 
+import pytest
 from fastapi.testclient import TestClient
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
@@ -233,3 +234,21 @@ def test_chat_uses_its_own_model_setting(monkeypatch):
     assert llm.chat_model_name() == 'gpt-6.1-terra'
     monkeypatch.setenv('CHAT_MODEL', 'gpt-other')
     assert llm.chat_model_name() == 'gpt-other'
+
+
+def test_a_rejected_node_is_not_merged(jobs_dir):
+    from hazop_agent import node_identity, worksheets
+    make_job()
+    step1 = {'pages': [{'pageIndex': 0, 'entities': [
+        {'id': e, 'category': 'equipment', 'tag': e.upper(), 'bbox': {'x': 0.1 * i, 'y': 0.2, 'width': 0.05, 'height': 0.05}} for i, e in enumerate('abcde', 1)]}]}
+    jobs.write_artifact(JOB, 'step1', step1)
+    node_identity.assign_node_uuids(JOB, jobs.read_artifact(JOB, 'step3'), step1=step1, publish=lambda d: jobs.write_artifact(JOB, 'step3', d))
+    second = edits.current_document(JOB)['pages'][0]['nodes'][1]['nodeUuid']
+    worksheets.set_node_status(JOB, second, worksheets.NodeStatusIn(status='rejected'))
+    for ids in (['p0-node-1', 'p0-node-2'], ['p0-node-2', 'p0-node-3']):
+        with pytest.raises(ValueError, match='rejected'):
+            edits.merge_nodes(JOB, ids)
+    assert len(nodes_of(edits.current_document(JOB))) == 3
+    worksheets.set_node_status(JOB, second, worksheets.NodeStatusIn(status='pending'))
+    edits.merge_nodes(JOB, ['p0-node-1', 'p0-node-2'])
+    assert len(nodes_of(edits.current_document(JOB))) == 2

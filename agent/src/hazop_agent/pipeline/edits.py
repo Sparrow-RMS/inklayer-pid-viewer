@@ -224,6 +224,10 @@ def merge_nodes(job_id, node_ids, name='', reason='', base=None):
     if len(pages) > 1:
         raise ValueError('nodes on different pages cannot be merged')
     nodes = [_find(document, i) for i in node_ids]
+    from ..worksheets import node_statuses
+    statuses = node_statuses(job_id)
+    if rejected := [n['label'] for n in nodes if statuses.get(n.get('nodeUuid')) == 'rejected']:
+        raise ValueError(f"a rejected node cannot be merged: {', '.join(rejected)}")
     edit = {'id': uuid.uuid4().hex[:8], 'type': 'merge', 'nodeIds': node_ids, 'name': name.strip(), 'reason': reason.strip(),
             'fingerprints': {n['id']: fingerprint(n) for n in nodes}, 'at': jobs.now_iso(),
             'labels': [n['label'] for n in nodes]}
