@@ -4,7 +4,7 @@ from contextlib import closing
 import pytest
 from fastapi.testclient import TestClient
 
-from hazop_agent import node_identity
+from hazop_agent import node_identity, worksheets
 from hazop_agent.grasim import sync
 from hazop_agent.grasim.client import GrasimError
 from hazop_agent.pipeline import edits, jobs
@@ -21,11 +21,18 @@ STEP1 = {'pages': [{'pageIndex': 0, 'entities': [
     {'id': e, 'category': 'equipment', 'tag': e.upper(), 'bbox': {'x': 0.1 * i, 'y': 0.2, 'width': 0.05, 'height': 0.05}} for i, e in enumerate('abcd', 1)]}]}
 
 
-def publish(*nodes):
-    """Saves these nodes as the Workflow does, each with a lasting identity."""
+def decide(node_uuid, status):
+    worksheets.set_node_status(JOB, node_uuid, worksheets.NodeStatusIn(status=status))
+
+
+def publish(*nodes, accept=True):
+    """Saves these nodes as the Workflow does, each with a lasting identity; then a person accepts them."""
     jobs.write_artifact(JOB, 'step1', STEP1)
     node_identity.assign_node_uuids(JOB, {'pages': [{'pageIndex': 0, 'nodes': list(nodes)}]}, step1=STEP1,
                                     publish=lambda d: jobs.write_artifact(JOB, 'step3', d))
+    if accept:
+        for node in worksheets._current_nodes(JOB):
+            decide(node['nodeUuid'], 'accepted')
 
 
 @pytest.fixture
@@ -350,6 +357,7 @@ def test_switching_the_breakdown_view_deletes_no_node(grasim):
     node_identity.assign_reduced_node_uuids(JOB, {'pages': [{'pageIndex': 0, 'nodes': [grouped]}]}, base_document=jobs.read_artifact(JOB, 'step3'),
                                             step1=STEP1, publish=lambda d: jobs.write_artifact(JOB, 'step3-consolidated', d))
     edits.set_view_base(JOB, 'step3-consolidated')
+    decide(uuid_of('p0-cnode-1'), 'accepted')
     held = push(grasim)
     assert grasim.texts('node') == ['Both tanks', 'Tank 1', 'Tank 2']
     assert [('view' in h['reason'], h['kind']) for h in held] == [(True, 'node'), (True, 'node')]
@@ -477,3 +485,149 @@ def test_a_cleared_text_grasim_has_no_reason_to_rewrite_is_listed(grasim):
     for _ in range(2):
         (held,) = push(grasim)
         assert held['kind'] == 'deviation' and 'cleared' in held['reason']
+
+
+# --- only accepted nodes are sent; only a rejection deletes one ---
+
+def everything(grasim):
+    return [len(grasim.rows[k]) for k in sync.KINDS]
+
+
+def test_only_accepted_nodes_are_sent_and_the_others_are_not_listed(grasim):
+    second = uuid_of('p0-node-2')
+    decide(second, 'pending')
+    deviation('p0-node-1')
+    deviation('p0-node-2', parameter='Colour')  # would be held if its node were sent
+    assert push(grasim) == [] and grasim.texts('node') == ['Tank 1'] and everything(grasim) == [1, 1, 1, 1]
+    decide(second, 'accepted')
+    assert [h['kind'] for h in push(grasim)] == ['deviation'] and grasim.texts('node') == ['Tank 1', 'Tank 2']
+
+
+def test_a_node_in_grasim_without_a_decision_stays_and_keeps_updating(grasim):
+    d = deviation()
+    push(grasim)
+    for node in ('p0-node-1', 'p0-node-2'):  # as sent before there were decisions; also an accept taken back
+        decide(uuid_of(node), 'pending')
+    changed = _node(2, ['b'])
+    changed['hazop']['designIntent'] = 'store more'
+    publish(_node(1, ['a']), changed, accept=False)
+    client.patch(f"{H}/causes/{d['causes'][0]['id']}", json={'text': 'valve stuck'})
+    grasim.writes()
+    assert push(grasim) == [] and grasim.writes() == [('update', 'node'), ('update', 'cause')]
+    assert everything(grasim) == [2, 1, 1, 1]
+
+
+def reject_first(grasim):
+    d = deviation()
+    push(grasim)
+    decide(uuid_of('p0-node-1'), 'rejected')
+    grasim.writes()
+    return d
+
+
+def test_rejecting_a_sent_node_deletes_all_under_it_and_accepting_brings_it_back(grasim):
+    deviation()
+    push(grasim)
+    (dev,) = grasim.rows['deviation']
+    grasim.add('cause', dev, description='typed in Grasim')
+    grasim.add('deviation', node_of(grasim), description='also typed there')
+    grasim.rows['node'][node_of(grasim)]['designIntent'] = 'reworded in Grasim'
+    decide(uuid_of('p0-node-1'), 'rejected')
+    grasim.writes()
+    assert push(grasim) == [] and grasim.writes() == [('delete', 'node')]
+    assert grasim.texts('node') == ['Tank 2'] and everything(grasim) == [1, 0, 0, 0]
+    assert len(client.get(f'{H}/studies/{JOB}/worksheet').json()) == 1  # ours stays
+    assert push(grasim) == [] and grasim.writes() == []
+    decide(uuid_of('p0-node-1'), 'accepted')
+    assert push(grasim) == [] and grasim.texts('node') == ['Tank 1', 'Tank 2'] and everything(grasim) == [2, 1, 1, 1]
+    grasim.writes()
+    assert push(grasim) == [] and grasim.writes() == []
+
+
+def test_a_delete_that_got_503_is_done_on_retry(grasim):
+    reject_first(grasim)
+    grasim.fail['delete', 'node'] = GrasimError('Grasim answered 503', 503)
+    with pytest.raises(GrasimError):
+        push(grasim)
+    assert everything(grasim) == [2, 1, 1, 1]
+    grasim.fail.clear()
+    assert push(grasim) == [] and everything(grasim) == [1, 0, 0, 0]
+
+
+def test_a_refused_delete_of_a_rejected_node_leaves_its_rows(grasim):
+    reject_first(grasim)
+    grasim.fail['delete', 'node'] = GrasimError('Grasim answered 409', 409)
+    (held,) = push(grasim)
+    assert (held['kind'], held['reason']) == ('node', 'Grasim answered 409')
+    assert grasim.writes() == [('delete', 'node')] and everything(grasim) == [2, 1, 1, 1]
+
+
+@pytest.mark.parametrize('adopted_first', [False, True])
+def test_a_rejected_node_matched_only_by_its_contents_is_not_deleted(grasim, adopted_first):
+    deviation()
+    lose(grasim, 'node')
+    if adopted_first:
+        push(grasim)
+    there = everything(grasim)
+    decide(uuid_of('p0-node-1'), 'rejected')
+    grasim.writes()
+    held = push(grasim)
+    assert [(h['kind'], 'matched' in h['reason']) for h in held] == [('node', True)]
+    assert not [w for w in grasim.writes() if w[0] == 'delete']
+    assert node_of(grasim) and all(now >= before for now, before in zip(everything(grasim), there))
+
+
+def test_a_rejected_node_with_something_grasim_tracks_is_not_deleted(grasim):
+    deviation()
+    push(grasim)
+    next(iter(grasim.rows['recommendation'].values()))['capa'] = {'id': 1}
+    decide(uuid_of('p0-node-1'), 'rejected')
+    grasim.writes()
+    (held,) = push(grasim)
+    assert held['kind'] == 'node' and 'CAPA' in held['reason']
+    assert grasim.writes() == [] and everything(grasim) == [2, 1, 1, 1]
+
+
+def test_rejecting_does_not_touch_a_node_made_by_hand(grasim):
+    theirs = grasim.add('node', description='Tank 1', designIntent='made by hand')
+    push(grasim)
+    decide(uuid_of('p0-node-1'), 'rejected')
+    push(grasim)
+    assert theirs in grasim.rows['node'].values() and grasim.texts('node') == ['Tank 1', 'Tank 2']
+
+
+def test_a_reject_taken_back_during_the_push_deletes_nothing(grasim, monkeypatch):
+    reject_first(grasim)
+    first, real = uuid_of('p0-node-1'), grasim.detail
+
+    def detail(hazop_id):
+        decide(first, 'accepted')
+        return real(hazop_id)
+    monkeypatch.setattr(grasim, 'detail', detail)
+    assert push(grasim) == [] and grasim.writes() == [] and everything(grasim) == [2, 1, 1, 1]
+
+
+def test_a_sent_node_merged_into_one_never_accepted_is_replaced_by_the_merged_one(grasim):
+    first, second = uuid_of('p0-node-1'), uuid_of('p0-node-2')
+    decide(first, 'pending')
+    publish(_node(1, ['a']), _node(2, ['b']), _node(3, ['c']), accept=False)  # node 3 is new, and undecided
+    deviation('p0-node-2')
+    push(grasim)
+    assert grasim.texts('node') == ['Tank 2']
+    decide(second, 'pending')
+    edits.merge_nodes(JOB, ['p0-node-1', 'p0-node-2'], 'Both')
+    assert push(grasim) == [] and grasim.texts('node') == ['Both'] and everything(grasim) == [1, 1, 1, 1]
+    assert push(grasim) == [] and everything(grasim) == [1, 1, 1, 1]
+
+
+def test_a_rerun_with_a_new_identity_keeps_the_old_node_until_the_new_one_is_decided(grasim):
+    push(grasim)
+    before = uuid_of('p0-node-2')
+    publish(_node(1, ['a']), _node(2, ['c', 'd']), accept=False)
+    assert uuid_of('p0-node-2') != before
+    grasim.writes()
+    (held,) = push(grasim)
+    assert (held['id'], 'not accepted' in held['reason']) == (before, True)
+    assert grasim.writes() == [] and grasim.texts('node') == ['Tank 1', 'Tank 2']
+    decide(uuid_of('p0-node-2'), 'accepted')
+    assert push(grasim) == [] and grasim.writes() == [('create', 'node'), ('delete', 'node')]

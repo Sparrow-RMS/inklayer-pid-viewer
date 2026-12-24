@@ -150,6 +150,18 @@ def test_node_decisions_are_kept_and_checked(fake):
     assert decide(first, 'accepted').status_code == 403 and client.get(f'{H}/studies/{JOB}/node-statuses').status_code == 200
 
 
+def test_accepting_a_node_sends_it_at_once_and_rejecting_it_deletes_it(fake):
+    first, second = uuid_of('p0-node-1'), uuid_of('p0-node-2')
+    for node in (first, second):
+        decide(node, 'pending')
+    link()
+    assert client.get(G).json()['state'] == 'synced' and fake.rows['node'] == {}
+    decide(first, 'accepted')
+    assert fake.texts('node') == ['Tank 1']
+    decide(first, 'rejected')
+    assert fake.rows['node'] == {}
+
+
 def test_off_or_unlinked_costs_nothing(fake, monkeypatch):
     monkeypatch.setattr(sync._pool, 'submit', lambda *a: pytest.fail('pushed'))
     deviation()

@@ -1,6 +1,7 @@
 """The push to Grasim: compares what Grasim should hold (mapping.py) with what was sent, and sends the difference.
 
 start(study_id) after any change; it returns at once and the push runs in a thread as the person who made the change.
+Only accepted nodes are sent. One already there stays without a decision; only a rejection deletes it.
 grasim_studies: the Hazop a drawing is linked to, and how its last push went.
 grasim_items: every row sent, under which Grasim parent, and the body last sent. grasim_id NULL: a create whose answer was lost."""
 import hashlib
@@ -397,6 +398,11 @@ def sync(study_id, client):
         except FileNotFoundError:  # linked before its first run: nothing to send, and nothing to delete
             return []
         tree = worksheets.get_worksheet(study_id)
+        statuses = worksheets.node_statuses(study_id)
+        rejected = {node_uuid for node_uuid, decided in statuses.items() if decided == 'rejected'}
+        merged = {m.get('nodeUuid') for n in nodes for m in n.get('mergedFrom') or []}  # also of rejected nodes: they go with it
+        nodes = [n for n in nodes if n.get('nodeUuid') not in rejected]
+        tree = [d for d in tree if d['nodeUuid'] not in rejected]
         ref, live, items = (study['hazop_id'], study['revision_id']), _index(_revision(client, study).get('hazopNodes')), _Items(conn, study_id)
         for item in [i for i in items.all.values() if i['payload'].get('_rebuilt')]:  # an earlier push could not read it back
             _learn(items, live, item)
@@ -411,8 +417,17 @@ def sync(study_id, client):
 
         # Our id -> Grasim id of every possible parent. Nodes sent earlier count even when they left the breakdown.
         at = {('node', i['our_id']): i['grasim_id'] for i in items.all.values() if i['kind'] == 'node' and i['grasim_id']}
+        # No decision and never sent, so not sent. Its rows stay in `rows` and only wait: a row missing there is deleted.
+        undecided = {('node', node_uuid) for n in nodes if (node_uuid := n.get('nodeUuid'))
+                     and not any(statuses.get(i) == 'accepted' or ('node', i) in at
+                                 for i in [node_uuid, *(m.get('nodeUuid') for m in n.get('mergedFrom') or [])])}
         for row in rows:
-            parent = 0 if row.kind == 'node' else at.get((KINDS[KINDS.index(row.kind) - 1], row.parent))
+            above = None if row.kind == 'node' else (KINDS[KINDS.index(row.kind) - 1], row.parent)
+            if undecided & {(row.kind, row.our_id), above}:
+                undecided.add((row.kind, row.our_id))
+                waiting.add((row.kind, row.our_id))
+                continue
+            parent = 0 if above is None else at.get(above)
             old = items.all.get((row.kind, row.our_id, parent))
             gid = old['grasim_id'] if old else None
             if row.held:
@@ -437,7 +452,7 @@ def sync(study_id, client):
                 waiting.add((row.kind, row.our_id))
         if any(i['kind'] in KINDS and key not in used for key, i in items.all.items()):
             live = _index(_revision(client, study).get('hazopNodes'))  # again: rows may have been added or changed during the push
-        _delete_gone(client, ref, items, live, used, waiting, failed, complete, view, hold)
+        _delete_gone(client, ref, items, live, used, waiting, failed, complete, view, hold, rejected, merged, bool(undecided))
         _put_files(client, study['hazop_id'], study_id, items, hold)  # last: a file that fails must not stop the rows
         return held
 
@@ -492,7 +507,20 @@ def _put_files(client, hazop_id, study_id, items, hold):
         items.drop(item)
 
 
-def _delete_gone(client, ref, items, live, used, waiting, failed, complete, view, hold):
+def _delete(client, ref, items, item, below, label, hold):
+    try:
+        client.delete(ref, item['kind'], item['parent_id'], item['grasim_id'])
+    except GrasimError as err:
+        if err.status != 404:  # 404: already gone
+            if not err.refused:
+                raise
+            hold(item['kind'], item['our_id'], label, str(err))
+            return
+    for i in below:
+        items.drop(i)
+
+
+def _delete_gone(client, ref, items, live, used, waiting, failed, complete, view, hold, rejected, merged, new_nodes):
     stuck, kept = waiting | failed, set()  # (kind, our_id) not updated, and those left alone under one of them
     for item in sorted((i for i in items.all.values() if i['kind'] in KINDS), key=lambda i: KINDS.index(i['kind'])):  # parents first: their rows go with them
         key = item['kind'], item['our_id'], item['parent_id']
@@ -506,6 +534,19 @@ def _delete_gone(client, ref, items, live, used, waiting, failed, complete, view
             item = _adopt(items, key, made['id'], item['payload'])
         below = list(items.tree(item))
         label = item['payload'].get('description') or ''
+        if item['kind'] == 'node' and item['our_id'] in rejected:
+            # A person said no: it goes with everything under it, what was typed in Grasim too. Kept or gone, never row by row.
+            kept.add(key[:2])
+            gid = item['grasim_id']
+            if worksheets.node_statuses(items.study_id).get(item['our_id']) != 'rejected':
+                continue  # taken back during this push
+            if item['payload'].get('_matched'):
+                hold(item['kind'], item['our_id'], label, 'it was matched to a Grasim row only by its contents, after the answer to its create was lost, so it was not deleted there')
+            elif gid in live['node'] and any(row.get(k) for row in _under(live, 'node', gid) for k in KEPT):
+                hold(item['kind'], item['our_id'], label, 'something there depends on it (a CAPA, a reference), so it was not deleted in Grasim')
+            else:
+                _delete(client, ref, items, item, below, label, hold)
+            continue
         if any((i['kind'], i['our_id']) in waiting for i in below):
             continue  # the row could not be put in its new place yet, so its old copy stays
         above = None
@@ -526,6 +567,9 @@ def _delete_gone(client, ref, items, live, used, waiting, failed, complete, view
         if item['kind'] == 'node' and not complete:
             hold(item['kind'], item['our_id'], label, 'the last run did not give every node (a failed page, or a node without identity), so it was not deleted in Grasim')
             continue
+        if item['kind'] == 'node' and new_nodes and item['our_id'] not in merged:  # a new run may have renamed it: deleting now could leave nothing there
+            hold(item['kind'], item['our_id'], label, 'it is no longer in the breakdown and there are nodes not accepted yet, so it was not deleted in Grasim')
+            continue
         if any(i['payload'].get('_matched') for i in below):
             hold(item['kind'], item['our_id'], label, 'it was matched to a Grasim row only by its contents, after the answer to its create was lost, so it was not deleted there')
             continue
@@ -535,13 +579,4 @@ def _delete_gone(client, ref, items, live, used, waiting, failed, complete, view
         if any(_someones(live, i) for i in below):
             hold(item['kind'], item['our_id'], label, 'someone changed it in Grasim, or something there depends on it (a CAPA, a reference), so it was not deleted there')
             continue
-        try:
-            client.delete(ref, item['kind'], item['parent_id'], item['grasim_id'])
-        except GrasimError as err:
-            if err.status != 404:  # 404: already gone
-                if not err.refused:
-                    raise
-                hold(item['kind'], item['our_id'], label, str(err))
-                continue
-        for i in below:
-            items.drop(i)
+        _delete(client, ref, items, item, below, label, hold)

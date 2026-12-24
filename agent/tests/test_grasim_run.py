@@ -2,7 +2,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from hazop_agent import auth, node_identity, server
+from hazop_agent import auth, node_identity, server, worksheets
 from hazop_agent.grasim import accounts, sync
 from hazop_agent.grasim.client import GrasimError, SignInNeeded
 from hazop_agent.pipeline import jobs
@@ -31,6 +31,7 @@ class Graph:
             yield 'values', {'failure': 'no model'}
             return
         jobs.ensure_job(job_id, fileName='a1.pdf')
+        jobs.stash_source(job_id, pdf('a1'))  # as the real graph does: the P&ID is attached when the run ends
         jobs.write_artifact(job_id, 'step1', STEP1)
         node_identity.assign_node_uuids(job_id, {'pages': [{'pageIndex': 0, 'nodes': [_node(1, ['a']), _node(2, ['b'])]}]}, step1=STEP1,
                                         publish=lambda d: jobs.write_artifact(job_id, 'step3', d))
@@ -57,12 +58,20 @@ def run(hazop=7, name='a1'):
     return client.post('/agent/run', params={'fileName': f'{name}.pdf', **({'hazopId': hazop} if hazop else {})}, content=pdf(name))
 
 
+def accept_all():
+    nodes = f'/agent/hazop/studies/{JOB}/nodes'
+    for node in worksheets._current_nodes(JOB):
+        assert client.put(f"{nodes}/{node['nodeUuid']}/status", json={'status': 'accepted'}).status_code == 200
+
+
 def test_a_run_with_a_hazop_is_linked_at_once_and_pushed_when_it_ends(fake, graph):
     assert lines(run())[-1]['type'] == 'result'
     (during,) = graph.seen
     assert (during['linked'], during['state'], during['hazop']['id']) == (True, 'waiting', 7)
     status = client.get(G).json()
-    assert (status['state'], status['hazop']['id']) == ('synced', 7) and len(fake.rows['node']) == 2
+    assert (status['state'], status['hazop']['id']) == ('synced', 7) and fake.rows['node'] == {}  # none accepted yet
+    accept_all()
+    assert len(fake.rows['node']) == 2
 
 
 def test_a_linked_drawing_without_results_yet_is_waiting_and_can_be_linked_again(fake, graph):
@@ -101,7 +110,9 @@ def test_a_replay_is_pushed_even_if_the_browser_leaves_at_once(fake, graph, monk
         yield
     monkeypatch.setattr(server, '_replay', gone)
     assert run().status_code == 200
-    assert client.get(G).json()['state'] == 'synced' and len(fake.rows['node']) == 2
+    assert client.get(G).json()['state'] == 'synced' and fake.rows['node'] == {}
+    accept_all()
+    assert len(fake.rows['node']) == 2
 
 
 def test_a_run_refused_at_the_run_limit_leaves_no_link(fake, graph):
