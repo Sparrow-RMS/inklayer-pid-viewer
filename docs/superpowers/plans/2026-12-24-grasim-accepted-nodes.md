@@ -34,3 +34,12 @@ pushed every node when a run ended.
 5. Tests: `test_grasim_sync.py` (`publish()` accepts every node, and the new cases), `test_grasim_run.py`,
    `test_grasim_routes.py`, `test_grasim_sign_in.py`, `test_edits_and_chat.py`.
 6. `docs/handoff-grasim-frontend.md` and the Grasim section of `agent/README.md`.
+
+## Changes after review (these win over the above)
+Rule: when in doubt, keep in Grasim and say why in `held`.
+1. A rejected node is held while an item under it is in `waiting`.
+2. A merged member is kept while the node it was merged into is in `waiting` or `failed`.
+3. Before a merged member is deleted (survivor not rejected) it is recorded accepted (`INSERT OR IGNORE`), so undoing the
+   merge sends it again. An undecided row that is already in Grasim is listed in `held`.
+4. A node is undecided unless its own uuid is accepted or in `at`; a merged-in member's acceptance does not count.
+5. An accepted node that left the breakdown other than by a merge is kept and listed, never deleted.

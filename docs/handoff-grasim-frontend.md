@@ -29,11 +29,17 @@ when a run ends, and nodes sent before this change stay there and keep updating.
 - **After a PUT, poll the status** (section 5) as after any save: the push follows it.
 - **Accepted:** the node and its worksheet are sent. **Pending:** a node never sent is not sent and not listed in `held`;
   one already in Grasim stays and is still updated, so going back to `pending` removes nothing.
+- **A merged node needs its own acceptance.** It keeps the first member's `nodeUuid`, so it counts as accepted only when
+  that one is (or is already in Grasim); accepting another member does not carry over. Until the merged node is in
+  Grasim, the members already there stay and are listed in `held`, as are their rows.
+- A node that a merge removed from Grasim is recorded as accepted, so that undoing the merge sends it again:
+  `node-statuses` can show `accepted` for a node the person never pressed Accept on.
 - **Rejected: a node in Grasim is deleted there, with everything under it, including rows typed in Grasim.** Warn first.
   No route says which nodes were sent, so warn whenever the drawing is linked (status `linked`). The worksheet here
   stays, and accepting the node again creates it anew in Grasim (without what was typed there).
 - A rejected node is not deleted when Grasim holds a CAPA, an applied action, an updated risk or a reference under it,
-  when we only matched it by its contents (see "What is held back"), or when Grasim refuses: it is listed in `held`.
+  when we only matched it by its contents (see "What is held back"), while rows that moved to another node (a merge
+  undone) could not be sent there yet, or when Grasim refuses: it is listed in `held`.
 - A rejected node cannot be merged (the chat answers `Not merged: …`).
 
 ## What the frontend does
@@ -280,8 +286,11 @@ When in doubt the service changes nothing in Grasim and lists the row in `held`:
 - Deleting a row someone changed in Grasim, or that has a CAPA, an applied action, an updated risk or a reference
   there, or that has rows added by someone under it. A rejected node is held only for the CAPA and the like: changes
   and added rows are deleted with it.
-- A node that left the breakdown (a re-run gave it a new identity) while some node is neither accepted nor already in
-  Grasim. It goes once the new nodes are decided. A node merged into another is not held by this.
+- An accepted node that left the breakdown other than by a merge (a re-run gave it a new identity) is never deleted:
+  someone has to remove it in Grasim. It stays beside the new one.
+- A node without a decision that left the breakdown, while some node is neither accepted nor already in Grasim. It goes
+  once the new nodes are decided.
+- A node merged into another, while Grasim does not have that one as it should (not accepted, or refused).
 - A merge or undo moves rows by creating them again under the other node. Values set in Grasim go along. A row with a
   CAPA, an applied action, an updated risk or a reference is not moved, so it stays where it was.
 - When a row could not be updated, nothing under it is deleted; only the first row left undeleted is listed under it.
