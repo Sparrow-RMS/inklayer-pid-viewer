@@ -383,8 +383,8 @@ def _grasim_sign_in(token):
     # One of our own API keys sent as the session token is refused here: keys are never sent to Grasim.
     if not token or not token.isascii() or api_keys.looks_like_own(token) or access.key_is_valid(token, access.api_keys()):
         raise _unauthorized('invalid or expired session')
-    if user_id := accounts.known(token):
-        return user_id, False
+    if known := accounts.known(token):
+        return known
     try:
         person = accounts.profile(token)
     except SignInNeeded:

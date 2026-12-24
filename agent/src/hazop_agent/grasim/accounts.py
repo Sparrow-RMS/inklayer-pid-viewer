@@ -36,13 +36,15 @@ def _digest(token):
 
 
 def known(token):
-    """The user id Grasim gave for this token a moment ago, else None. Holds the token again if none is held for them."""
+    """(user id, held again) when Grasim vouched for this token a moment ago, else None.
+    Holds the token again if none is held for them: True then, so a push that stopped for want of one restarts."""
     with _people:
         user_id, until = _checked.get(_digest(token), (None, 0))
         if until <= time.monotonic():
             return None
+        again = user_id not in _tokens
         _tokens.setdefault(user_id, token)
-    return user_id
+    return user_id, again
 
 
 def profile(token):

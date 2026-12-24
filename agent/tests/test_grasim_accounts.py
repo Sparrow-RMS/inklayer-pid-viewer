@@ -204,3 +204,11 @@ def test_requests_arriving_together_ask_grasim_once_and_share_the_answer(server,
     assert len(asked) == 1 and got == [{'id': 5} if status == 200 else 500] * 4
     ask()
     assert len(asked) == 2  # nothing is kept once the call has ended
+
+
+def test_a_token_held_again_is_reported_so_a_stopped_push_restarts():
+    accounts.remember('laptop', 'grasim-9')
+    accounts.remember('desktop', 'grasim-9')
+    accounts.forget('desktop')
+    assert accounts.known('laptop') == ('grasim-9', True)
+    assert accounts.known('laptop') == ('grasim-9', False)
