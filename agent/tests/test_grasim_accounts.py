@@ -137,3 +137,29 @@ def test_a_rejected_plain_access_token_is_not_retried(server, monkeypatch):
     with pytest.raises(SignInNeeded):
         call()
     assert server.used == ['Bearer plain'] and server.refreshes == []
+
+
+def test_a_grasim_person_never_uses_the_server_tokens(server, monkeypatch):
+    monkeypatch.setenv('GRASIM_TOKEN', 'plain')
+    with pytest.raises(SignInNeeded), accounts.client_for('grasim-5') as client:
+        client.profile()
+    assert server.used == [] and server.refreshes == []
+
+
+def test_a_token_rejected_part_way_is_replaced_by_a_newer_one_if_held(server, monkeypatch):
+    used = []
+
+    def handle(request):
+        used.append(request.headers['authorization'])
+        if used[-1] == 'Bearer old':
+            accounts.remember('new', 'grasim-5')  # the person's next request arrives meanwhile
+        return httpx.Response(200 if used[-1] == 'Bearer new' else 401, json={})
+    monkeypatch.setattr(accounts, 'Client', partial(Client, transport=httpx.MockTransport(handle)))
+    assert accounts.remember('old', 'grasim-5') and not accounts.remember('old', 'grasim-5')
+    with accounts.client_for('grasim-5') as client:
+        client.profile()
+    assert used == ['Bearer old', 'Bearer new']
+    accounts.remember('stale', 'grasim-5')
+    with pytest.raises(SignInNeeded), accounts.client_for('grasim-5') as client:
+        client.profile()
+    assert used[2:] == ['Bearer stale'] and accounts.known('stale') is None

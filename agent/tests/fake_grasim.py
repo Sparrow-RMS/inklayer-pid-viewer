@@ -25,6 +25,7 @@ class FakeGrasim:
         self.files, self.calls, self.fail, self.last_id = {}, [], {}, 1000
         self.patches = []
         self.revision = {'id': 70, 'name': 'Rev-01', 'status': 'Draft'}
+        self.owned = set()  # Grasim user ids assigned as Owner of Hazop 7
 
     def __enter__(self):
         return self
@@ -82,6 +83,9 @@ class FakeGrasim:
 
     def detail(self, hazop_id):
         return self._do('get', 'detail', lambda: {'id': hazop_id, 'name': 'HAZOP-7', 'currentRevisionDetail': {**self.revision, 'hazopNodes': self._nested('node', 0)}})
+
+    def owners(self, hazop_id):
+        return self._do('get', 'owners', lambda: set(self.owned) if hazop_id == 7 else set())
 
     def parameters(self):
         return [{'id': 1, 'name': 'Flow', 'hazopGuidewords': [{'id': 11, 'name': 'No'}, {'id': 12, 'name': 'More'}]},

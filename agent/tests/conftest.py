@@ -73,6 +73,14 @@ def accounts_db(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_grasim_people():
+    """What grasim/accounts.py keeps in memory about Grasim people never carries over between tests."""
+    from hazop_agent.grasim import accounts
+    for cache in (accounts._checked, accounts._tokens, accounts._owners):
+        cache.clear()
+
+
+@pytest.fixture(autouse=True)
 def admin_user():
     """Every request is signed in as an admin, so tests of the routes don't each log in.
     test_roles.py swaps the role; test_auth.py overrides this fixture to test the real thing."""

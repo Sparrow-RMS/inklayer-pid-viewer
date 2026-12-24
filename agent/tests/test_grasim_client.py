@@ -94,3 +94,14 @@ def test_errors_are_mapped():
     e = error(httpx.Response(500, text='<html>'))
     assert (str(e), e.refused) == ('Grasim answered 500', False)
     assert str(error(httpx.Response(200, text='<html>'))) == 'Grasim sent an answer we could not read.'
+
+
+@pytest.mark.parametrize('paged', [False, True])
+def test_the_owners_of_a_hazop(paged):
+    rows = [{'workflowRole': 'Owner', 'appUser': {'id': 5}}, {'workflowRole': 'Owner', 'appUser': None},
+            {'workflowRole': 'Member', 'appUser': {'id': 6}}]
+    seen = []
+    with client(lambda r: httpx.Response(200, json={'data': rows} if paged else rows), seen) as c:
+        assert c.owners(7) == {5}
+    assert seen[0].url.path == '/api/resources/7/assignments'
+    assert dict(seen[0].url.params) == {'resourceType': 'Hazop', 'Filter': 'workflowRole=Owner'}

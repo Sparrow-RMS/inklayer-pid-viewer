@@ -49,11 +49,11 @@ def _problem(response):
 
 
 class Client:
-    """token: a function returning a valid access token, asked before every call.
+    """token: a function returning a valid access token, asked before every call. timeout: seconds, when the default is too long.
     rejected: told of a token Grasim answered 401 to, when token() can then give another; the call is sent once more."""
-    def __init__(self, token=None, transport=None, rejected=None):
+    def __init__(self, token=None, transport=None, rejected=None, timeout=None):
         self._token, self._rejected = token, rejected
-        self._http = httpx.Client(base_url=base_url(), timeout=httpx.Timeout(30.0, read=120.0), transport=transport)
+        self._http = httpx.Client(base_url=base_url(), timeout=timeout or httpx.Timeout(30.0, read=120.0), transport=transport)
 
     def __enter__(self):
         return self
@@ -108,6 +108,12 @@ class Client:
 
     def profile(self):
         return self._call('GET', '/profile')
+
+    def owners(self, hazop_id):
+        """The Grasim user ids assigned as Owner of this Hazop."""
+        body = self._call('GET', f'/resources/{hazop_id}/assignments', params={'resourceType': 'Hazop', 'Filter': 'workflowRole=Owner'})
+        rows = body.get('data') if isinstance(body, dict) else body
+        return {r['appUser']['id'] for r in rows or [] if r.get('workflowRole') == 'Owner' and r.get('appUser')}
 
     def hazops(self, page, page_size):
         return self._call('GET', '/hazops', params={'Page': page, 'PageSize': page_size})

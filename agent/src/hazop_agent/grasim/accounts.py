@@ -1,10 +1,12 @@
-"""Where a person's Grasim client comes from. A stand-in: sign-in is built separately (docs/handoff-grasim-frontend.md).
+"""Where a person's Grasim client comes from, and what Grasim said about them.
 
-Testing only: every push uses one account, from GRASIM_REFRESH_TOKEN (renewed here) or else GRASIM_TOKEN."""
+A person who signed in with a Grasim token (id grasim-<their Grasim id>) is called with that token only; it is kept in
+memory, never written. Local accounts (testing) use one account, from GRASIM_REFRESH_TOKEN (renewed here) or else GRASIM_TOKEN."""
 import hashlib
 import json
 import os
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 from ..pipeline import jobs
@@ -13,10 +15,83 @@ from .client import Client, SignInNeeded
 _lock = threading.Lock()  # one renewal at a time: a renewal may replace the refresh token
 _access = None  # (which GRASIM_REFRESH_TOKEN, access token, when it ends)
 
+PREFIX = 'grasim-'
+CHECK_SECONDS = 60  # how long Grasim's word on a token, or on an Owner, is taken
+# shortcut: per process, like the run queue; share it if the service runs as several workers
+_checked = {}  # sha256 of a token -> (user id, until)
+_tokens = {}   # user id -> their latest token, for the calls and pushes made as them
+_owners = {}   # (user id, hazop id) -> until
+_people = threading.Lock()  # guards the three above
+
+
+def is_grasim(user_id):
+    return user_id.startswith(PREFIX)
+
+
+def _digest(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def known(token):
+    """The user id Grasim gave for this token a moment ago, else None."""
+    with _people:
+        user_id, until = _checked.get(_digest(token), (None, 0))
+    return user_id if until > time.monotonic() else None
+
+
+def profile(token):
+    """Grasim's /profile for this token: Grasim, not our reading of the token, says who this is."""
+    try:
+        with Client(token=lambda: token, timeout=10) as client:
+            return client.profile()
+    except SignInNeeded:
+        forget(token)
+        raise
+
+
+def remember(token, user_id):
+    """Grasim has just vouched for this token. True when it is not the one held for this person before."""
+    now = time.monotonic()
+    with _people:
+        for key in [k for k, (_, until) in _checked.items() if until <= now]:
+            del _checked[key]
+        for key in [k for k, until in _owners.items() if until <= now]:
+            del _owners[key]
+        _checked[_digest(token)] = user_id, now + CHECK_SECONDS
+        before, _tokens[user_id] = _tokens.get(user_id), token
+    return before != token
+
+
+def forget(token):
+    """At sign-out, and when Grasim rejects the token."""
+    with _people:
+        _checked.pop(_digest(token), None)
+        for user_id in [u for u, held in _tokens.items() if held == token]:
+            del _tokens[user_id]
+
+
+def owns(user_id, hazop_id):
+    """Whether Grasim has this person as an Owner of the Hazop. Only a yes is kept."""
+    with _people:
+        if _owners.get((user_id, hazop_id), 0) > time.monotonic():
+            return True
+    with client_for(user_id) as client:
+        found = int(user_id.removeprefix(PREFIX)) in client.owners(hazop_id)
+    if found:
+        with _people:
+            _owners[user_id, hazop_id] = time.monotonic() + CHECK_SECONDS
+    return found
+
 
 def client_for(user_id):
     """A Client that acts as this person; SignInNeeded when there is no token."""
-    # shortcut: one account from the environment, for testing only; whoever builds sign-in replaces this with the signed-in person's tokens
+    if is_grasim(user_id):  # their own token or none, never the server's
+        def held():
+            if token := _tokens.get(user_id):
+                return token
+            raise SignInNeeded()
+        return Client(token=held, rejected=forget)
+    # shortcut: local accounts share one account from the environment, for testing only
     if os.environ.get('GRASIM_REFRESH_TOKEN'):
         return Client(token=_renewed, rejected=_forget)
     if os.environ.get('GRASIM_TOKEN'):
