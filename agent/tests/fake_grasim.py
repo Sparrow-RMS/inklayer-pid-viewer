@@ -68,6 +68,8 @@ class FakeGrasim:
         self._do('update', kind, change)
 
     def delete(self, ref, kind, parent, item):
+        if item not in self.rows[kind]:  # as Grasim does
+            raise GrasimError('Grasim answered 404', 404)
         assert self.rows[kind][item]['_parent'] == parent
         self._do('delete', kind, lambda: self._remove(kind, item))
 

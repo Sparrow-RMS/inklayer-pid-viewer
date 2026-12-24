@@ -702,3 +702,19 @@ def test_an_accepted_node_that_a_rerun_gave_a_new_identity_is_never_deleted(gras
         (held,) = push(grasim)
         assert (held['id'], 'was accepted' in held['reason']) == (before, True)
         assert grasim.texts('node') == ['Tank 1', 'Tank 2', 'Tank 2']
+
+
+def test_a_merge_of_a_merge_is_followed_to_the_node_that_is_there_now():
+    node = {'nodeUuid': 'c', 'mergedFrom': [{'nodeUuid': 'c'}, {'nodeUuid': 'a'}]}
+    applied = [{'type': 'merge', 'nodeUuids': ['a', 'b']}, {'type': 'merge', 'nodeUuids': ['c', 'a']}]
+    into = sync._merged_into([node], applied)
+    assert (into['a'], into['b'], into['c']) == ('c', 'c', 'c')
+
+
+def test_an_accepted_node_removed_in_grasim_is_no_longer_listed(grasim):
+    push(grasim)
+    publish(_node(1, ['a']), _node(2, ['c', 'd']))  # a new identity for node 2
+    push(grasim)
+    gone = next(i for i, row in grasim.rows['node'].items() if row['description'] == 'Tank 2')
+    del grasim.rows['node'][gone]
+    assert push(grasim) == []

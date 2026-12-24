@@ -402,7 +402,7 @@ def sync(study_id, client):
         statuses = worksheets.node_statuses(study_id)
         rejected = {node_uuid for node_uuid, decided in statuses.items() if decided == 'rejected'}
         # node -> the node it was merged into; of rejected nodes too, whose members go with them
-        merged = {m.get('nodeUuid'): n.get('nodeUuid') for n in nodes for m in n.get('mergedFrom') or []}
+        merged = _merged_into(nodes, edits.current_document(study_id).get('edits') or [])
         nodes = [n for n in nodes if n.get('nodeUuid') not in rejected]
         tree = [d for d in tree if d['nodeUuid'] not in rejected]
         ref, live, items = (study['hazop_id'], study['revision_id']), _index(_revision(client, study).get('hazopNodes')), _Items(conn, study_id)
@@ -523,6 +523,21 @@ def _delete(client, ref, items, item, below, label, hold):
         items.drop(i)
 
 
+def _merged_into(nodes, applied):
+    """member uuid -> the uuid it ended up in. mergedFrom names only direct members, so a merge of a merge is followed through the edits."""
+    into = {m.get('nodeUuid'): n.get('nodeUuid') for n in nodes for m in n.get('mergedFrom') or []}
+    for edit in applied:
+        if edit['type'] == 'merge':
+            for member in (edit.get('nodeUuids') or [])[1:]:
+                into[member] = edit['nodeUuids'][0]
+    for member in into:
+        seen = {member}
+        while into.get(into[member], into[member]) != into[member] and into[member] not in seen:
+            seen.add(into[member])
+            into[member] = into[into[member]]
+    return into
+
+
 def _delete_gone(client, ref, items, live, used, waiting, failed, complete, view, hold, statuses, merged, new_nodes):
     stuck, kept = waiting | failed, set()  # (kind, our_id) not updated, and those left alone under one of them
     for item in sorted((i for i in items.all.values() if i['kind'] in KINDS), key=lambda i: KINDS.index(i['kind'])):  # parents first: their rows go with them
@@ -576,7 +591,7 @@ def _delete_gone(client, ref, items, live, used, waiting, failed, complete, view
             hold(item['kind'], item['our_id'], label, 'the last run did not give every node (a failed page, or a node without identity), so it was not deleted in Grasim')
             continue
         if item['kind'] == 'node' and item['our_id'] not in merged:  # gone by no merge: a new run may have renamed it
-            if statuses.get(item['our_id']) == 'accepted':
+            if statuses.get(item['our_id']) == 'accepted' and item['grasim_id'] in live['node']:
                 hold(item['kind'], item['our_id'], label, 'it was accepted but is no longer in the breakdown, so it was not deleted in Grasim: remove it there if it is not wanted')
                 continue
             if new_nodes:
