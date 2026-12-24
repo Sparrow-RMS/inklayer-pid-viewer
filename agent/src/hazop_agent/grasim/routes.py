@@ -16,7 +16,7 @@ from ..auth import signed_in
 from ..pipeline import jobs
 from . import accounts, sync
 from .assumptions import CLOSED_REVISIONS
-from .client import GrasimError
+from .client import GrasimError, SignInNeeded
 
 
 def _on():
@@ -31,8 +31,11 @@ def _ask(user, call):
     try:
         with accounts.client_for(user['id']) as client:
             return call(client)
-    except GrasimError as err:  # never 401, the viewer would log the person out: until sign-in exists a bad token is a server setting
-        raise HTTPException(err.status if err.status in (403, 404) else 502, str(err)) from None
+    except GrasimError as err:
+        # 401 only when it is the person's own Grasim token: signing in again helps them. A local account's calls use
+        # the server's token, and a 401 would sign that account out of the viewer for nothing.
+        own = isinstance(err, SignInNeeded) and accounts.is_grasim(user['id'])
+        raise HTTPException(401 if own else err.status if err.status in (403, 404) else 502, str(err)) from None
 
 
 def _name(part):

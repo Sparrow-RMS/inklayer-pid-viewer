@@ -34,6 +34,12 @@ every request, so a role change, removal or suspension applies at once.
 The app key must also be one this organisation accepts: the shared one by default, or
 one of its own (api_keys.py).
 
+With Grasim set up (GRASIM_BASE_URL), its frontend may send the person's Grasim access token as
+that Bearer token instead. A token we did not sign is shown to Grasim (GET /profile, asked again
+after a minute), which says who it is: the users row is grasim-<their Grasim id>, admin for a
+Grasim admin and viewer for everyone else, in the organisation mapped to theirs
+(`map-grasim-organisation`). Their accounts are managed in Grasim, not by the routes here.
+
 Accounts live in their own database, accounts.sqlite3 at the top of the data
 directory (ACCOUNTS_DB moves it), apart from the drawings and worksheets, which
 move into a folder per organisation later. Accounts that were kept in
@@ -59,7 +65,9 @@ import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import api_keys, tenancy
+from . import api_keys, grasim, tenancy
+from .grasim import accounts
+from .grasim.client import GrasimError, SignInNeeded
 from .pipeline import jobs
 
 log = logging.getLogger(__name__)
@@ -358,21 +366,71 @@ def _unauthorized(detail='sign in required'):
     return HTTPException(401, detail, headers={'WWW-Authenticate': 'Bearer'})
 
 
+GRASIM_CHECK_FAILED = 'Grasim could not check your sign-in. Try again.'
+
+
+def _grasim_sign_in(token):
+    """-> (user id, whether this token is new) for a Grasim access token, saving the person's users row.
+    Grasim says whose token it is (/profile); it is never just decoded."""
+    if not token or not token.isascii():
+        raise _unauthorized('invalid or expired session')
+    if user_id := accounts.known(token):
+        return user_id, False
+    try:
+        person = accounts.profile(token)
+    except SignInNeeded:
+        raise _unauthorized('invalid or expired session') from None
+    except GrasimError:  # a fixed text: an answer about a token may quote it
+        raise HTTPException(502, GRASIM_CHECK_FAILED) from None
+    person = person if isinstance(person, dict) else {}
+    if type(person.get('id')) is not int:
+        raise HTTPException(502, GRASIM_CHECK_FAILED)
+    if person.get('isActive') is not True:
+        raise HTTPException(403, 'your Grasim account is not active')
+    account = person.get('account') or {}
+    org_id = (account.get('organization') or {}).get('id')
+    user_id = f"{accounts.PREFIX}{person['id']}"
+    with closing(_connect()) as conn, conn:
+        conn.execute('BEGIN IMMEDIATE')
+        mapped = conn.execute('SELECT value FROM meta WHERE key = ?', (f'grasim_org:{org_id}',)).fetchone()
+        if mapped is None:
+            raise HTTPException(403, f'your Grasim organisation (id {org_id}) is not set up here; ask Sparrow support')
+        email = _email(str(person.get('email') or user_id))
+        if conn.execute('SELECT 1 FROM users WHERE email = ? AND id != ?', (email, user_id)).fetchone():
+            email = f'{user_id}:{email}'  # another account has it: that one is left as it is
+        name = ' '.join(filter(None, (account.get('firstName'), account.get('lastName'))))
+        role = 'admin' if person.get('isAdmin') is True else 'viewer'
+        # 'grasim' is no password hash, so no password ever signs in to this row.
+        conn.execute("INSERT INTO users (id, tenant_id, email, name, role, password_hash, created_at) VALUES (?,?,?,?,?,'grasim',?) "
+                     'ON CONFLICT (id) DO UPDATE SET tenant_id = excluded.tenant_id, email = excluded.email, name = excluded.name, '
+                     'role = excluded.role, password_hash = excluded.password_hash',
+                     (user_id, mapped['value'], email, name, role, _now()))
+    return user_id, accounts.remember(token, user_id)
+
+
 def current_user(request: Request):
     """The signed-in user (a dict with tenant_id), or 401. Tests replace this with app.dependency_overrides.
     Routes depend on signed_in (below), which also sets the organisation for the request."""
     header = request.headers.get('authorization', '')
     if header[:7].lower() != 'bearer ':
         raise _unauthorized()
+    token = header[7:].strip()
+    claims, fresh = None, False
     try:
         # An operator's token (operators.py) carries aud='operator', which this refuses (no audience is expected here).
-        claims = jwt.decode(header[7:].strip(), _secret(), algorithms=['HS256'], options={'require': ['exp', 'sub', 'tid']})
-    except jwt.PyJWTError:
+        claims = jwt.decode(token, _secret(), algorithms=['HS256'], options={'require': ['exp', 'sub', 'tid']})
+        user_id = claims['sub']
+    except (jwt.DecodeError, jwt.InvalidAlgorithmError):  # not signed by us: Grasim's, when Grasim is set up
+        if not grasim.enabled():
+            raise _unauthorized('invalid or expired session') from None
+        user_id, fresh = _grasim_sign_in(token)
+    except jwt.PyJWTError:  # signed by us but expired, or an operator's: never sent to Grasim
         raise _unauthorized('invalid or expired session') from None
     with closing(_connect()) as conn:
-        row = conn.execute(_USER_WITH_TENANT + 'WHERE u.id = ?', (claims['sub'],)).fetchone()
-        revoked = session_revoked(conn, claims['sub'], claims)
-    if row is None or row['tenant_id'] != claims['tid'] or revoked:
+        row = conn.execute(_USER_WITH_TENANT + 'WHERE u.id = ?', (user_id,)).fetchone()
+        revoked = claims is not None and session_revoked(conn, user_id, claims)
+    # A Grasim person signs in with Grasim's token only, so a token of ours with their id is refused.
+    if row is None or (claims and (row['tenant_id'] != claims['tid'] or revoked or accounts.is_grasim(user_id))):
         raise _unauthorized('invalid or expired session')
     if not _tenant_open(row['tenant_status'], row['tenant_contract_end']):
         # 401, not 403: the session is over, so the viewer drops it and shows sign-in, which explains why.
@@ -384,6 +442,9 @@ def current_user(request: Request):
     user = dict(row)
     del user['password_hash']
     del user['tenant_shared_key']
+    if fresh:
+        from .grasim import sync  # it imports this module
+        sync.resume(user['tenant_id'], user['id'])
     return user
 
 
@@ -411,6 +472,13 @@ def writes_need(*roles):
             raise HTTPException(403, f"your role ({user['role']}) can't do this")
         return user
     return check
+
+
+def local_admin(admin=Depends(require('admin'))):
+    """An admin with one of our own accounts: Grasim's people are invited, changed and removed in Grasim."""
+    if accounts.is_grasim(admin['id']):
+        raise HTTPException(403, 'accounts are managed in Grasim')
+    return admin
 
 
 def people(ids, tenant_id):
@@ -489,6 +557,9 @@ def password_matches(password, row):
 
 @router.post('/auth/logout', status_code=204)
 def logout(request: Request, user=Depends(current_user)):
+    if accounts.is_grasim(user['id']):  # the token is Grasim's to end; we only stop holding it
+        accounts.forget(request.headers['authorization'][7:].strip())
+        return
     revoke_sessions(user['id'], presented_iat(request))
 
 
@@ -580,7 +651,7 @@ def signup(body: SignupIn):
 
 
 @router.post('/invitations', status_code=201)
-def create_invitation(body: InviteIn, admin=Depends(require('admin'))):
+def create_invitation(body: InviteIn, admin=Depends(local_admin)):
     email = _email(body.email)
     with closing(_connect()) as conn, conn:
         conn.execute('BEGIN IMMEDIATE')
@@ -602,7 +673,7 @@ def list_invitations(admin=Depends(require('admin'))):
 
 
 @router.delete('/invitations/{invite_id}', status_code=204)
-def revoke_invitation(invite_id: str, admin=Depends(require('admin'))):
+def revoke_invitation(invite_id: str, admin=Depends(local_admin)):
     with closing(_connect()) as conn, conn:
         revoked = conn.execute('UPDATE invitations SET revoked_at = ? WHERE id = ? AND tenant_id = ? AND used_at IS NULL AND revoked_at IS NULL',
                                (_now(), invite_id, admin['tenant_id']))
@@ -628,7 +699,7 @@ def _refused_or_missing(conn, user_id, tenant_id):
 
 
 @router.patch('/users/{user_id}')
-def update_user(user_id: str, patch: UserPatch, admin=Depends(require('admin'))):
+def update_user(user_id: str, patch: UserPatch, admin=Depends(local_admin)):
     tid = admin['tenant_id']
     with closing(_connect()) as conn:
         with conn:
@@ -644,7 +715,7 @@ def update_user(user_id: str, patch: UserPatch, admin=Depends(require('admin')))
 
 
 @router.delete('/users/{user_id}', status_code=204)
-def delete_user(user_id: str, admin=Depends(require('admin'))):
+def delete_user(user_id: str, admin=Depends(local_admin)):
     tid = admin['tenant_id']
     with closing(_connect()) as conn:
         with conn:
@@ -669,6 +740,13 @@ def _tenant_by_name(conn, name):
     if row is None:
         raise ValueError(f'no organisation named {name!r}; `hazop-agent list-tenants` shows them')
     return row
+
+
+def map_grasim_organisation(org_id, tenant_name):
+    """People of this Grasim organisation sign in to this one of ours (meta key grasim_org:<id>)."""
+    with closing(_connect()) as conn, conn:
+        conn.execute('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)',
+                     (f'grasim_org:{org_id}', _tenant_by_name(conn, tenant_name)['id']))
 
 
 def create_operator(email, password):

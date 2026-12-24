@@ -20,6 +20,7 @@ Platform operators (Sparrow's sales and ops) manage organisations; passwords are
     uv run hazop-agent add-admin --tenant "Acme" --email b@acme.example  # another admin (or reset an admin's password)
     uv run hazop-agent set-tenant-status --tenant "Acme" --status suspended|active
     uv run hazop-agent list-tenants
+    uv run hazop-agent map-grasim-organisation --org-id 1 --tenant "Grasim"   # where that Grasim organisation's people sign in
 
 Artifacts live in data/jobs/tenants/<organisation id>/<jobId>/ at the repo root
 (PIPELINE_JOBS_DIR moves data/jobs).
@@ -87,8 +88,16 @@ def _list_tenants(args):
     return 0
 
 
+def _map_grasim_organisation(args):
+    from .auth import map_grasim_organisation
+    map_grasim_organisation(args.org_id, args.tenant)
+    print(f'Grasim organisation {args.org_id} signs in to {args.tenant!r}.')
+    return 0
+
+
 _ACCOUNT_COMMANDS = {'create-operator': _create_operator, 'create-tenant': _create_tenant, 'add-admin': _add_admin,
-                     'set-tenant-status': _set_tenant_status, 'list-tenants': _list_tenants}
+                     'set-tenant-status': _set_tenant_status, 'list-tenants': _list_tenants,
+                     'map-grasim-organisation': _map_grasim_organisation}
 
 
 def _load_env():
@@ -309,6 +318,9 @@ def main(argv=None):
     status.add_argument('--tenant', required=True, help="the organisation's name")
     status.add_argument('--status', required=True, choices=['active', 'suspended'])
     sub.add_parser('list-tenants', help='list organisations')
+    mapping = sub.add_parser('map-grasim-organisation', help="say which organisation a Grasim organisation's people sign in to")
+    mapping.add_argument('--org-id', required=True, type=int, help="the organisation's id in Grasim")
+    mapping.add_argument('--tenant', required=True, help="the organisation's name here")
     serve = sub.add_parser('serve', parents=[provider], help='serve the graph over HTTP for the viewer')
     # No defaults here: .env isn't loaded yet when the parser is built. Resolved below.
     serve.add_argument('--host', help='address to listen on (default: AGENT_HOST, else 127.0.0.1)')

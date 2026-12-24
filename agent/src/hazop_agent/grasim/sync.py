@@ -77,12 +77,15 @@ def start(study_id):
 
 
 def resume(tenant_id, user_id):
-    """At sign-in: the pushes of this person that did not finish."""
-    with tenancy.acting_for(tenant_id, user_id):
-        with closing(_connect()) as conn:
-            waiting = [r[0] for r in conn.execute('SELECT study_id FROM grasim_studies WHERE pushed_by = ? AND last_error IS NOT NULL', (user_id,))]
-        for study_id in waiting:
-            start(study_id)
+    """At sign-in: the pushes of this person that did not finish. Never fails the sign-in."""
+    try:
+        with tenancy.acting_for(tenant_id, user_id):
+            with closing(_connect()) as conn:
+                waiting = [r[0] for r in conn.execute('SELECT study_id FROM grasim_studies WHERE pushed_by = ? AND last_error IS NOT NULL', (user_id,))]
+            for study_id in waiting:
+                start(study_id)
+    except Exception:
+        log.exception('grasim: could not resume the pushes of %s', user_id)
 
 
 def _run(key, user_id):
