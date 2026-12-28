@@ -36,8 +36,11 @@ documents and readiness checklist) in study_package.py; both under /agent/hazop/
 The 3D plant view (Claude draws the P&ID as a Three.js page) is in plant3d.py,
 under /agent/plant3d. The 3D nodes view (the pipeline's own entities and
 pipes in 3D, so nodes map onto it) is in plant_scene.py, under /agent/plant-scene.
-Bots and MCP servers (bots/) are parked for the multi-tenant rollout: their routes are not
-mounted, because their store and secret key are shared by every organisation.
+Bots and MCP servers (bots/routes.py) are under /agent/bots and /agent/mcp-servers; their store and
+secret key are per organisation (worksheets.db_path, jobs_root).
+The review loop (review/api.py, /agent/jobs/{job}/review) and the extraction harness
+(harness_runner.py, /agent/harness) are mounted below; POST /agent/jobs/match says which
+saved jobs an opened PDF belongs to.
 
 Threads: a drawing's job id is its thread id. A pipeline run and the chat
 assistant (chat.py) run under the same thread, so they share one
@@ -52,7 +55,9 @@ conversation, and one thread in LangSmith:
 
 The run result's document has the reviewer's saved edits applied (pipeline/edits.py).
 """
+import asyncio
 import json
+import logging
 import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -64,18 +69,23 @@ from . import access, run_queue, storage, tenancy, tracing, usage
 from . import chat as chat_agent
 from .auth import require, signed_in, writes_need
 from .auth import router as auth_router
+from .bots.routes import router as bots_router
 from .comments import router as comments_router
+from .errors import OTHER, public_error
 from .graph.builder import graph
+from .harness_runner import router as harness_router
+from .library import router as library_router
+from .locks import RUN_LOCK
 from .pipeline import edits, jobs, llm
 from .plant3d import router as plant3d_router
-from .library import router as library_router
 from .operators import router as operators_router
 from .plant_scene import router as plant_scene_router
+from .review.api import router as review_router
 from .streaming import STREAM_HEADERS, with_heartbeat
 from .study_package import router as study_package_router
 from .worksheets import router as worksheets_router
 
-
+log = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -116,14 +126,17 @@ app.include_router(auth_router)
 app.include_router(operators_router)
 app.include_router(worksheets_router, dependencies=[Depends(writes_need('admin', 'member'))])
 app.include_router(comments_router, dependencies=[Depends(writes_need('admin', 'member'))])
-for _router in (study_package_router, plant3d_router, plant_scene_router, library_router):
+# One run at a time (locks.RUN_LOCK): the harness is admin-only. The review's routes name their own roles (mixed).
+app.include_router(harness_router, dependencies=[Depends(writes_need('admin'))])
+app.include_router(review_router)
+for _router in (study_package_router, plant3d_router, plant_scene_router, library_router, bots_router):
     app.include_router(_router, dependencies=[Depends(writes_need('admin'))])
 
 
 @app.get('/agent/health')
 async def health():
     return {'ok': True, 'hasApiKey': llm.has_api_key(), 'provider': llm.provider(), 'model': llm.model_name(),
-            'busy': run_queue.running_count() > 0}
+            'busy': run_queue.running_count() > 0 or RUN_LOCK.locked()}
 
 
 # The raw PDF is the body; described here because FastAPI can't infer it from Request.
@@ -170,6 +183,15 @@ async def cancel_run(run_id: str, user=Depends(require('admin'))):
         raise HTTPException(404, 'no queued run with this id; a run that has started runs to its end')
 
 
+@app.post('/agent/jobs/match', dependencies=[Depends(signed_in)])
+async def match_jobs(request: Request, fileName: str = Query('document.pdf')):
+    """Which saved jobs an opened PDF belongs to (see jobs.match_pdf). Body: the raw PDF."""
+    data = await request.body()
+    if not data.startswith(b'%PDF'):
+        raise HTTPException(400, 'request body must be a PDF')
+    return await asyncio.to_thread(jobs.match_pdf, Path(fileName).name or 'document.pdf', data)
+
+
 def _line(event):
     return json.dumps(event) + '\n'
 
@@ -206,9 +228,15 @@ async def pipeline_events(pdf_path, max_nodes):
     yield {'type': 'run', 'jobId': thread_id, 'cached': jobs.has_artifact(thread_id, run_queue.artifact_for(max_nodes))}
 
     final = {}
+    failed_steps, last_error = set(), None
     try:
         async for mode, chunk in graph.astream(payload, config=config, stream_mode=['custom', 'updates', 'values']):
             if mode == 'custom':
+                if chunk.get('phase', '').endswith('failed'):  # one line per step, not one per tile
+                    last_error = chunk.get('error') or last_error
+                    if chunk.get('step') in failed_steps:
+                        continue
+                    failed_steps.add(chunk.get('step'))
                 message = describe_progress(chunk)
                 if message:
                     yield {'type': 'progress', 'message': message}
@@ -219,11 +247,13 @@ async def pipeline_events(pdf_path, max_nodes):
             else:
                 final = chunk
     except Exception as err:  # noqa: BLE001 — reported to the viewer instead of a dropped stream
-        yield {'type': 'error', 'message': f'{type(err).__name__}: {err}'}
+        yield {'type': 'error', 'message': public_error(err, 'pipeline run')}
         return
 
     if final.get('failure'):
-        yield {'type': 'error', 'message': final['failure'], 'issues': final.get('issues', [])}
+        # What failed went to the log (public_error, above, for the model calls); the customer gets the cause if a model call had one.
+        log.warning('pipeline run stopped: %s', final['failure'])
+        yield {'type': 'error', 'message': last_error or OTHER}
         return
     document = final.get('consolidated') if max_nodes else None
     base = 'step3-consolidated' if document is not None else 'step3'
@@ -233,7 +263,7 @@ async def pipeline_events(pdf_path, max_nodes):
     if job_id:
         # The reviewer's merges and renames, kept across runs.
         edits.set_view_base(job_id, base)
-        document, stale = edits.apply_edits(document, edits.load_edits(job_id, base))
+        document, stale = edits.apply_saved_edits(job_id, base, jobs.read_effective(job_id, base))
         issues += [{'step': 'edits', 'problem': f"your {e['type']} of {', '.join(e['labels'])} no longer fits the nodes and was not applied"}
                    for e in stale]
     yield {
@@ -267,7 +297,7 @@ async def chat(body: dict):
             async for event in chat_agent.chat(thread_id, message, display):
                 yield _line(event)
         except Exception as err:  # noqa: BLE001 — reported to the viewer instead of a dropped stream
-            yield _line({'type': 'error', 'message': f'{type(err).__name__}: {err}'})
+            yield _line({'type': 'error', 'message': public_error(err, 'chat')})
 
     return StreamingResponse(with_heartbeat(stream()), media_type='application/x-ndjson', headers=STREAM_HEADERS)
 

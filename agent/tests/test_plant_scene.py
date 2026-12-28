@@ -1,12 +1,16 @@
 """The 3D nodes scene: the pipeline's entities and pipes, with Claude's forms."""
+import logging
+
 import pytest
 from fastapi.testclient import TestClient
 
 from hazop_agent import plant_scene
+from hazop_agent.errors import AUTH
 from hazop_agent.pipeline import jobs, llm
 from hazop_agent.server import app
 
 from .conftest import FIXTURE_PDF
+from .test_public_errors import assert_logged, provider_down
 
 client = TestClient(app)
 JOB = 'job-1'
@@ -79,13 +83,15 @@ def test_claude_sizes_the_equipment_and_sets_the_scale(job, monkeypatch):
     assert stale['formsStale'] is True and stale['pages'][0]['items'][0]['sizedBy'] == 'type'
 
 
-def test_a_claude_failure_is_reported_and_nothing_is_cached(job, monkeypatch):
+def test_a_claude_failure_is_reported_as_public_text_and_nothing_is_cached(job, monkeypatch, caplog):
     async def fail(**kwargs):
-        raise RuntimeError('overloaded')
+        raise provider_down()
     monkeypatch.setattr(llm, 'anthropic_structured_call', fail)
 
-    response = client.post(f'/agent/plant-scene/{JOB}')
-    assert response.status_code == 502 and 'overloaded' in response.json()['detail']
+    with caplog.at_level(logging.WARNING):
+        response = client.post(f'/agent/plant-scene/{JOB}')
+    assert response.status_code == 502 and response.json() == {'detail': AUTH}
+    assert_logged(caplog)
     assert not jobs.has_artifact(JOB, plant_scene.FORMS)
 
 

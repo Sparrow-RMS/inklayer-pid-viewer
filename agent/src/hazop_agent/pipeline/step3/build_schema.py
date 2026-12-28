@@ -115,7 +115,7 @@ NODE_BUILD_SCHEMA = {
                             'additionalProperties': False,
                         },
                     },
-                    'unverified': {**_STRS, 'description': 'Every value in this node marked UNVERIFIED, with what it is.'},
+                    'unverified': {**_STRS, 'description': 'Each missing value that passes the three tests, with the test it affects (credibility / safeguard / severity). Other gaps go in notes. A gap shared by typical items is listed once, on the first node, with "(also N2, N3)".'},
                 },
                 'required': ['localId', 'name', 'processIds', 'entityIds', 'boundaryFrom', 'boundaryTo', 'equipmentTags',
                              'designIntent', 'designConditions', 'controlLoops', 'interlockRefs', 'reliefDevices', 'parameters',

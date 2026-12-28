@@ -3,7 +3,10 @@
 // port is checked against in test_parity_js.py. No model calls.
 //   node js_reference.mjs <serverSrcPipelineDir> <jobDir> <step1|step2|step3|consolidate> [targetMaxNodes]
 import { readFileSync } from 'node:fs'
-const [base, jobDir, step, target] = process.argv.slice(2)
+import { pathToFileURL } from 'node:url'
+const [rawBase, jobDir, step, target] = process.argv.slice(2)
+// Windows paths must be file:// URLs for import().
+const base = pathToFileURL(rawBase).href
 const read = (n) => JSON.parse(readFileSync(`${jobDir}/${n}.json`, 'utf8'))
 let out
 if (step === 'step1') {

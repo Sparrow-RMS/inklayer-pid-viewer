@@ -65,6 +65,7 @@ def test_the_run_endpoint_keeps_a_quiet_step_alive(jobs_dir, monkeypatch):
     from fastapi.testclient import TestClient
 
     from hazop_agent import server
+    from hazop_agent.pipeline import jobs
 
     from .conftest import FIXTURE_PDF
 
@@ -72,6 +73,7 @@ def test_the_run_endpoint_keeps_a_quiet_step_alive(jobs_dir, monkeypatch):
         async def astream(self, payload, config, stream_mode):
             yield 'updates', {'step1': {'step_status': {'step1': 'computed'}}}
             await asyncio.sleep(0.5)  # step 3's model call, with nothing to report
+            jobs.write_artifact('j', 'step3', {'pages': []})  # the graph saves it; the result reads the saved nodes back
             yield 'values', {'job_id': 'j', 'file_name': 'pid-sample.pdf', 'step3': {'pages': []}, 'issues': []}
 
     monkeypatch.setattr(server, 'graph', QuietGraph())

@@ -38,7 +38,12 @@ export async function login(email: string, password: string): Promise<AuthUser> 
   return user
 }
 
-export const logout = clearToken
+/** Ends the session on the agent too (so a copied token stops working) and forgets it here. The request
+ * takes the token before clearToken() runs and isn't waited for, so offline or slow, sign-out still works. */
+export const logout = () => {
+  request<void>('/auth/logout', { method: 'POST' }).catch(() => {})
+  clearToken()
+}
 
 /** The signed-in user as the agent sees them now (a role change applies at once), stored in place of the old copy. */
 export async function refreshUser(): Promise<AuthUser> {

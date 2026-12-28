@@ -11,7 +11,11 @@ import {
   type StudyPackage as Package,
 } from '../lib/studyApi'
 import { openAgentFile } from '../lib/agentClient'
+import { agentFailure } from '../lib/agentFailure'
 import { DENIED, useRole } from '../lib/role'
+import Spinner from '../design/Spinner'
+import { backdropClose } from '../lib/backdropClose'
+import { tip } from '../design/tooltipCopy'
 import './StudyPackage.css'
 
 export interface StudyPackageProps {
@@ -65,7 +69,7 @@ function ChecklistRow({
       <div className="pkg-item-head">
         <span className={`pkg-status pkg-status-${item.status}`}>{STATUS_LABEL[item.status]}</span>
         <span className="pkg-item-name">{item.name}</span>
-        <button className="pkg-attach" onClick={() => input.current?.click()} disabled={locked} title={lockTitle}>
+        <button className="pkg-attach" onClick={() => input.current?.click()} disabled={locked} data-tip={lockTitle}>
           Attach…
         </button>
         <input
@@ -99,14 +103,14 @@ function ChecklistRow({
               <span className="pkg-muted">
                 {formatSize(d.size)} · {new Date(d.uploadedAt).toLocaleDateString()}
               </span>
-              <select aria-label={`Document type of ${d.fileName}`} value={d.docType} onChange={(e) => onRetype(d.id, e.target.value)} disabled={locked} title={lockTitle}>
+              <select aria-label={`Document type of ${d.fileName}`} value={d.docType} onChange={(e) => onRetype(d.id, e.target.value)} disabled={locked} data-tip={lockTitle}>
                 {pkg.documentTypes.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.name}
                   </option>
                 ))}
               </select>
-              <button onClick={() => onDelete(d.id, d.fileName)} disabled={locked} title={lockTitle} aria-label={`Remove ${d.fileName}`}>
+              <button onClick={() => onDelete(d.id, d.fileName)} disabled={locked} data-tip={lockTitle ?? tip('pkg.remove')} aria-label={`Remove ${d.fileName}`}>
                 Remove
               </button>
             </li>
@@ -138,7 +142,7 @@ export default function StudyPackage({ studyId, fileName, rightOffset, onClose, 
         onChanged(fresh)
         setError(null)
       })
-      .catch((err: Error) => !cancelled && setError(`${err.message}. Is the agent server running (\`uv run hazop-agent serve\` in agent/)?`))
+      .catch((err: Error) => !cancelled && setError(agentFailure(err)))
     return () => {
       cancelled = true
     }
@@ -172,7 +176,7 @@ export default function StudyPackage({ studyId, fileName, rightOffset, onClose, 
   const checklist = pkg?.checklist
 
   return (
-    <div className="pkg-backdrop" style={{ right: rightOffset }} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="pkg-backdrop" style={{ right: rightOffset }} {...backdropClose(onClose)}>
       <div className="pkg" role="dialog" aria-modal="true" aria-label="Study package">
         <header className="pkg-header">
           <div className="pkg-title">
@@ -181,7 +185,7 @@ export default function StudyPackage({ studyId, fileName, rightOffset, onClose, 
               {fileName} · study {studyId ?? '…'}
             </span>
           </div>
-          <button className="pkg-close" onClick={onClose} aria-label="Close study package" title="Close (Esc)">
+          <button className="pkg-close" onClick={onClose} aria-label="Close study package" data-tip={tip('dialog.close')}>
             ×
           </button>
         </header>
@@ -205,6 +209,7 @@ export default function StudyPackage({ studyId, fileName, rightOffset, onClose, 
 
         <div className="pkg-body">
           {!pkg && !error && <p className="pkg-muted">Loading…</p>}
+          {busy && <Spinner label="Saving…" />}
           {pkg && checklist && (
             <ul className="pkg-list">
               {checklist.items.map((item) => (

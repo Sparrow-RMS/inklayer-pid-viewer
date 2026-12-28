@@ -21,6 +21,9 @@ import {
   type Turn,
 } from '../lib/botsApi'
 import { DENIED, useRole } from '../lib/role'
+import Spinner from '../design/Spinner'
+import { backdropClose } from '../lib/backdropClose'
+import { tip } from '../design/tooltipCopy'
 import './BotsPanel.css'
 
 export interface BotsPanelProps {
@@ -125,7 +128,7 @@ function McpGrants(props: {
                 {names.map((name) => {
                   const description = Array.isArray(offered) ? offered.find((t) => t.name === name)?.description : undefined
                   return (
-                    <label key={name} title={description}>
+                    <label key={name} data-tip={description ? `${name}||${description}` : undefined}>
                       <input type="checkbox" checked={allowed.includes(name)} onChange={(e) => set(server.id, toggle(allowed, name, e.target.checked))} />
                       {name}
                     </label>
@@ -347,7 +350,7 @@ function BotEditor(props: {
             <em>{group}</em>
             <div className="bots-checks">
               {list.map((t) => (
-                <label key={t.name} title={t.description} className={t.writes ? 'bots-writes' : undefined}>
+                <label key={t.name} data-tip={t.description ? `${t.name}||${t.description}` : undefined} className={t.writes ? 'bots-writes' : undefined}>
                   <input type="checkbox" checked={fields.tools.includes(t.name)} onChange={(e) => set('tools', toggle(fields.tools, t.name, e.target.checked))} />
                   {t.name}
                   {t.writes && <span className="bots-badge">changes the study</span>}
@@ -372,6 +375,7 @@ function BotEditor(props: {
         <button className="bots-primary" onClick={() => void save()} disabled={busy || !fields.name.trim()}>
           {bot ? 'Save changes' : 'Create Bot'}
         </button>
+        {busy && <Spinner label="Saving…" />}
         {bot && (
           <button className="bots-danger" onClick={() => void remove()} disabled={busy}>
             Delete
@@ -462,6 +466,7 @@ function ServerEditor(props: {
         <button className="bots-primary" onClick={() => void save()} disabled={busy || !fields.name.trim() || !fields.url.trim()}>
           {server ? 'Save and test' : 'Add and test'}
         </button>
+        {busy && <Spinner label="Saving and testing…" />}
         {server && (
           <button onClick={() => props.onTest(server.id)} disabled={busy}>
             Test connection
@@ -554,14 +559,14 @@ export default function BotsPanel({ studyId, rightOffset, onClose, onNodesChange
   }, [editorKey])
 
   return (
-    <div className="bots-backdrop" style={{ right: rightOffset }} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="bots-backdrop" style={{ right: rightOffset }} {...backdropClose(onClose)}>
       <div className="bots" role="dialog" aria-modal="true" aria-label="Bots">
         <header className="bots-header">
           <div className="bots-title">
             <h2>Bots</h2>
             <span className="bots-muted">The members of your HAZOP team, and what each one may use.</span>
           </div>
-          <button className="bots-close" onClick={onClose} aria-label="Close Bots" title="Close (Esc)">
+          <button className="bots-close" onClick={onClose} aria-label="Close Bots" data-tip={tip('dialog.close')}>
             ×
           </button>
         </header>
@@ -570,7 +575,7 @@ export default function BotsPanel({ studyId, rightOffset, onClose, onNodesChange
           <nav className="bots-nav">
             <div className="bots-nav-head">
               <h4>Bots</h4>
-              <button onClick={() => setSelected({ kind: 'bot', id: null })} disabled={!isAdmin} title={lockTitle}>+ New</button>
+              <button onClick={() => setSelected({ kind: 'bot', id: null })} disabled={!isAdmin} data-tip={lockTitle}>+ New</button>
             </div>
             <ul>
               {bots.map((b) => (
@@ -590,7 +595,7 @@ export default function BotsPanel({ studyId, rightOffset, onClose, onNodesChange
             </ul>
             <div className="bots-nav-head">
               <h4>MCP servers</h4>
-              <button onClick={() => setSelected({ kind: 'server', id: null })} disabled={!isAdmin} title={lockTitle}>+ Add</button>
+              <button onClick={() => setSelected({ kind: 'server', id: null })} disabled={!isAdmin} data-tip={lockTitle}>+ Add</button>
             </div>
             <ul>
               {servers.map((s) => (
@@ -608,8 +613,9 @@ export default function BotsPanel({ studyId, rightOffset, onClose, onNodesChange
             </ul>
           </nav>
           <div className="bots-body" ref={body}>
+            {!loaded && !error && <Spinner label="Loading…" />}
             {/* Every write, Try and tool load is inside: one disabled fieldset covers them all for non-admins. */}
-            <fieldset className="bots-lock" disabled={!isAdmin} title={lockTitle}>
+            <fieldset className="bots-lock" disabled={!isAdmin} data-tip={lockTitle}>
             {selected?.kind === 'bot' && loaded && (
               <BotEditor
                 key={editorKey}

@@ -1,12 +1,19 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
 import { Navigate, Outlet, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import PidViewer from './App'
 import OperatorConsole from './Operator'
 import InviteForm from './components/InviteForm'
+import Popover from './components/Popover'
 import Symbol from './components/Symbol'
+import SparrowLockup, { AboutDialog } from './components/SparrowLockup'
+import Spinner from './design/Spinner'
+import { HelpModePill, HelpModeToggle } from './design/Tooltip'
+import { tip } from './design/tooltipCopy'
 import { checkInvitation, listUsers, login, logout, refreshUser, removeUser, setUserRole, signup, storedSession, type AuthUser, type Role } from './lib/authApi'
 import { FORBIDDEN_EVENT } from './lib/agentClient'
 import { RoleContext, useRole } from './lib/role'
+import { backdropClose } from './lib/backdropClose'
+import { SHELL_V6 } from './lib/features'
 import './Portal.css'
 
 type Section = 'Team' | 'Application'
@@ -19,11 +26,8 @@ function initialsForName(name: string) {
   return name.split(/\s+/).filter(Boolean).map((part) => part[0]).join('').slice(0, 2).toUpperCase()
 }
 
-function Brand({ compact = false }: { compact?: boolean }) {
-  return <div className={`brand${compact ? ' brand-compact' : ''}`}>
-    <span className="brand-mark"><Symbol>account_tree</Symbol></span>
-    <span className="brand-copy"><strong>Inklayer</strong><small>P&amp;ID VIEWER V4.2</small></span>
-  </div>
+function Brand() {
+  return <SparrowLockup module="P&ID Viewer" />
 }
 
 /** The showcase panel on the left, with a page's own form on the right. */
@@ -40,7 +44,7 @@ function AuthShell({ children }: { children: ReactNode }) {
       <div className="login-showcase-copy">
         <p className="showcase-kicker">Process safety · HAZOP</p>
         <h2>HAZOP studies,<br /><span>drafted in hours.</span></h2>
-        <p>Drop in a P&amp;ID. Inklayer divides it into nodes, drafts every worksheet, turns the drawing into a 3D model of your shop floor and keeps your team reviewing in one place.</p>
+        <p>Drop in a P&amp;ID. Sparrow divides it into nodes, drafts every worksheet, turns the drawing into a 3D model of your shop floor and keeps your team reviewing in one place.</p>
       </div>
 
       <figure aria-hidden="true" className="showcase-preview">
@@ -120,7 +124,7 @@ function LoginScreen({ onSignIn }: { onSignIn: (user: AuthUser) => void }) {
       <label htmlFor="password">Password</label>
       <PasswordField id="password" onChange={setPassword} value={password} />
       {error && <p className="auth-error" role="alert">{error}</p>}
-      <button className="sign-in-button" disabled={busy} type="submit">Sign in <Symbol>arrow_forward</Symbol></button>
+      <button className="sign-in-button" disabled={busy} type="submit">{busy ? 'Signing in…' : <>Sign in <Symbol>arrow_forward</Symbol></>}</button>
     </form>
   </AuthShell>
 }
@@ -160,6 +164,7 @@ function SignupScreen() {
       <h1>Create your account</h1>
       <p>{invite === 'invalid' ? 'This invite link is not valid.' : 'You were invited to this workspace.'}</p>
     </header>
+    {invite === null && <Spinner label="Checking your invite…" size="md" />}
     {invite === 'invalid' && <p className="auth-error" role="alert">This invite link is invalid, expired or already used. Ask your admin for a new invite.</p>}
     {invite && invite !== 'invalid' && <form className="sign-in-form" onSubmit={submit}>
       <label htmlFor="signup-email">Email</label>
@@ -171,7 +176,7 @@ function SignupScreen() {
       <PasswordField id="signup-password" minLength={10} name="new-password" onChange={setPassword} placeholder="At least 10 characters" value={password} />
       <small className="field-hint">Use at least 10 characters. No other rules.</small>
       {error && <p className="auth-error" role="alert">{error}</p>}
-      <button className="sign-in-button" disabled={busy} type="submit">Create account <Symbol>arrow_forward</Symbol></button>
+      <button className="sign-in-button" disabled={busy} type="submit">{busy ? 'Creating your account…' : <>Create account <Symbol>arrow_forward</Symbol></>}</button>
     </form>}
   </AuthShell>
 }
@@ -195,7 +200,7 @@ function Avatar({ name, className = '' }: { name: string; className?: string }) 
 }
 
 function InviteDialog({ onClose }: { onClose: () => void }) {
-  return <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+  return <div className="dialog-backdrop" {...backdropClose(onClose)}>
     <section aria-labelledby="add-member-title" aria-modal="true" className="member-dialog" role="dialog">
       <header className="dialog-header">
         <span className="dialog-icon"><Symbol>person_add</Symbol></span>
@@ -214,6 +219,7 @@ function Dashboard({ user, onSignOut }: { user: AuthUser; onSignOut: () => void 
   const section: Section = location.pathname === '/viewer' ? 'Application' : 'Team'
   const [applicationOpened, setApplicationOpened] = useState(() => location.pathname === '/viewer')
   const [members, setMembers] = useState<TeamUser[]>([])
+  const [membersLoaded, setMembersLoaded] = useState(false)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [openMenu, setOpenMenu] = useState<string | null>(null)
   const [query, setQuery] = useState('')
@@ -221,12 +227,13 @@ function Dashboard({ user, onSignOut }: { user: AuthUser; onSignOut: () => void 
   const [profileOpen, setProfileOpen] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
+  const [fileName, setFileName] = useState('') // set by the viewer through onFileName
   const filteredMembers = members.filter((member) => `${member.name} ${member.email}`.toLowerCase().includes(query.toLowerCase()) && (roleFilter === 'All' || member.role === roleFilter))
   const countFor = (role: Role) => members.filter((member) => member.role === role).length
 
   // Only admins may list users; everyone else sees the role guide instead of a roster.
   useEffect(() => {
-    if (isAdmin) listUsers().then(setMembers, (err) => setError(message(err)))
+    if (isAdmin) listUsers().then(setMembers, (err) => setError(message(err))).finally(() => setMembersLoaded(true))
   }, [isAdmin])
 
   const changeRole = (member: TeamUser, role: 'member' | 'viewer') => {
@@ -250,7 +257,7 @@ function Dashboard({ user, onSignOut }: { user: AuthUser; onSignOut: () => void 
     { label: 'Viewers', value: countFor('viewer'), icon: 'visibility', tone: 'amber' },
   ]
 
-  return <DashboardFrame memberCount={isAdmin ? `${members.length}` : ''} user={user} section={section} onSectionChange={handleSectionChange} onSignOut={onSignOut} profileOpen={profileOpen} setProfileOpen={setProfileOpen}>
+  return <DashboardFrame fileName={fileName} memberCount={isAdmin ? `${members.length}` : ''} user={user} section={section} onSectionChange={handleSectionChange} onSignOut={onSignOut} profileOpen={profileOpen} setProfileOpen={setProfileOpen}>
     <main className="team-content" hidden={section !== 'Team'}>
       <header className="team-hero">
         <div aria-hidden="true" className="team-hero-glow" />
@@ -281,7 +288,7 @@ function Dashboard({ user, onSignOut }: { user: AuthUser; onSignOut: () => void 
             </button>)}
           </div>
         </div>
-        {filteredMembers.length ? <div className="roster-table-wrap"><table className="roster-table"><thead><tr><th scope="col">Member</th><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Status</th><th aria-label="Actions" scope="col" /></tr></thead><tbody>
+        {!membersLoaded ? <p className="roster-no-match"><Spinner label="Loading the team…" size="md" /></p> : filteredMembers.length ? <div className="roster-table-wrap"><table className="roster-table"><thead><tr><th scope="col">Member</th><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Status</th><th aria-label="Actions" scope="col" /></tr></thead><tbody>
           {filteredMembers.map((member) => <tr key={member.id}>
             <td><div className="member-identity"><Avatar name={member.name} /><span><strong>{member.name}</strong><small>Joined {new Date(member.createdAt).toLocaleDateString()}</small></span></div></td>
             <td className="member-email">{member.email}</td>
@@ -301,41 +308,91 @@ function Dashboard({ user, onSignOut }: { user: AuthUser; onSignOut: () => void 
         </div>
       </section>}
     </main>
-    {applicationOpened && <div className="application-workspace pdf-application" hidden={section !== 'Application'}><PidViewer embedded /></div>}
+    {applicationOpened && <div className="application-workspace pdf-application" hidden={section !== 'Application'}><PidViewer embedded active={section === 'Application'} {...{ onFileName: setFileName }} /></div>}
     {dialogOpen && section === 'Team' && isAdmin && <InviteDialog onClose={() => setDialogOpen(false)} />}
     <Outlet />
   </DashboardFrame>
 }
 
-function DashboardFrame({ children, memberCount, user, section, onSectionChange, onSignOut, profileOpen, setProfileOpen }: { children: ReactNode; memberCount: string; user: AuthUser; section: Section; onSectionChange: (section: Section) => void; onSignOut: () => void; profileOpen: boolean; setProfileOpen: (open: boolean) => void }) {
-  const navItems: { id: Section; icon: string; label: string; hint: string }[] = [
-    { id: 'Team', icon: 'groups', label: 'Team', hint: memberCount },
-    { id: 'Application', icon: 'schema', label: 'P&ID Viewer', hint: 'App' },
+type RailItem = { id: string; icon: string; label: string; hint?: string; tipId: 'rail.viewer' | 'rail.team' | 'shell.upload' | 'rail.help'; current?: boolean; onClick: () => void }
+
+function useMedia(query: string) {
+  return useSyncExternalStore((notify) => { const mq = window.matchMedia(query); mq.addEventListener('change', notify); return () => mq.removeEventListener('change', notify) }, () => window.matchMedia(query).matches)
+}
+
+function DashboardFrame({ children, fileName, memberCount, user, section, onSectionChange, onSignOut, profileOpen, setProfileOpen }: { children: ReactNode; fileName: string; memberCount: string; user: AuthUser; section: Section; onSectionChange: (section: Section) => void; onSignOut: () => void; profileOpen: boolean; setProfileOpen: (open: boolean) => void }) {
+  const location = useLocation()
+  const [aboutOpen, setAboutOpen] = useState(false)
+  const [navOpen, setNavOpen] = useState(false)
+  const menuButton = useRef<HTMLButtonElement>(null)
+  const iconOnly = useMedia('(min-width: 760px) and (max-width: 1099px)') && !navOpen
+  const closeNav = useCallback(() => setNavOpen(false), [])
+  const openUpload = () => { onSectionChange('Application'); window.dispatchEvent(new Event('inklayer:new-file')) }
+  const navItems: RailItem[] = [
+    { id: 'viewer', icon: 'schema', label: 'P&ID Viewer', tipId: 'rail.viewer', current: section === 'Application', onClick: () => onSectionChange('Application') },
+    { id: 'drawings', icon: 'folder_open', label: 'Drawings', tipId: 'shell.upload', onClick: openUpload },
+    { id: 'team', icon: 'groups', label: 'Team', hint: memberCount, tipId: 'rail.team', current: section === 'Team', onClick: () => onSectionChange('Team') },
   ]
-  return <div className="dashboard-shell">
+  const railItem = (item: RailItem) =>
+    <button aria-current={item.current ? 'page' : undefined} aria-label={item.label} className={item.current ? 'selected' : ''} data-tip={iconOnly ? tip(item.tipId) : undefined} key={item.id} onClick={() => { closeNav(); item.onClick() }} type="button">
+      <span className="nav-icon"><Symbol>{item.icon}</Symbol></span><span className="nav-label">{item.label}</span>{item.hint && <span className="nav-hint">{item.hint}</span>}
+    </button>
+
+  // The overlay closes on a route change, Esc, a tap outside or a rail item; focus goes back to the menu button each time.
+  useEffect(closeNav, [location.pathname, closeNav])
+  const navWasOpen = useRef(false)
+  useEffect(() => {
+    if (navWasOpen.current && !navOpen) menuButton.current?.focus()
+    navWasOpen.current = navOpen
+    if (!navOpen) return
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setNavOpen(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [navOpen])
+
+  const crumb = (label: string, onClick: () => void) => <a className="breadcrumb-link" href="#" onClick={(event) => { event.preventDefault(); onClick() }}>{label}</a>
+  const sep = <Symbol>chevron_right</Symbol>
+  return <div className={'dashboard-shell' + (SHELL_V6 ? ' v6' : '')} data-nav-open={navOpen ? '' : undefined}>
     <header className="dashboard-header">
-      <div className="header-product"><Brand compact /><span className="header-divider" /><nav aria-label="Breadcrumb" className="breadcrumb"><span>Workspace</span><Symbol>chevron_right</Symbol>{section === 'Team' ? <strong>Team</strong> : <button className="breadcrumb-link" onClick={() => window.dispatchEvent(new Event('inklayer:new-file'))} title="Back to the upload page" type="button"><strong>P&amp;ID Viewer</strong></button>}</nav></div>
-      <div className="profile-wrap"><button aria-expanded={profileOpen} className="profile-button" onClick={() => setProfileOpen(!profileOpen)} type="button"><Avatar className="profile-avatar" name={user.name} /><span><strong>{user.name}</strong><small>{roleLabel(user.role)}{user.organisation ? ` · ${user.organisation.name}` : ''}</small></span><Symbol>expand_more</Symbol></button>
-        {profileOpen && <div className="profile-menu"><div className="profile-menu-head"><Avatar name={user.name} /><span><strong>{user.name}</strong><small>{user.email}</small>{user.organisation && <small>{user.organisation.name}</small>}</span></div><button onClick={() => { setProfileOpen(false); onSignOut() }} type="button"><Symbol>logout</Symbol>Sign out</button></div>}
+      <button aria-controls="main-rail" aria-expanded={navOpen} aria-label="Open navigation" className="menu-button" data-tip={tip('shell.menu')} onClick={() => setNavOpen((open) => !open)} ref={menuButton} type="button"><Symbol>menu</Symbol></button>
+      <div className="header-product"><Brand /><span className="header-divider" /><nav aria-label="Breadcrumb" className="breadcrumb">
+        {crumb('Workspace', () => onSectionChange('Team'))}{sep}
+        {section === 'Team' ? <strong aria-current="page">Team</strong> : <>
+          {fileName ? crumb('Drawings', openUpload) : <strong aria-current="page">Drawings</strong>}
+          {fileName && <>{sep}<strong aria-current="page" className="breadcrumb-file">{fileName}</strong></>}
+        </>}
+      </nav></div>
+      <div className="topbar-actions">
+        <HelpModePill />
+        <HelpModeToggle />
+        <div className="profile-wrap"><button aria-expanded={profileOpen} className="profile-button" onClick={() => setProfileOpen(!profileOpen)} type="button"><Avatar className="profile-avatar" name={user.name} /><span><strong>{user.name}</strong><small>{roleLabel(user.role)}{user.organisation ? ` · ${user.organisation.name}` : ''}</small></span><Symbol>expand_more</Symbol></button>
+          {profileOpen && <div className="profile-menu"><div className="profile-menu-head"><Avatar name={user.name} /><span><strong>{user.name}</strong><small>{user.email}</small>{user.organisation && <small>{user.organisation.name}</small>}</span></div><button onClick={() => { setProfileOpen(false); setAboutOpen(true) }} type="button"><Symbol>info</Symbol>About Sparrow RMS</button><button onClick={() => { setProfileOpen(false); onSignOut() }} type="button"><Symbol>logout</Symbol>Sign out</button></div>}
+        </div>
       </div>
     </header>
     <div className="dashboard-body">
-      <aside className="dashboard-sidebar">
+      <aside className="dashboard-sidebar" id="main-rail">
         <p className="sidebar-section-label">Workspace</p>
-        <nav aria-label="Main navigation" className="sidebar-nav">
-          {navItems.map((item) => <button aria-current={section === item.id ? 'page' : undefined} className={section === item.id ? 'selected' : ''} key={item.id} onClick={() => onSectionChange(item.id)} type="button">
-            <span className="nav-icon"><Symbol>{item.icon}</Symbol></span>{item.label}<span className="nav-hint">{item.hint}</span>
-          </button>)}
-        </nav>
+        <nav aria-label="Main navigation" className="sidebar-nav">{navItems.map(railItem)}</nav>
         {section === 'Team' && <div className="sidebar-card">
           <span className="sidebar-card-icon"><Symbol>auto_awesome</Symbol></span>
           <strong>Run your first study</strong>
           <span>Open a P&amp;ID and let the agent divide it into HAZOP nodes, then see them on a 3D model of your shop floor.</span>
           <button onClick={() => onSectionChange('Application')} type="button">Open viewer<Symbol>arrow_forward</Symbol></button>
         </div>}
+        <nav aria-label="Help" className="sidebar-nav sidebar-foot">
+          <Popover fixed label="Help and tour" trigger={({ open, toggle, ref }) =>
+            <button aria-expanded={open} aria-haspopup="menu" aria-label="Help and tour" data-tip={iconOnly ? tip('rail.help') : undefined} onClick={toggle} ref={ref} type="button">
+              <span className="nav-icon"><Symbol>help</Symbol></span><span className="nav-label">Help and tour</span>
+            </button>}>
+            <button onClick={() => { closeNav(); setAboutOpen(true) }} role="menuitem" type="button">About Sparrow RMS</button>
+          </Popover>
+        </nav>
       </aside>
+      {navOpen && <div className="nav-scrim" {...backdropClose(closeNav)} />}
       <div className="dashboard-main">{children}</div>
     </div>
+    {aboutOpen && <AboutDialog onClose={() => setAboutOpen(false)} />}
   </div>
 }
 
@@ -360,6 +417,7 @@ export default function Portal() {
     navigate('/team', { replace: true })
   }
   const signOut = () => {
+    window.dispatchEvent(new Event('inklayer:flush-deletes')) // send a waiting worksheet delete while the token is still valid
     logout()
     setUser(null)
     navigate('/login', { replace: true })

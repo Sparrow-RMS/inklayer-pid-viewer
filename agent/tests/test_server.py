@@ -3,6 +3,7 @@ import json
 
 from fastapi.testclient import TestClient
 
+from hazop_agent.errors import OTHER
 from hazop_agent.pipeline import jobs
 from hazop_agent.server import app
 
@@ -44,7 +45,7 @@ def test_a_failed_run_ends_with_an_error_event(jobs_dir, monkeypatch):
     last = events(client.post('/agent/run', params={'fileName': 'pid-sample.pdf'}, content=FIXTURE_PDF.read_bytes()))[-1]
 
     assert last['type'] == 'error'
-    assert 'OPENAI_API_KEY is not set' in last['message']
+    assert last['message'] == OTHER  # the setting's name is for the log, not the customer
 
 
 def test_a_body_that_is_not_a_pdf_is_rejected(jobs_dir):

@@ -233,7 +233,7 @@ def test_no_route_can_create_an_admin(admin):
     # signup and the CLI are the only code that inserts into users.
     writers = {c.endpoint.__name__ for c in iter_route_contexts(app.routes) if c.path.startswith('/agent')
                and c.endpoint.__module__ == auth.__name__ and c.methods & {'POST', 'PATCH', 'PUT'}}
-    assert writers == {'login', 'signup', 'check_invitation', 'create_invitation', 'update_user'}
+    assert writers == {'login', 'logout', 'signup', 'check_invitation', 'create_invitation', 'update_user'}
 
 
 def cli_passwords(monkeypatch, *passwords):

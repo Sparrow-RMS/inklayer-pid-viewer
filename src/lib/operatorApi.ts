@@ -66,9 +66,15 @@ export async function operatorLogin(email: string, password: string): Promise<Op
   return operator
 }
 
-export const operatorLogout = forget
+/** Ends the session on the agent too (so a copied token stops working) and forgets it here. The request
+ * takes the token before forget() runs and isn't waited for, so offline or slow, sign-out still works. */
+export const operatorLogout = () => {
+  request<void>('/logout', { method: 'POST' }).catch(() => {})
+  forget()
+}
 export const operatorMe = () => request<{ operator: Operator }>('/me').then((r) => r.operator)
-export const listTenants = () => request<Tenant[]>('/tenants')
+/** Every organisation, or those whose name or region contains `q` (searched on the agent). */
+export const listTenants = (q = '') => request<Tenant[]>(q ? `/tenants?q=${encodeURIComponent(q)}` : '/tenants')
 export const createTenant = (tenant: NewTenant) => request<{ tenant: Tenant; invitation: AdminInvitation }>('/tenants', send('POST', tenant))
 export const updateTenant = (id: string, change: TenantChange) => request<Tenant>(`/tenants/${encodeURIComponent(id)}`, send('PATCH', change))
 export const inviteAdmin = (id: string, email: string) => request<AdminInvitation>(`/tenants/${encodeURIComponent(id)}/admin-invitations`, send('POST', { email }))
@@ -111,7 +117,7 @@ export async function downloadBillingCsv(month: string): Promise<void> {
   const response = await fetch(agentUrl(`/agent/operator/billing.csv?month=${encodeURIComponent(month)}`), { headers })
   if (!response.ok) throw new Error(`Couldn't download the spreadsheet (${response.status})`)
   const url = URL.createObjectURL(await response.blob())
-  const link = Object.assign(document.createElement('a'), { href: url, download: `inklayer-billing-${month}.csv` })
+  const link = Object.assign(document.createElement('a'), { href: url, download: `sparrow-billing-${month}.csv` })
   document.body.appendChild(link)
   link.click()
   link.remove()

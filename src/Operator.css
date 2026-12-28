@@ -23,7 +23,7 @@
 .op-active i { background: var(--teal); box-shadow: 0 0 0 3px rgba(18,181,163,.18); }
 .op-suspended { color: #b4232a; }
 .op-suspended i { background: var(--danger); box-shadow: 0 0 0 3px rgba(229,72,77,.18); }
-.op-ended i { background: var(--amber); box-shadow: 0 0 0 3px rgba(245,158,11,.18); }
+.op-ended i { background: var(--orange); box-shadow: 0 0 0 3px rgba(181,71,10,.18); }
 .op-menu { width: 220px; }
 
 .op-form { display: flex; flex-direction: column; }

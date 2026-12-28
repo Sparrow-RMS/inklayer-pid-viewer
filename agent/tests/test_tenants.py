@@ -3,6 +3,7 @@ organisation, admins only see their own, suspension and seats, the move of the a
 from before organisations existed, and every route resolving the caller's organisation."""
 import contextvars
 import sqlite3
+from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
 import jwt
@@ -234,7 +235,7 @@ def legacy_db():
     path = jobs.data_root() / 'hazop.sqlite3'
     path.parent.mkdir(parents=True, exist_ok=True)
     future = (datetime.now(timezone.utc) + timedelta(days=3)).isoformat()
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:  # closed: Windows can't rename an open file
         conn.executescript(LEGACY_SCHEMA)
         conn.execute("INSERT INTO users VALUES ('u-admin', 'Boss@Example.com', 'Boss', 'admin', ?, '2026-01-01')", (auth.hash_password(PASSWORD),))
         conn.execute("INSERT INTO users VALUES ('u-member', 'ann@example.com', 'Ann', 'member', ?, '2026-01-02')", (auth.hash_password(PASSWORD),))
@@ -308,12 +309,6 @@ def test_every_route_goes_through_signed_in():
     gate = lambda r: operators.current_operator if r.path.startswith('/agent/operator/') else auth.signed_in  # noqa: E731
     missing = [f'{sorted(r.methods)} {r.path}' for r in routes if gate(r) not in set(_calls(r.dependant))]
     assert missing == []
-
-
-def test_bots_and_mcp_servers_are_switched_off(two_orgs):
-    acme, _ = two_orgs
-    for path in ('/agent/bots', '/agent/mcp-servers', '/agent/bots/hazop-lead'):
-        assert client.get(path, headers=acme).status_code == 404
 
 
 def test_the_organisation_reaches_async_and_sync_routes():

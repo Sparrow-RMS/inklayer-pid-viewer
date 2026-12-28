@@ -25,6 +25,7 @@ interface PipelinePage {
 
 interface PipelineNode {
   id: string
+  nodeUuid?: string
   label: string
   description: string
   categories: string[]
@@ -107,6 +108,7 @@ export function pipelineNodesToProposedNodes(file: PipelineNodeFile): ProposedNo
       (node): ProposedNode => ({
         pageIndex: page.pageIndex,
         nodeId: node.id,
+        nodeUuid: node.nodeUuid,
         label: node.label,
         description: node.description,
         shapeType: 'hazop',

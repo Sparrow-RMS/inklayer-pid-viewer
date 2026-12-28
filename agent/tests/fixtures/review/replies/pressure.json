@@ -1,0 +1,5 @@
+{"changes": [
+ {"itemId": "C1", "type": "set_node_value", "reason": "r", "evidence": "e", "drawingDisagrees": false,
+  "target": [{"key": "node", "value": "\"N1\""}],
+  "value": [{"key": "field", "value": "\"designConditions.pressure\""}, {"key": "value", "value": "10"}, {"key": "source", "value": "\"reviewer\""}]}
+]}

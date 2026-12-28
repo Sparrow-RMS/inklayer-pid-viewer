@@ -2,7 +2,6 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from hazop_agent import worksheets
 from hazop_agent.auth import current_user
 from hazop_agent.pipeline import edits
 from hazop_agent.server import app
@@ -192,22 +191,9 @@ def test_deleting_an_ancestor_sweeps_descendant_anchors_and_orphan_threads(dev):
     assert threads() == []
 
 
-def test_replacing_a_nodes_worksheet_sweeps_its_threads(dev, monkeypatch):
-    keep = deviation(node='n2')
-    comment([a('causes', dev['causes'][0])])
-    kept = comment([a('causes', keep['causes'][0])])
-    # what generate(replace=True) does in worksheets._draft_and_save, minus the model call
-    async def fake(study_id, node_id):
-        return {'rows': [], 'warnings': [], 'draft': {'notes': ''}}
-    monkeypatch.setattr('hazop_agent.pipeline.step4.generate.generate', fake)
-    import asyncio
-    asyncio.run(worksheets._draft_and_save(STUDY, 'n1', True))
-    assert [t['id'] for t in threads()] == [kept['id']]
-
-
 def test_chat_merge_keeps_threads_visible_under_the_target_node(dev):
     t = comment([a('causes', dev['causes'][0])])
-    edits._move_worksheets(STUDY, [([dev['id']], 'n9', 'merged')])
+    edits._move_worksheets(STUDY, [([dev['id']], 'n9', 'merged', None)])
     assert [x['id'] for x in threads('n9')] == [t['id']]
     assert threads('n1') == []
 

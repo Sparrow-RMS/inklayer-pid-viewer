@@ -1,0 +1,42 @@
+/* The node dock under the drawing (v5 "nodebar"): a toggle, then one scrolling row of node buttons. */
+.ds-dock.sp-dock {
+  position: static; /* beats .ds-dock's absolute: the dock is a row under the drawing, not a floating card */
+  flex: none;
+  display: flex; align-items: center; gap: 8px; flex-wrap: nowrap;
+  min-height: 60px; box-sizing: border-box;
+  padding: 8px max(12px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  background: var(--card); border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none;
+}
+.sp-dock-toggle {
+  flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: var(--h-btn); padding: 0 12px;
+  border: 1px solid var(--btn-line); border-radius: var(--r-input); background: var(--card); color: var(--ink);
+  font: 600 13px var(--font-ui); cursor: pointer;
+}
+.sp-dock-toggle:hover:not(:disabled) { border-color: var(--btn-line-h); background: var(--btn-h); }
+.sp-dock-toggle[aria-pressed='true'] { background: var(--brand-t); border-color: var(--brand-t2); color: var(--brand-h); }
+.sp-dock-toggle:disabled { opacity: .5; cursor: default; }
+.sp-dock-toggle:focus-visible, .sp-tn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+.sp-tray {
+  flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px;
+  overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none;
+  /* fade edges: a soft end shows only where there is more to scroll to */
+  background:
+    linear-gradient(to right, var(--card) 30%, rgba(255, 255, 255, 0)) left center / 36px 100% no-repeat local,
+    linear-gradient(to left, var(--card) 30%, rgba(255, 255, 255, 0)) right center / 36px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, rgba(0, 0, 0, .16), rgba(0, 0, 0, 0)) left center / 12px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, rgba(0, 0, 0, .16), rgba(0, 0, 0, 0)) right center / 12px 100% no-repeat scroll;
+}
+.sp-tray::-webkit-scrollbar { display: none; }
+.sp-tray-empty { margin: 0; color: var(--mut); font-size: 12.5px; white-space: nowrap; }
+
+.sp-tn {
+  flex: none; display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 12px 0 6px;
+  border: 1px solid var(--line); border-radius: var(--r-input); background: var(--card); color: var(--ink);
+  font: 600 12.5px/1.15 var(--font-ui); text-align: left; white-space: nowrap; cursor: pointer;
+}
+.sp-tn:hover { border-color: var(--btn-line-h); background: var(--band); }
+.sp-tn[aria-pressed='true'] { border-color: var(--c); background: color-mix(in srgb, var(--c) 9%, #fff); box-shadow: inset 0 0 0 1px var(--c); }
+.sp-tn-name { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+.sp-tn-page { color: var(--mut); font: 500 11px var(--mono); }
+@media (pointer: coarse) { .sp-tn { min-height: var(--h-touch); } .sp-dock-toggle { min-height: var(--h-touch); } }

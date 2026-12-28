@@ -51,3 +51,18 @@ export async function renderPdfPagesToImages(data: ArrayBuffer, maxDimension = 2
 
   return pages
 }
+
+/** The first page as a small PNG data URL (the run card shows the drawing under its map). */
+export async function renderFirstPageThumb(data: ArrayBuffer, maxDimension = 900): Promise<string> {
+  const doc = await pdfjsLib.getDocument({ data: data.slice(0) }).promise
+  try {
+    const page = await doc.getPage(1)
+    const base = page.getViewport({ scale: 1 })
+    const viewport = page.getViewport({ scale: maxDimension / Math.max(base.width, base.height) })
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.ceil(viewport.width)
+    canvas.height = Math.ceil(viewport.height)
+    await page.render({ canvasContext: canvas.getContext('2d')!, viewport }).promise
+    return canvas.toDataURL('image/png')
+  } finally { void doc.destroy() }
+}

@@ -18,6 +18,7 @@ def data_dir(tmp_path, monkeypatch):
     d = tmp_path / 'data'
     d.mkdir()
     monkeypatch.setenv('PIPELINE_JOBS_DIR', str(d))
+    monkeypatch.delenv('HAZOP_DB', raising=False)  # never touch the team's worksheet database
     return d
 
 

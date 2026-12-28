@@ -318,8 +318,32 @@ def _secret():
 
 def make_token(user):
     now = datetime.now(timezone.utc)
-    claims = {'sub': user['id'], 'tid': user['tenant_id'], 'role': user['role'], 'iat': now, 'exp': now + timedelta(hours=SESSION_HOURS)}
+    # iat is a float (sub-second) so a sign-in right after a sign-out is told apart from the old token (revoke_sessions).
+    claims = {'sub': user['id'], 'tid': user['tenant_id'], 'role': user['role'], 'iat': now.timestamp(), 'exp': now + timedelta(hours=SESSION_HOURS)}
     return jwt.encode(claims, _secret(), algorithm='HS256')
+
+
+def presented_iat(request):
+    """The iat of the bearer token a route's dependency has already verified."""
+    token = request.headers['authorization'][7:].strip()
+    return float(jwt.decode(token, options={'verify_signature': False}).get('iat', 0))
+
+
+def revoke_sessions(account_id, iat):
+    """Sign-out: the token with this iat, and every token this account (user or operator) was issued
+    before it, stops working. The token's own iat, not the server's clock, so a slow sign-out that arrives
+    after the next sign-in can't end the new session. Kept in meta as 'revoked:<id>' (the largest iat
+    signed out), so no schema change."""
+    with closing(_connect()) as conn, conn:
+        conn.execute('BEGIN IMMEDIATE')
+        row = conn.execute('SELECT value FROM meta WHERE key = ?', (f'revoked:{account_id}',)).fetchone()
+        newest = max(iat, float(row['value'])) if row else iat
+        conn.execute('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', (f'revoked:{account_id}', repr(newest)))
+
+
+def session_revoked(conn, account_id, claims):
+    row = conn.execute('SELECT value FROM meta WHERE key = ?', (f'revoked:{account_id}',)).fetchone()
+    return row is not None and float(claims.get('iat', 0)) <= float(row['value'])
 
 
 def _public(user):
@@ -347,7 +371,8 @@ def current_user(request: Request):
         raise _unauthorized('invalid or expired session') from None
     with closing(_connect()) as conn:
         row = conn.execute(_USER_WITH_TENANT + 'WHERE u.id = ?', (claims['sub'],)).fetchone()
-    if row is None or row['tenant_id'] != claims['tid']:
+        revoked = session_revoked(conn, claims['sub'], claims)
+    if row is None or row['tenant_id'] != claims['tid'] or revoked:
         raise _unauthorized('invalid or expired session')
     if not _tenant_open(row['tenant_status'], row['tenant_contract_end']):
         # 401, not 403: the session is over, so the viewer drops it and shows sign-in, which explains why.
@@ -460,6 +485,11 @@ def attempt_succeeded(key):
 def password_matches(password, row):
     """Always hashes once, so an unknown email (row None) takes as long as a wrong password."""
     return verify_password(password, row['password_hash'] if row else _DUMMY_HASH) and row is not None
+
+
+@router.post('/auth/logout', status_code=204)
+def logout(request: Request, user=Depends(current_user)):
+    revoke_sessions(user['id'], presented_iat(request))
 
 
 @router.post('/auth/login')

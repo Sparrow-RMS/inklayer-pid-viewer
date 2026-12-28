@@ -1,11 +1,20 @@
 :root {
-  color-scheme: light;
-  font-family: Inter, 'Segoe UI', sans-serif;
+  font-family: var(--font-ui);
   font-size: 14px;
   line-height: 1.4;
-  color: #0b1c30;
-  background: #f8f9ff;
+  color: var(--ink);
+  background: var(--bg);
 }
+
+.application-workspace,
+.upload-screen {
+  font: 14px/1.4 var(--ds-font);
+  color: var(--ds-ink);
+  background: var(--ds-paper);
+}
+
+/* The Import screen sits in the Portal shell, whose header and nav are white: same colour, so it does not read as another app. */
+.upload-screen { background: var(--ds-surface); } /* #fff in the light theme, as the Portal nav */
 
 html,
 body,
@@ -20,8 +29,16 @@ body,
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
+}
+
+/* 16px stops iOS Safari zooming the page when a field is focused. */
+input:not([type='checkbox']):not([type='radio']):not([type='range']),
+select,
+textarea {
+  font-size: 16px !important;
 }
 
 button {

@@ -1,0 +1,22 @@
+#tip { position: fixed; z-index: 1000; left: 0; top: 0; max-width: 270px; background: #072925; color: #fff; border-radius: 10px; padding: 9px 12px 10px;
+  box-shadow: 0 10px 28px rgba(7, 41, 37, .35); pointer-events: none; opacity: 0; transform: translateY(4px); transition: opacity .14s, transform .14s; }
+#tip.on { opacity: 1; transform: none; }
+#tip b { display: block; font: 600 13px/1.3 Poppins, Inter, system-ui, sans-serif; }
+#tip p { margin: 3px 0 0; color: #CFE6DA; font-size: 12.5px; line-height: 1.45; }
+#tip .kbd { display: inline-block; margin-top: 7px; font: 500 11px var(--ds-mono, monospace); background: rgba(255, 255, 255, .14); border-radius: 6px; padding: 1px 7px; color: #E8F5EE; }
+#tip::after { content: ""; position: absolute; left: var(--ax, 50%); width: 10px; height: 10px; background: #072925; transform: translateX(-50%) rotate(45deg); }
+#tip[data-side=top]::after { bottom: -4px; }
+#tip[data-side=bottom]::after { top: -4px; }
+[data-tip] { -webkit-touch-callout: none; }
+body.helpmode [data-tip]:not([data-helpmode-toggle]) { outline: 2px dashed rgba(31, 154, 85, .55); outline-offset: 2px; }
+.help-toggle { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; border-radius: 50%; border: 1px solid var(--ds-hairline, #d0d5d2);
+  background: none; color: inherit; font: 600 16px Poppins, Inter, system-ui, sans-serif; cursor: pointer; }
+.help-toggle[aria-pressed=true] { background: #072925; border-color: #072925; color: #fff; }
+.help-pill { display: inline-flex; align-items: center; gap: 8px; background: #072925; color: #fff; border-radius: 999px; padding: 0 0 0 14px; font-size: 12.5px; }
+.help-pill button { min-height: 44px; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+.info-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; border: 0; background: none; color: var(--ds-muted, #5b6560);
+  font: italic 600 13px Georgia, serif; cursor: pointer; }
+.info-pop { max-width: 300px; }
+.info-pop b { display: block; font: 600 13px/1.3 Poppins, Inter, system-ui, sans-serif; }
+.info-pop p { margin: 4px 0 8px; font-size: 12.5px; line-height: 1.45; }
+@media (prefers-reduced-motion: reduce) { #tip { transition: opacity .14s; transform: none; } }

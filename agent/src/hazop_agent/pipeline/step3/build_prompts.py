@@ -85,8 +85,10 @@ The computed facts are exact about what is drawn, but a loop found by tag
 number can still be wrong. If one looks wrong, say so in "notes" rather than
 distorting the nodes to fit it.
 
-Write "UNVERIFIED" for any value the drawing does not show legibly, and list
-it in "unverified". Do not produce a reduced option here; a separate step
+Write "UNVERIFIED" for any value the drawing does not show legibly. In "unverified" list:
+Each missing value that passes the three tests, with the test it affects (credibility / safeguard / severity).
+A value passes when it changes credibility (can the deviation happen?), safeguard credit (does a safeguard count?), or severity / time (how bad, how fast?).
+Other gaps go in "notes". A gap shared by typical items is listed once, on the first node, with "(also N2, N3)". Do not produce a reduced option here; a separate step
 does that on request.
 """
 
@@ -97,9 +99,9 @@ the drawing itself is at fault (a real protection gap, a C&E inconsistency),
 keep the node and report it in "consistencyFindings" instead."""
 
 
-def _attrs(e, limit=None):
-    items = e.get('attributes') or []
-    return ', '.join(f"{a['key']}={a['value']}" for a in (items[:limit] if limit else items))
+def _attrs(e):
+    # Every attribute: a limit once dropped alarmLevels / setPressure, so alarmed indicators read as "indication only".
+    return ', '.join(f"{a['key']}={a['value']}" for a in e.get('attributes') or [])
 
 
 def format_equipment_data(entities):
@@ -114,7 +116,7 @@ def format_inventory(entities, revised_ids):
     for e in entities:
         b = e['bbox']
         tag = f' "{e["tag"]}"{describe(e)}' if e.get('tag') else ''
-        attrs = _attrs(e, 4)
+        attrs = _attrs(e)
         conn = f" connectsTo=[{','.join(e['connectsTo'])}]" if e.get('connectsTo') else ''
         revised = ' [REVISED]' if e['id'] in revised_ids else ''
         lines.append(f"{e['id']} [{e['category']}]{tag}{revised} @{b['x'] + b['width'] / 2:.3f},{b['y'] + b['height'] / 2:.3f} — {e['type']}"
@@ -154,7 +156,9 @@ def format_facts(loops, reliefs, connectors_, trains, entity_by_id, ratings=None
     parts = ['Control loops (keep whole, G1):']
     parts += [f"  {k}: {', '.join(tag(m) for m in v)}" for k, v in loops.items()] or ['  none found']
     parts.append('Relief devices and what they protect (G3, G4):')
-    parts += [f"  {r['tag'] or r['id']} (set {r['setPressure'] or 'UNVERIFIED'}) protects {', '.join(tag(p) for p in r['protects']) or 'UNKNOWN'}" for r in reliefs] or ['  none found']
+    parts += [f"  {r['tag'] or r['id']} (set {r['setPressure'] or 'UNVERIFIED'}) protects {', '.join(tag(p) for p in r['protects']) or 'UNKNOWN'}"
+              + (f"; needs validation: also drawn touching {', '.join(tag(p) for p in r['alsoTouches'])}" if r.get('alsoTouches') else '')
+              for r in reliefs] or ['  none found']
     parts.append('Off-page connectors / battery limits (R5):')
     parts += [f"  {c['id']} \"{c.get('tag') or ''}\" — {c['description']}" for c in connectors_] or ['  none found']
     parts.append('Duplicate-train candidates (D1-D4):')

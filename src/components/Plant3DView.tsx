@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { fetchPlant3dPage, generatePlant3d, openPlant3dInNewTab } from '../lib/plant3dApi'
 import { DENIED, useRole } from '../lib/role'
-import ConstructionSite from './ConstructionSite'
+import { type StageIndex } from './BuildAnimation/BuildAnimation'
+import PacedBuildAnimation from './BuildAnimation/shownStage'
 import { progressFor, siteStage, SITE_STAGES } from '../lib/constructionProgress'
 // The building state reuses the pipeline run dialog's header, progress bar,
 // stage list and stream box, so the two screens stay one look.
 import './PipelineRunDialog.css'
+import { tip } from '../design/tooltipCopy'
 import './Plant3DView.css'
 
 export interface Plant3DViewProps {
@@ -29,9 +31,6 @@ type State =
       startedAt: number
       chars: number
       thinking: string
-      /** Streamed events so far: each one sets something off on the construction site. */
-      activity: number
-      latestTag: string | null
     }
   /** html: the generated page, fetched with the API key and shown through srcdoc. */
   | { phase: 'ready'; html: string }
@@ -39,8 +38,6 @@ type State =
 
 // The reasoning kept for the panel; past this the oldest is dropped.
 const MAX_THINKING_CHARS = 40000
-// Equipment-style tags (ST-V303, P-V303A, VES-V305B) in the reasoning, for the site's callouts.
-const TAG = /\b[A-Z]{1,4}-[A-Z]{0,3}-?\d{2,5}[A-Z]?\b/g
 
 function formatElapsed(ms: number) {
   const seconds = Math.max(0, Math.floor(ms / 1000))
@@ -50,6 +47,13 @@ function formatElapsed(ms: number) {
 function Icon({ name }: { name: string }) {
   return <span aria-hidden="true" className="run-symbol">{name}</span>
 }
+
+// The model's page may leave its CSS2D tag labels (inline position + user-select) clickable over the machines,
+// so a press on a machine lands on the label, not the canvas, and the orbit never starts.
+// Only label-like divs (no buttons/links/inputs inside) go click-through; [style*="user-select"] also matches WebKit's -webkit-user-select.
+const INTERACTIVE = 'button,a,input,select,textarea,[role=button]'
+const FRAME_FIX = `<style>canvas{touch-action:none}div[style*="user-select"]:not(:has(${INTERACTIVE})){pointer-events:none!important}div[style*="user-select"] :is(${INTERACTIVE}){pointer-events:auto}</style>`
+const withFrameFix = (html: string) => (/<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => m + FRAME_FIX) : FRAME_FIX + html)
 
 // The drawing as a 3D plant, drawn by Sparrow (agent/src/hazop_agent/plant3d.py).
 // The page is model-written code, so its iframe gets scripts only: no access to
@@ -67,7 +71,7 @@ export default function Plant3DView({ pdf, fileName, studyId, open, rightOffset,
       abortRef.current?.abort()
       const controller = new AbortController()
       abortRef.current = controller
-      setState({ phase: 'running', startedAt: Date.now(), chars: 0, thinking: '', activity: 0, latestTag: null })
+      setState({ phase: 'running', startedAt: Date.now(), chars: 0, thinking: '' })
       try {
         let finished = false
         let pageUrl: string | null = null
@@ -77,19 +81,9 @@ export default function Plant3DView({ pdf, fileName, studyId, open, rightOffset,
           force,
           (event) => {
             if (event.type === 'thinking') {
-              const tags = event.text.match(TAG)
-              setState((s) =>
-                s.phase === 'running'
-                  ? {
-                      ...s,
-                      thinking: (s.thinking + event.text).slice(-MAX_THINKING_CHARS),
-                      activity: s.activity + 1,
-                      latestTag: tags ? tags[tags.length - 1] : s.latestTag,
-                    }
-                  : s,
-              )
+              setState((s) => (s.phase === 'running' ? { ...s, thinking: (s.thinking + event.text).slice(-MAX_THINKING_CHARS) } : s))
             } else if (event.type === 'progress') {
-              setState((s) => (s.phase === 'running' ? { ...s, chars: event.chars, activity: s.activity + 1 } : s))
+              setState((s) => (s.phase === 'running' ? { ...s, chars: event.chars } : s))
             } else if (event.type === 'result') {
               finished = true
               pageUrl = event.url
@@ -179,11 +173,11 @@ export default function Plant3DView({ pdf, fileName, studyId, open, rightOffset,
               }
             }}
             disabled={running || !isAdmin}
-            title={isAdmin ? undefined : DENIED}
+            data-tip={isAdmin ? undefined : DENIED}
           >
             Regenerate
           </button>
-          <button className="p3d-close" onClick={onClose} aria-label="Close 3D view" title="Close (Esc)">
+          <button className="p3d-close" onClick={onClose} aria-label="Close 3D view" data-tip={tip('dialog.close')}>
             ×
           </button>
         </header>
@@ -193,14 +187,15 @@ export default function Plant3DView({ pdf, fileName, studyId, open, rightOffset,
               key={version}
               className="p3d-frame"
               title={`3D plant view of ${fileName}`}
-              srcDoc={state.html}
+              srcDoc={withFrameFix(state.html)}
               sandbox="allow-scripts"
             />
           )}
           {running && (
             <div className="p3d-building">
-              <section className="p3d-site" aria-label="Construction site">
-                <ConstructionSite chars={state.chars} activity={state.activity} latestTag={state.latestTag} fileName={fileName} />
+              <section className="p3d-banner">
+                {/* The stream reports characters written, not a stage: the stage is read off them (constructionProgress), as the stage list below is. */}
+                <PacedBuildAnimation variant="banner" status="running" stage={siteStage(progressFor(state.chars)) as StageIndex} startedAt={state.startedAt} />
               </section>
               <BuildPanel
                 thinking={state.thinking}

@@ -1,0 +1,3 @@
+/* The 3D build animation: fills its parent box; the forest-green backdrop is CSS so a frame clears and draws only the points. */
+.ba { position: relative; width: 100%; height: 100%; overflow: hidden; border-radius: 12px; background: radial-gradient(ellipse at 50% 45%, #0e3a35, #051c19 75%); }
+.ba-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }

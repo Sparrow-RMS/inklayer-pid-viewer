@@ -11,6 +11,7 @@ from pathlib import Path
 import pymupdf
 import pytest
 
+from hazop_agent.errors import UNREACHABLE
 from hazop_agent.graph.builder import build_graph
 from hazop_agent.pipeline import jobs
 from hazop_agent.pipeline.sheet import extract as sheet
@@ -210,6 +211,35 @@ async def test_force_from_recomputes_that_step_and_everything_after(jobs_dir, fa
     assert 'consolidate' not in state['step_status']  # no max_nodes -> routed straight to END
 
 
+async def test_a_failed_identity_publish_leaves_step3_recoverable(jobs_dir, fake_model, monkeypatch):
+    from hazop_agent import node_identity
+    real = node_identity.assign_node_uuids
+    calls = []
+
+    def fail_once(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError('registry unavailable')
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(node_identity, 'assign_node_uuids', fail_once)
+    job_id = jobs.job_id_for('pid-sample.pdf', FIXTURE_PDF.read_bytes())
+
+    with pytest.raises(RuntimeError):
+        await run({'pdf_path': str(FIXTURE_PDF)})
+
+    assert not jobs.has_artifact(job_id, 'step3') and jobs.has_artifact(job_id, 'step3-nodes-raw')
+    assert jobs.read_manifest(job_id)['lastStep'] != 'step3'
+
+    use_model(monkeypatch, FakeModel(fail=True))  # recovery must replay, not call the model
+    state = await run({'job_id': job_id})
+
+    assert state.get('failure') is None
+    assert state['step_status']['step3'] == 'replayed'
+    assert jobs.has_artifact(job_id, 'step3')
+    assert all(n.get('nodeUuid') for p in jobs.read_artifact(job_id, 'step3')['pages'] for n in p['nodes'])
+
+
 async def test_an_old_pairwise_job_gets_rules_based_nodes_then_replays_free(jobs_dir, monkeypatch):
     # A job the earlier pipeline built: step 1-3 and a 9-node consolidation,
     # plus cached relatedness scores for those OLD nodes.
@@ -276,7 +306,7 @@ async def test_failed_model_calls_are_reported_as_issues_not_crashes(jobs_dir, m
     # step 1 completes with its failures surfaced as issues; the run stops
     # once step 2 has nothing to build nodes from.
     problems = [i['problem'] for i in state['issues'] if i['step'] == 'step1']
-    assert any('failed: model unavailable' in p for p in problems)
+    assert any(f'could not be read: {UNREACHABLE}' in p for p in problems)  # public text: the original is logged
     assert any('metadata pass failed' in p for p in problems)
     assert state['failure'] == 'step2 produced no processes — nothing to cluster'
 
@@ -327,3 +357,28 @@ async def test_a_failed_result_already_kept_is_recomputed(jobs_dir, fake_model):
     assert again.get('failure') is None
     assert again['step_status']['step1'] == 'computed'
     assert 'pid_tile_inventory' in fake_model.calls
+
+
+async def test_an_unusable_step3_recompute_publishes_nothing_and_keeps_identities(jobs_dir, monkeypatch):
+    import sqlite3
+    from hazop_agent import node_identity
+    from hazop_agent.graph import nodes as gn
+    monkeypatch.setenv('OPENAI_API_KEY', 'x')
+    job = 'demo-0123456789ab'
+    jobs.ensure_job(job)
+    step1 = {'pages': [{'pageIndex': 0, 'entities': [{'id': 'e1', 'category': 'equipment', 'bbox': {'x': 1, 'y': 1, 'width': 2, 'height': 2}}]}]}
+    good = {'pages': [{'pageIndex': 0, 'nodes': [{'id': 'p0-node-1', 'label': 'N1', 'entityIds': ['e1']}]}], 'totals': {'nodes': 1}}
+    good = node_identity.assign_node_uuids(job, good, step1=step1, publish=lambda d: jobs.write_artifact(job, 'step3', d))
+
+    async def compute():
+        return {'raw': [], 'fileName': 'x.pdf', 'pages': [{'pageIndex': 0, 'nodes': []}], 'totals': {'nodes': 0}}
+
+    out = await gn._run_step({'job_id': job, 'upstream_changed': True, 'step1': step1}, step='step3', artifact='step3',
+                             compute=compute, replay=lambda r: r, summarize=lambda r: {},
+                             check=lambda r: ([], None if r['totals']['nodes'] else 'step3 produced no nodes'),
+                             raw_artifact='step3-nodes-raw')
+
+    assert out['failure']
+    assert jobs.read_artifact(job, 'step3') == good  # the good document is still on disk
+    db = jobs.results_dir(job) / 'node-identities.sqlite3'
+    assert sqlite3.connect(db).execute('select count(*) from node_identities where active=1').fetchone() == (1,)

@@ -85,29 +85,62 @@ export async function runPipeline(
     throw new Error(await agentError(response, 'Pipeline request failed'))
   }
 
-  // Following the run again replays its events from the start: skip the ones already passed on.
-  let runId: string | null = null
+  const follower = tracker(onEvent)
+  await readEvents(response.body, follower.track)
+  await follower.reconnect(true)
+}
+
+/** A run's events passed on once each; following it again replays them from the start, so the ones already seen are skipped. */
+function tracker(onEvent: (event: PipelineEvent) => void, runId: string | null = null, signal?: AbortSignal) {
   let seen = 0
   let ended = false
   const track = (event: PipelineEvent) => {
+    if (signal?.aborted) return
     if (event.type === 'queued') runId = event.runId
     if (event.type === 'result' || event.type === 'error') ended = true
     seen += 1
     onEvent(event)
   }
-  await readEvents(response.body, track)
-
-  for (let attempt = 1; !ended && runId && attempt <= RECONNECTS; attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, RECONNECT_DELAY_MS))
-    const again = await agentFetch(agentUrl(`/agent/runs/${encodeURIComponent(runId)}/events`)).catch(() => null)
-    if (!again?.ok || !again.body) continue
-    let replayed = 0
-    const before = seen
-    await readEvents(again.body, (event) => {
-      replayed += 1
-      if (replayed > before) track(event)
-    })
+  /** Picks the run's stream up again until it ends; `wait` = pause before the first try (a connection just dropped). */
+  const reconnect = async (wait: boolean) => {
+    for (let attempt = 1; !ended && runId && !signal?.aborted && attempt <= RECONNECTS; attempt += 1) {
+      if (wait || attempt > 1) await new Promise((resolve) => setTimeout(resolve, RECONNECT_DELAY_MS))
+      const again = await agentFetch(agentUrl(`/agent/runs/${encodeURIComponent(runId)}/events`), { signal }).catch(() => null)
+      if (!again?.ok || !again.body) continue
+      let replayed = 0
+      const before = seen
+      await readEvents(again.body, (event) => {
+        replayed += 1
+        if (replayed > before) track(event)
+      })
+    }
+    return ended
   }
+  return { track, reconnect }
+}
+
+export interface ActiveRun {
+  runId: string
+  jobId: string
+  fileName: string
+  maxNodes: number | null
+  state: 'queued' | 'running'
+  queuedAt: string
+  startedAt: string | null
+  /** The organisation's own runs before this one. */
+  ahead: number
+}
+
+/** This organisation's queued and running runs (what a reload mid-run needs to find its run again). */
+export async function listActiveRuns(): Promise<ActiveRun[]> {
+  const response = await agentFetch(agentUrl('/agent/runs'))
+  if (!response.ok) throw new Error(await agentError(response, "Couldn't load your running drawings"))
+  return response.json()
+}
+
+/** Follows a run that is already going (after a reload): same stream and reconnects as runPipeline. Aborting `signal` stops it. False if it could not be followed to its end. */
+export function followRun(runId: string, onEvent: (event: PipelineEvent) => void, signal?: AbortSignal): Promise<boolean> {
+  return tracker(onEvent, runId, signal).reconnect(false)
 }
 
 const SEVERITY_ORDER = ['error', 'warning', 'info'] as const

@@ -1,0 +1,6 @@
+/* Header lockup (gem + name + module). Self-contained so the shell restyle can move it freely. */
+.sparrow-lockup { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+.sparrow-lockup img { width: 28px; height: 28px; flex: none; }
+.sparrow-lockup-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.1; }
+.sparrow-lockup-name { font: 600 14px/1.1 Poppins, Inter, system-ui, sans-serif; letter-spacing: -.01em; color: var(--ink); white-space: nowrap; }
+.sparrow-lockup-module { margin-top: 2px; font: 600 9px/1.1 Inter, system-ui, sans-serif; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }

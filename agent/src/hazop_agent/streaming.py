@@ -86,6 +86,8 @@ async def json_when_done(task, interval=None):
 
     from fastapi import HTTPException
 
+    from .errors import public_error
+
     interval = interval or heartbeat_seconds()
     while not task.done():
         done, _ = await asyncio.wait({task}, timeout=interval)
@@ -96,4 +98,4 @@ async def json_when_done(task, interval=None):
     except HTTPException as err:
         yield json.dumps({'error': {'status': err.status_code, 'detail': err.detail}})
     except Exception as err:  # noqa: BLE001 — reported in the body: the status line has gone
-        yield json.dumps({'error': {'status': 502, 'detail': f'{type(err).__name__}: {err}'}})
+        yield json.dumps({'error': {'status': 502, 'detail': public_error(err, 'worksheet draft')}})

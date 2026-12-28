@@ -28,9 +28,13 @@ export interface PickedObject {
 const PIPE_Y = 1.2
 const FADED_OPACITY = 0.1
 const FLY_MS = 700
+// A press that moves less than this (px) and ends within TAP_MS is a tap that selects; anything else is a drag.
+const TAP_PX = 6
+const TAP_MS = 400
 
 function isDark() {
-  return typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-color-scheme: dark)').matches
+  // Light only: the OS preference no longer switches the scene (data-theme is always light).
+  return typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark'
 }
 
 const BASE_COLORS = {
@@ -59,7 +63,14 @@ export class PlantSceneView {
   private nodeOfId = new Map<string, SceneNode>()
   private nodes: SceneNode[] = []
   private focused: string | null = null
-  private pointerDown: { x: number; y: number } | null = null
+  /** The press being watched: set on pointerdown, cleared by reset() whatever ends the gesture. */
+  private press: { x: number; y: number; t: number; multi: boolean } | null = null
+  private pointers = new Set<number>()
+  private hoverFrame = 0
+  private hoverAt: { x: number; y: number } | null = null
+  private hoverEl: HTMLDivElement
+  private labelOf = new Map<string, string>()
+  private raycaster = new THREE.Raycaster()
   onPick: ((picked: PickedObject | null) => void) | null = null
 
   constructor(container: HTMLElement) {
@@ -77,14 +88,32 @@ export class PlantSceneView {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement)
     this.controls.enableDamping = true
     this.controls.maxPolarAngle = Math.PI / 2 - 0.02
+    this.controls.minDistance = 3
+    this.controls.maxDistance = 2000
+    // One finger or Pencil rotates, two pinch and pan. Hover and selection never touch controls.enabled.
+    this.controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN }
+    this.controls.addEventListener('start', () => (this.flight = null))
+    this.renderer.domElement.style.touchAction = 'none'
+
+    this.hoverEl = document.createElement('div')
+    this.hoverEl.className = 'p3n-hover'
+    this.hoverEl.hidden = true
+    container.appendChild(this.hoverEl)
 
     this.scene.add(new THREE.HemisphereLight('#ffffff', '#55606b', 1.6))
     const sun = new THREE.DirectionalLight('#ffffff', 1.4)
     sun.position.set(-60, 120, 40)
     this.scene.add(sun, this.root)
 
-    this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown)
-    this.renderer.domElement.addEventListener('pointerup', this.handlePointerUp)
+    const canvas = this.renderer.domElement
+    canvas.addEventListener('pointerdown', this.handlePointerDown)
+    canvas.addEventListener('pointermove', this.handlePointerMove)
+    canvas.addEventListener('pointerup', this.handlePointerUp)
+    canvas.addEventListener('pointercancel', this.reset)
+    canvas.addEventListener('lostpointercapture', this.handleLostCapture)
+    canvas.addEventListener('pointerleave', this.clearHover)
+    window.addEventListener('blur', this.reset)
+    document.addEventListener('visibilitychange', this.reset)
     this.resizeObserver = new ResizeObserver(() => this.resize())
     this.resizeObserver.observe(container)
     this.resize()
@@ -113,6 +142,7 @@ export class PlantSceneView {
 
     const pipeRadius = Math.max(0.06, width * 0.0012)
     for (const span of page.spans) {
+      this.labelOf.set(span.id, `Pipe ${span.lineNumbers.join(', ') || '(no line number)'}`)
       const points = span.points.map((p) => new THREE.Vector3(p.x * width, PIPE_Y, p.y * depth))
       const path = new THREE.CurvePath<THREE.Vector3>()
       for (let i = 1; i < points.length; i++) if (points[i].distanceTo(points[i - 1]) > 1e-4) path.add(new THREE.LineCurve3(points[i - 1], points[i]))
@@ -124,6 +154,8 @@ export class PlantSceneView {
     for (const item of page.items) this.addItem(item, width, depth, pipeRadius)
 
     this.applyNodes()
+    // The framing box reads world matrices, which are only refreshed on render: without this it ignores the root's offset.
+    this.root.updateMatrixWorld(true)
     if (!keepCamera) this.frameBox(this.plantBox(), false)
   }
 
@@ -155,8 +187,17 @@ export class PlantSceneView {
   dispose() {
     cancelAnimationFrame(this.frame)
     this.resizeObserver.disconnect()
-    this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown)
-    this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp)
+    const canvas = this.renderer.domElement
+    canvas.removeEventListener('pointerdown', this.handlePointerDown)
+    canvas.removeEventListener('pointermove', this.handlePointerMove)
+    canvas.removeEventListener('pointerup', this.handlePointerUp)
+    canvas.removeEventListener('pointercancel', this.reset)
+    canvas.removeEventListener('lostpointercapture', this.handleLostCapture)
+    canvas.removeEventListener('pointerleave', this.clearHover)
+    window.removeEventListener('blur', this.reset)
+    document.removeEventListener('visibilitychange', this.reset)
+    cancelAnimationFrame(this.hoverFrame)
+    this.hoverEl.remove()
     this.clear()
     this.controls.dispose()
     this.renderer.dispose()
@@ -167,6 +208,7 @@ export class PlantSceneView {
   // ───────────────────────────────────────────────────────── building
 
   private addItem(item: SceneItem, width: number, depth: number, pipeRadius: number) {
+    this.labelOf.set(item.id, item.tag ? `${item.tag} · ${item.type}` : item.type)
     const x = item.x * width
     const z = item.y * depth
     const footW = Math.max(item.w * width, 0.3)
@@ -297,6 +339,7 @@ export class PlantSceneView {
     this.root.clear()
     this.meshes.clear()
     this.baseColor.clear()
+    this.labelOf.clear()
   }
 
   // ───────────────────────────────────────────────────────── node colours
@@ -347,23 +390,85 @@ export class PlantSceneView {
     this.flight = { from: this.camera.position.clone(), to, targetFrom: this.controls.target.clone(), targetTo: centre, start: performance.now() }
   }
 
+  /** The pipeline id under client (x, y), or undefined. Faded (see-through) meshes are not hit. */
+  private pickAt(x: number, y: number) {
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    this.raycaster.setFromCamera(new THREE.Vector2(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1), this.camera)
+    const candidates = [...this.meshes.values()].flat().filter((m) => !(m.material as THREE.Material).transparent)
+    return this.raycaster.intersectObjects(candidates, false)[0]?.object.userData.id as string | undefined
+  }
+
   private handlePointerDown = (event: PointerEvent) => {
-    this.pointerDown = { x: event.clientX, y: event.clientY }
+    this.clearHover()
+    this.pointers.add(event.pointerId)
+    // A second finger turns the gesture into pinch/pan: it can never be a tap.
+    this.press = { x: event.clientX, y: event.clientY, t: performance.now(), multi: this.pointers.size > 1 || !!this.press?.multi }
   }
 
   private handlePointerUp = (event: PointerEvent) => {
-    const down = this.pointerDown
-    this.pointerDown = null
-    // A drag is the camera moving, not a pick.
-    if (!down || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 5) return
-    const rect = this.renderer.domElement.getBoundingClientRect()
-    const pointer = new THREE.Vector2(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1)
-    const raycaster = new THREE.Raycaster()
-    raycaster.setFromCamera(pointer, this.camera)
-    const candidates = [...this.meshes.values()].flat().filter((m) => !(m.material as THREE.Material).transparent)
-    const hit = raycaster.intersectObjects(candidates, false)[0]
-    const id = hit?.object.userData.id as string | undefined
+    const press = this.press
+    this.pointers.delete(event.pointerId)
+    if (this.pointers.size === 0) this.press = null
+    if (!press || press.multi) return
+    // Select on release, and only for a tap: a drag is the camera moving.
+    if (Math.hypot(event.clientX - press.x, event.clientY - press.y) >= TAP_PX || performance.now() - press.t >= TAP_MS) return
+    const id = this.pickAt(event.clientX, event.clientY)
     this.onPick?.(id ? { id, kind: id.includes('-span-') ? 'span' : 'item' } : null)
+  }
+
+  // Hover: mouse only, no button pressed, at most one raycast per animation frame.
+  private handlePointerMove = (event: PointerEvent) => {
+    if (event.pointerType !== 'mouse' || event.buttons || this.press) return this.clearHover()
+    this.hoverAt = { x: event.clientX, y: event.clientY }
+    if (this.hoverFrame) return
+    this.hoverFrame = requestAnimationFrame(() => {
+      this.hoverFrame = 0
+      const at = this.hoverAt
+      if (!at || this.press) return
+      const id = this.pickAt(at.x, at.y)
+      const text = id && this.labelOf.get(id)
+      if (!text) return this.clearHover()
+      const rect = this.container.getBoundingClientRect()
+      this.hoverEl.textContent = text
+      this.hoverEl.style.transform = `translate(${at.x - rect.left + 14}px, ${at.y - rect.top + 14}px)`
+      this.hoverEl.hidden = false
+    })
+  }
+
+  private clearHover = () => {
+    this.hoverAt = null
+    cancelAnimationFrame(this.hoverFrame)
+    this.hoverFrame = 0
+    this.hoverEl.hidden = true
+  }
+
+  // One finger of a pinch losing capture must not end the gesture: `press.multi` stays set until every pointer is gone.
+  private handleLostCapture = (event: PointerEvent) => {
+    this.pointers.delete(event.pointerId)
+    if (this.pointers.size === 0) this.press = null
+  }
+
+  /** Ends whatever gesture was in progress (cancel, blur, tab hidden). */
+  private reset = () => {
+    this.press = null
+    this.pointers.clear()
+    this.clearHover()
+  }
+
+  // The toolbar buttons in the dialog.
+  topView() {
+    const target = this.controls.target.clone()
+    const distance = this.camera.position.distanceTo(target)
+    this.flight = { from: this.camera.position.clone(), to: target.clone().add(new THREE.Vector3(0, distance, distance * 0.001)), targetFrom: target.clone(), targetTo: target, start: performance.now() }
+  }
+
+  resetView() {
+    this.focus(null)
+  }
+
+  zoomBy(factor: number) {
+    const offset = this.camera.position.clone().sub(this.controls.target).multiplyScalar(factor)
+    this.camera.position.copy(this.controls.target).add(offset)
   }
 
   private resize() {
@@ -377,6 +482,8 @@ export class PlantSceneView {
 
   private animate = () => {
     this.frame = requestAnimationFrame(this.animate)
+    // Nothing to draw while the dialog is hidden or the tab is in the background.
+    if (!this.container.clientWidth || document.hidden) return
     if (this.flight) {
       const t = Math.min(1, (performance.now() - this.flight.start) / FLY_MS)
       const ease = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2
@@ -385,6 +492,10 @@ export class PlantSceneView {
       if (t === 1) this.flight = null
     }
     this.controls.update()
+    // State for the e2e spec: controls must stay enabled through hover, selection and drag.
+    const data = this.container.dataset
+    data.controlsEnabled = String(this.controls.enabled)
+    data.azimuth = this.controls.getAzimuthalAngle().toFixed(3)
     this.renderer.render(this.scene, this.camera)
     this.labels.render(this.scene, this.camera)
   }

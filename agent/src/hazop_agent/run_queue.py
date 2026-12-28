@@ -29,17 +29,20 @@ import asyncio
 import logging
 import os
 import shutil
-from contextlib import closing
+import sqlite3
+from contextlib import aclosing, closing
 from dataclasses import dataclass, field
 
 
 from . import auth, runs, tenancy, usage
+from .errors import public_error
 from .pipeline import jobs
 
 log = logging.getLogger(__name__)
 
 QUEUE_DIR = '.queue'      # in the organisation's folder; not a valid job id, so never listed as a drawing
 KEEP_LOG_SECONDS = 600    # a finished run's events stay this long, for a viewer that reconnects late
+ENDED = "your organisation's access has ended"  # why a run is stopped when its organisation is suspended or its contract ends
 POLL_SECONDS = 5          # the worker also looks for work this often, besides being woken
 
 
@@ -149,12 +152,48 @@ async def cancel(run_id, tenant_id):
     if not removed:
         return False
     runs.finish(run_id, produced=False)
+    await _end_unstarted(run_id, tenant_id, 'the run was cancelled before it started')
+    return True
+
+
+async def _end_unstarted(run_id, tenant_id, message):
+    """The rest of ending a run that never started (its slot is already given back): PDF gone, followers told."""
     shutil.rmtree(_pdf_dir(tenant_id, run_id), ignore_errors=True)
     run_log = _log(run_id, tenant_id)
-    await run_log.add({'type': 'error', 'message': 'the run was cancelled before it started'})
+    await run_log.add({'type': 'error', 'message': message})
     await run_log.close()
     _forget_later(run_id)
-    return True
+
+
+def _closed_tenants(conn):
+    """Organisations that are suspended or past their contract end. One with no tenants row counts as open."""
+    return {t['id'] for t in conn.execute('SELECT id, status, contract_end FROM tenants').fetchall()
+            if not auth._tenant_open(t['status'], t['contract_end'])}
+
+
+def _is_open(tenant_id):
+    try:
+        with closing(auth._connect()) as conn:
+            return tenant_id not in _closed_tenants(conn)
+    except sqlite3.Error:  # a locked database must not abort a healthy run: keep it going
+        log.exception('pipeline queue: could not check whether organisation %s is open', tenant_id)
+        return True
+
+
+async def _end_closed_queued():
+    """Queued runs of a suspended or ended organisation never start: they end with ENDED and give their slot back."""
+    with closing(auth._connect()) as conn:
+        closed = _closed_tenants(conn)
+        rows = [r for r in conn.execute("SELECT id, tenant_id FROM run_queue WHERE state = 'queued'") if r['tenant_id'] in closed]
+    for r in rows:
+        try:  # one run failing must not strand the others; its row stays queued and is tried again at the next look
+            runs.finish(r['id'], produced=False)
+            with closing(auth._connect()) as conn, conn:
+                if conn.execute("DELETE FROM run_queue WHERE id = ? AND state = 'queued'", (r['id'],)).rowcount != 1:
+                    continue  # cancelled meanwhile
+            await _end_unstarted(r['id'], r['tenant_id'], ENDED)
+        except Exception:
+            log.exception('pipeline queue: could not end queued run %s', r['id'])
 
 
 def active(tenant_id):
@@ -191,11 +230,13 @@ def _pick(conn):
     running = [r for r in rows if r['state'] == 'running']
     if len(running) >= concurrency():
         return None
+    closed = _closed_tenants(conn)
     busy_jobs = {(r['tenant_id'], r['job_id']) for r in running}
     per_tenant = {}
     for r in running:
         per_tenant[r['tenant_id']] = per_tenant.get(r['tenant_id'], 0) + 1
     candidates = [r for r in rows if r['state'] == 'queued' and per_tenant.get(r['tenant_id'], 0) < per_org()
+                  and r['tenant_id'] not in closed
                   and (r['tenant_id'], r['job_id']) not in busy_jobs]
     if not candidates:
         return None
@@ -229,15 +270,20 @@ async def _execute(row):
     pdf = _pdf_dir(tenant_id, run_id) / row['file_name']
     with tenancy.acting_for(tenant_id):
         usage.begin('pipeline', job_id)
+        ended = False
         try:
             await run_log.add({'type': 'started', 'runId': run_id})
-            async for event in pipeline_events(pdf, max_nodes):
-                await run_log.add(event)
+            async with aclosing(pipeline_events(pdf, max_nodes)) as events:
+                async for event in events:
+                    if not _is_open(tenant_id):  # the cost already recorded stays
+                        await run_log.add({'type': 'error', 'message': ENDED})
+                        ended = True
+                        break
+                    await run_log.add(event)
         except Exception as err:  # reported to whoever follows the run
-            log.exception('pipeline run %s failed', run_id)
-            await run_log.add({'type': 'error', 'message': f'{type(err).__name__}: {err}'})
+            await run_log.add({'type': 'error', 'message': public_error(err, f'pipeline run {run_id}')})
         finally:
-            produced = jobs.has_artifact(job_id, artifact_for(max_nodes))
+            produced = not ended and jobs.has_artifact(job_id, artifact_for(max_nodes))
             runs.finish(run_id, produced)
             with closing(auth._connect()) as conn, conn:
                 conn.execute('DELETE FROM run_queue WHERE id = ?', (run_id,))
@@ -270,6 +316,7 @@ async def _loop():
     while True:
         _wake.clear()
         try:
+            await _end_closed_queued()
             _start_what_fits()
         except Exception:  # the worker must outlive a bad moment (a locked database)
             log.exception('pipeline queue: could not start the next run')

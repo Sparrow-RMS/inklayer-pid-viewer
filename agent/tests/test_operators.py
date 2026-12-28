@@ -244,3 +244,47 @@ def test_run_limit_is_set_changed_and_cleared_with_runs_used_alongside(op):
     assert client.patch(url, json={'runLimit': -1}, headers=op).status_code == 422
     assert client.patch(url, json={'runLimit': None}, headers=op).json()['runLimit'] is None
     assert client.patch(url, json={'runLimit': 0}, headers=op).json()['runLimit'] == 0
+
+
+# --- search and sign-out ----------------------------------------------------------------------
+
+def test_the_organisation_list_can_be_searched_by_name_or_region_on_the_server(op):
+    create(op, name='Acme Chemicals', admin='a@acme.example', region='in')
+    create(op, name='Zenith', admin='z@zenith.example', region='eu-west')
+    names = lambda q: [t['name'] for t in client.get('/agent/operator/tenants', params={'q': q}, headers=op).json()]
+    assert names('') == ['Acme Chemicals', 'Zenith']
+    assert names('ACME') == ['Acme Chemicals']
+    assert names('eu') == ['Zenith']
+    assert names('100%') == [] and names('_') == []  # LIKE wildcards are plain text
+
+
+def test_operator_sign_out_ends_that_token_but_a_new_sign_in_at_once_works(op):
+    assert client.post('/agent/operator/logout', headers=op).status_code == 204
+    assert client.get('/agent/operator/me', headers=op).status_code == 401
+    r = client.post('/agent/operator/login', json={'email': OPERATOR, 'password': PASSWORD})
+    fresh = {'Authorization': f"Bearer {r.json()['token']}"}
+    assert client.get('/agent/operator/me', headers=fresh).status_code == 200
+
+
+def test_user_sign_out_ends_that_token_but_a_new_sign_in_at_once_works(op):
+    accept(create(op).json()['invitation']['token'])
+    first = sign_in('boss@acme.example')
+    assert client.post('/agent/auth/logout', headers=first).status_code == 204
+    assert client.get('/agent/auth/me', headers=first).status_code == 401
+    assert client.get('/agent/auth/me', headers=sign_in('boss@acme.example')).status_code == 200
+
+
+def test_a_late_sign_out_does_not_end_a_newer_session(op):
+    accept(create(op).json()['invitation']['token'])
+    a, b = sign_in('boss@acme.example'), sign_in('boss@acme.example')  # B is issued before A's sign-out arrives
+    assert client.post('/agent/auth/logout', headers=a).status_code == 204
+    assert client.get('/agent/auth/me', headers=a).status_code == 401
+    assert client.get('/agent/auth/me', headers=b).status_code == 200
+
+
+def test_a_late_operator_sign_out_does_not_end_a_newer_session(op):
+    r = client.post('/agent/operator/login', json={'email': OPERATOR, 'password': PASSWORD})
+    b = {'Authorization': f"Bearer {r.json()['token']}"}
+    assert client.post('/agent/operator/logout', headers=op).status_code == 204
+    assert client.get('/agent/operator/me', headers=op).status_code == 401
+    assert client.get('/agent/operator/me', headers=b).status_code == 200

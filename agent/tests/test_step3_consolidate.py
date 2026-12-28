@@ -1,7 +1,8 @@
 """Port of server/test/consolidate.test.mjs — greedy consolidation to a target node count."""
 import pytest
 
-from hazop_agent.pipeline.step3.consolidate import assemble_page
+from .test_harness_nodes import node as hazop_node
+from hazop_agent.pipeline.step3.consolidate import assemble_page, merge_hazop
 
 
 def node(nid, **o):
@@ -67,3 +68,20 @@ def test_geometry_and_provenance_are_preserved():
     assert len(n['routes']) == 2
     assert sorted(n['processIds']) == ['proc-1', 'proc-2']
     assert sorted(n['subNodeIds']) == ['a', 'b']
+
+
+def test_nested_merges_keep_setpoints_scoped_to_original_members():
+    entry = {'point': 'LAHH', 'value': '16.40', 'unit': 'm above tank floor',
+             'source': 'test schedule', 'mode': 'HSD receipt'}
+    other_entry = {**entry, 'value': '14.1'}
+    a = node('a', hazop=hazop_node(localId='N1', name='Tank 1', typicalOfName=None, levelSetpoints=[entry]))
+    b = node('b', hazop=hazop_node(localId='N2', name='Tank 2', typicalOfName=None, levelSetpoints=[other_entry]))
+    c = node('c', hazop=hazop_node(localId='N3', name='Transfer', typicalOfName=None))
+    first = run([a, b], [{'id': 'k1', 'aId': 'a', 'bId': 'b'}],
+                [{'pairId': 'k1', 'relatedness': 0.9, 'reasoning': 'r'}], 1)['nodes'][0]
+    merged = merge_hazop([c, first])
+    assert 'levelSetpoints' not in merged
+    assert merged['levelSetpointsByNode'] == [
+        {'nodeId': 'N1', 'nodeName': 'Tank 1', 'setpoints': [entry]},
+        {'nodeId': 'N2', 'nodeName': 'Tank 2', 'setpoints': [other_entry]},
+    ]

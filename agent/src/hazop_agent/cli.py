@@ -96,7 +96,7 @@ def _load_env():
 
 
 # Commands that read or write an organisation's drawings: they need --tenant.
-_TENANT_COMMANDS = {'run', 'worksheet', 'list', 'compare'}
+_TENANT_COMMANDS = {'run', 'worksheet', 'list', 'compare', 'import-harness'}
 
 
 def _resolve_tenant(value):
@@ -122,6 +122,15 @@ def _step_options(args):
         'step3': {'pagePx': args.classify_page_px, 'repair': not args.no_repair},
         'consolidate': pairs,
     }
+
+
+FAILED_STEPS = {
+    'step1': 'Step 1: some parts of the drawing could not be read',
+    'step2': 'Step 2: some parts of the drawing could not be classified',
+    'sheet': 'The C&E table could not be read',
+    'step3': 'Step 3: some nodes could not be built',
+    'consolidate': 'Some nodes could not be merged',
+}
 
 
 def describe_progress(event):
@@ -152,8 +161,8 @@ def describe_progress(event):
         return f"[consolidate] page {event['pageIndex']}: {event['nodes']} nodes -> scoring {event['pairs']} pairs"
     if phase == 'consolidate-skip':
         return f"[consolidate] page {event['pageIndex']}: already <= {event['targetMaxNodes']} nodes"
-    if phase.endswith('failed'):
-        return f"  ! {step} {phase} {event.get('tile', '')} — {event.get('error')}"
+    if phase.endswith('failed'):  # the viewer reads this too: a customer-facing line, the detail is in the log
+        return f"  ! {FAILED_STEPS.get(step, 'Part of the run could not be completed')}. {event.get('error')}"
     return None
 
 
@@ -202,10 +211,21 @@ async def _run(args):
 async def _worksheet(args):
     usage.begin('worksheet', args.job)
     if args.save:
-        from .worksheets import GenerateIn, generate_node_worksheet
-        out = await generate_node_worksheet(args.job, args.node, GenerateIn(replace=args.replace))
+        from fastapi import HTTPException
+
+        from .worksheets import _generate_locked, _generation_nodes, _unique_node, refuse_waiting_rows
+        node = _unique_node(_generation_nodes(args.job, args.node), args.node)
+        try:
+            refuse_waiting_rows(args.job, args.node, node)  # the route's check: --save must not add rows Generate cannot see
+        except HTTPException as err:
+            print(err.detail)
+            return 1
+        # The route now returns a stream, so call the draft-and-save step itself; a node with an identity needs it.
+        out = await _generate_locked(args.job, args.node, node.get('nodeUuid'), node)
         deviations, warnings = out['deviations'], out['warnings']
-        print(f"added {out['added']} deviations, skipped {out['skipped']} already in the worksheet")
+        print(f"added {out['added']} deviations and {out['causesAdded']} causes to {out['rowsExtended']} existing rows, "
+              f"skipped {out['skipped']} repeats of rows already in the worksheet; "
+              f"proposed {out['proposedRows']} deviations and {out['proposedCauses']} causes for review in the viewer")
     else:
         from .pipeline.step4.generate import generate
         out = await generate(args.job, args.node)
@@ -257,7 +277,11 @@ def main(argv=None):
     ws.add_argument('job', help="one of the organisation's job ids")
     ws.add_argument('node', help='node id, e.g. p0-node-1')
     ws.add_argument('--save', action='store_true', help="add the draft to the node's worksheet (skips deviations already there)")
-    ws.add_argument('--replace', action='store_true', help="with --save: delete the node's existing deviations first")
+
+    imp = sub.add_parser('import-harness', parents=[tenant_arg], help='register a completed harness run for worksheet generation')
+    imp.add_argument('run_dir', help='harness run directory')
+    imp.add_argument('pdf', nargs='?', help='the original PDF (default: input/drawing.pdf in the run)')
+    imp.add_argument('--artifacts-dir', help='directory with rebuilt step1, step1-network and step3 artifacts')
 
     samples = sub.add_parser('samples', help='build the reference library of accepted HAZOP worksheets from docs/hazop_samples/')
     samples.add_argument('--force', action='store_true', help='read every report again, not only new or changed ones')
@@ -345,6 +369,11 @@ def _drawing_command(args):
         return 1 if report.get('missing') else 0
     if args.command == 'worksheet':
         return asyncio.run(_worksheet(args))
+    if args.command == 'import-harness':
+        from .harness.import_job import import_run
+        job_id = import_run(args.run_dir, args.pdf, args.artifacts_dir)
+        print(f'Imported harness run as {job_id}')
+        return 0
     if args.command == 'list':
         for job in jobs.list_jobs():
             print(f"{job['jobId']:<48} {','.join(job['artifacts']) or '—'}")

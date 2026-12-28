@@ -1,8 +1,13 @@
-// Features switched off for now. Kept in one place so turning one back on is a one-line change.
+// Features that can be switched off. Kept in one place so changing one is a one-line change.
 
 /**
- * Bots and MCP servers are parked for the multi-tenant rollout: the agent doesn't serve their
- * routes, because their store and secret key are shared by every organisation. Turn this back
- * on only after Bots are made per organisation (design doc, "Bots (parked)").
+ * Bots and MCP servers. Their store and secret key live in each organisation's own folder
+ * (worksheets.db_path, jobs_root), so the agent serves their routes for every organisation.
  */
-export const BOTS_ENABLED = false
+export const BOTS_ENABLED = true
+
+/** New fluid navigation shell (rail, top bar, chat drawer). One-line switch back to the old fixed-width layout. */
+export const SHELL_V6 = true
+
+/** Names the few inklayer-react buttons that ship with no accessible name (see revamp-notes/tooltip-gaps.md). Off = they stay unnamed. */
+export const ENGINE_A11Y_PATCH = true

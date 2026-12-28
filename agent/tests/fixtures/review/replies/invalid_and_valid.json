@@ -1,0 +1,7 @@
+{"changes": [
+ {"itemId": "C1", "type": "add_flag", "reason": "check the tag", "evidence": "crop", "drawingDisagrees": false,
+  "target": [{"key": "entity", "value": "\"tk01-fa4\""}], "value": [{"key": "text", "value": "\"check FA-004\""}]},
+ {"itemId": "C1", "type": "set_field", "reason": "wrong field", "evidence": "crop", "drawingDisagrees": false,
+  "target": [{"key": "entity", "value": "\"tk01-fa4\""}],
+  "value": [{"key": "field", "value": "\"attributes\""}, {"key": "value", "value": "\"x\""}]}
+]}

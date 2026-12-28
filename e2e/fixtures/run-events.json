@@ -1,0 +1,130 @@
+{
+ "_source": "recorded job pid-sample-8c299cdeb0b7 (pid-sample.pdf); events rebuilt from its step artifacts with describe_progress; no timestamps (the client stamps arrival); result.document and finding details trimmed",
+ "events": [
+  {
+   "type": "started",
+   "runId": "cd45cb5d4657439db1559b14df816d2e"
+  },
+  {
+   "type": "run",
+   "jobId": "pid-sample-8c299cdeb0b7",
+   "cached": false
+  },
+  {
+   "type": "progress",
+   "message": "[step1] page 0: 6 tiles, 59 text items, 101 vector segments"
+  },
+  {
+   "type": "progress",
+   "message": "  p0-tile-0-0: 16 entities"
+  },
+  {
+   "type": "progress",
+   "message": "  p0-tile-0-1: 14 entities"
+  },
+  {
+   "type": "progress",
+   "message": "  p0-tile-0-2: 6 entities"
+  },
+  {
+   "type": "progress",
+   "message": "  p0-tile-1-0: 12 entities"
+  },
+  {
+   "type": "progress",
+   "message": "  p0-tile-1-1: 13 entities"
+  },
+  {
+   "type": "progress",
+   "message": "  p0-tile-1-2: 6 entities"
+  },
+  {
+   "type": "step",
+   "step": "step1",
+   "status": "computed"
+  },
+  {
+   "type": "step",
+   "step": "network",
+   "status": "computed"
+  },
+  {
+   "type": "progress",
+   "message": "[step2] page 0: classifying 31 entities"
+  },
+  {
+   "type": "progress",
+   "message": "  -> 10 processes proposed"
+  },
+  {
+   "type": "step",
+   "step": "step2",
+   "status": "computed"
+  },
+  {
+   "type": "progress",
+   "message": "[sheet] page 0: reading the C&E table; 0 red strokes, 0 red text runs"
+  },
+  {
+   "type": "progress",
+   "message": "  -> 0 C&E rows"
+  },
+  {
+   "type": "step",
+   "step": "sheet",
+   "status": "computed"
+  },
+  {
+   "type": "progress",
+   "message": "[step3] page 0: building nodes from 10 processes and 0 C&E rows"
+  },
+  {
+   "type": "progress",
+   "message": "  -> 3 nodes proposed, 0 validation errors"
+  },
+  {
+   "type": "step",
+   "step": "step3",
+   "status": "computed"
+  },
+  {
+   "type": "result",
+   "jobId": "pid-sample-8c299cdeb0b7",
+   "threadId": "pid-sample-8c299cdeb0b7",
+   "fileName": "pid-sample.pdf",
+   "consolidated": false,
+   "validation": [
+    {
+     "pageIndex": 0,
+     "counts": {
+      "error": 0,
+      "warning": 12,
+      "info": 1
+     }
+    }
+   ],
+   "summaries": {
+    "step1": {
+     "entities": 37
+    },
+    "network": {
+     "spans": 6,
+     "pipes": 4,
+     "spansWithFlow": 0
+    },
+    "step2": {
+     "processes": 10
+    },
+    "sheet": {
+     "interlocks": 0
+    },
+    "step3": {
+     "nodes": 3,
+     "errors": 0,
+     "warnings": 12
+    }
+   },
+   "issues": []
+  }
+ ]
+}

@@ -95,6 +95,18 @@ def test_render_region_scales_the_longest_side_to_target(page):
     assert (pix.width, pix.height) == (out['width'], out['height'])
 
 
+def test_render_region_on_a_rotated_page_renders_the_visible_region():
+    doc = pymupdf.open()
+    raw = doc.new_page(width=842, height=595)
+    raw.draw_rect(pymupdf.Rect(40, 40, 140, 140), color=(0, 0, 0), fill=(0, 0, 0))  # unrotated space
+    raw.set_rotation(270)
+    visible = pymupdf.Rect(40, 40, 140, 140) * raw.rotation_matrix
+    w, h = raw.rect.width, raw.rect.height
+    region = {'x': visible.x0 / w, 'y': visible.y0 / h, 'width': visible.width / w, 'height': visible.height / h}
+    pix = pymupdf.Pixmap(render_region(raw, region, target_px=100)['png'])
+    assert sum(pix.samples) / len(pix.samples) < 30  # the black square fills the crop
+
+
 @pytest.mark.parametrize('rotation', [0, 90, 180, 270])
 def test_render_region_shows_the_visible_region_on_rotated_pages(rotation):
     doc = pymupdf.open()

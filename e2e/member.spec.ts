@@ -7,12 +7,12 @@ test('member: admin-only controls are disabled, worksheet stays editable, no tea
 
   await page.getByRole('button', { name: /HAZOP worksheet/ }).click()
   await expect(page.getByRole('button', { name: 'Generate worksheet' })).toBeDisabled()
-  await expect(page.getByRole('button', { name: 'Replace with new draft' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Replace with new draft' })).toHaveCount(0) // removed: the server refuses replace
   await expect(page.getByRole('button', { name: 'Add deviation' })).toBeVisible()
-  await expect(page.getByTitle('Click to edit').first()).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Export CSV' })).toBeEnabled()
+  await expect(page.locator('.ws-text[role="button"]').first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Export Excel' })).toBeEnabled()
 
-  await page.getByRole('button', { name: 'Close worksheet' }).click()
+  await page.getByRole('button', { name: 'Back to drawing' }).click()
   await page.getByRole('button', { name: /^Team/ }).click()
   await expect(page.getByRole('button', { name: 'Invite member' })).toHaveCount(0)
   expect(calls).not.toContain('GET /agent/users')

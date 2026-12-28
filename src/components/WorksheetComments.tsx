@@ -28,6 +28,7 @@ import {
 import { buildCommentMessage } from "../lib/commentPrompt";
 import type { Deviation } from "../lib/hazopApi";
 import { useRole } from "../lib/role";
+import { tip } from "../design/tooltipCopy";
 import "./WorksheetComments.css";
 
 /** The threads of one node, kept in step with what the server sends back after each change. */
@@ -293,7 +294,7 @@ function CommentView({
             aria-label={
               thread.status === "open" ? "Resolve thread" : "Reopen thread"
             }
-            title={thread.status === "open" ? "Resolve" : "Reopen"}
+            data-tip={tip(thread.status === "open" ? "comment.resolve" : "comment.reopen")}
             disabled={ctl.busy}
             onClick={() =>
               ctl.run(async () =>
@@ -610,6 +611,7 @@ export function CommentsLayer({
   deviations,
   onSendToAgent,
   agentBusy = false,
+  overlaysSuspended = false,
   children,
 }: {
   comments: Threads;
@@ -622,6 +624,7 @@ export function CommentsLayer({
   onSendToAgent?: (message: string, display: string) => void;
   /** The chat is mid-run: "Send to Sparrow" is off until it finishes (the comment itself still posts). */
   agentBusy?: boolean;
+  overlaysSuspended?: boolean;
   children: ReactNode;
 }) {
   const { canEditWorksheet } = useRole();
@@ -718,10 +721,11 @@ export function CommentsLayer({
   /** Esc closes the topmost popover first; only then does it reach the worksheet. */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || !(movingId || activeId || drafts.length))
+      if (e.key !== "Escape" || overlaysSuspended || !(movingId || activeId || drafts.length))
         return;
       // Esc inside a cell being edited belongs to the cell (it discards the edit); just drop the pending bubble.
       const focus = document.activeElement;
+      if (focus?.closest('.ds-popover[role="menu"]')) return;
       if (
         (focus instanceof HTMLTextAreaElement ||
           focus instanceof HTMLInputElement) &&
@@ -739,17 +743,17 @@ export function CommentsLayer({
 
   /** A press outside the table and the popovers drops an unsent draft. */
   useEffect(() => {
-    const onDown = (e: MouseEvent) => {
+    const onDown = (e: PointerEvent) => {
       const t = e.target as Element;
       if (
         drafts.length &&
-        !t.closest(".cm-pop") &&
+        !t.closest(".cm-pop, .ds-popover") &&
         !scroller.current?.contains(t)
       )
         clearDrafts();
     };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
   });
 
   /** Tints the blocks a draft, or the hovered / open thread, points at. */
@@ -805,6 +809,7 @@ export function CommentsLayer({
       target instanceof HTMLInputElement
     ) {
       const { selectionStart: s, selectionEnd: en, value } = target;
+      if (target.closest(".ds-ws-meta")) return; // the Parameter box edits the row; it is not the row's text
       if (s !== null && en !== null && s !== en && value.slice(s, en).trim())
         pick(
           draftOf(block, {
@@ -919,7 +924,7 @@ export function CommentsLayer({
         )}
       </div>
       {createPortal(
-        <>
+        <div hidden={overlaysSuspended}>
           {movingId && (
             <div className="cm-pop cm-hint">
               Click a block to move the pin. Esc cancels.
@@ -984,7 +989,7 @@ export function CommentsLayer({
               onMove={() => (setActiveId(null), setMovingId(active.id))}
             />
           )}
-        </>,
+        </div>,
         document.body,
       )}
     </CommentsContext.Provider>

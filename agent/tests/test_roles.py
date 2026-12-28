@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from hazop_agent.auth import current_user
 from hazop_agent.operators import current_operator
+from hazop_agent.pipeline import jobs
 from hazop_agent.server import app
 
 from .conftest import user_as
@@ -57,6 +58,30 @@ MATRIX = [
     ('POST', '/agent/invitations', ADMIN),
     ('DELETE', '/agent/invitations/x', ADMIN),
 ]
+
+
+# The review loop and the harness: reads for all, answers and decisions for admin + member, Send and harness runs for admin.
+# A job that exists comes first: the review router answers 404 for an unknown job before it checks the role.
+REVIEW = [
+    ('GET', '/agent/jobs/{job}/review/cards/c/preview', ALL),
+    ('POST', '/agent/jobs/{job}/review/estimate', ALL),
+    ('GET', '/agent/harness/runs/x', ALL),
+    ('PUT', '/agent/jobs/{job}/review/items/i', WORKSHEET),
+    ('POST', '/agent/jobs/{job}/review/cards/c/accept', WORKSHEET),
+    ('POST', '/agent/jobs/{job}/review/cards/c/undo', WORKSHEET),
+    ('POST', '/agent/jobs/{job}/review/manual', WORKSHEET),
+    ('POST', '/agent/jobs/{job}/review/send', ADMIN),
+    ('POST', '/agent/harness/run', ADMIN),
+]
+
+
+@pytest.mark.parametrize('role', ALL)
+@pytest.mark.parametrize('method,path,allowed', REVIEW)
+def test_review_and_harness_roles(jobs_dir, role, method, path, allowed):
+    jobs.ensure_job('j')
+    app.dependency_overrides[current_user] = lambda: user_as(role)
+    status = client.request(method, path.format(job='j'), json={}).status_code
+    assert (status == 403) == (role not in allowed), f'{role} {method} {path} -> {status}'
 
 
 @pytest.mark.parametrize('role', ALL)

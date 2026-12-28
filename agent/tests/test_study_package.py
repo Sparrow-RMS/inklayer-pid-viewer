@@ -99,3 +99,10 @@ def test_stored_documents_download_safely(jobs_dir):
     assert got.headers['content-disposition'].startswith('inline') and got.headers['x-content-type-options'] == 'nosniff'
     got = client.get(f"/agent/hazop/documents/{page['id']}/file")
     assert got.headers['content-disposition'].startswith('attachment') and got.headers['x-content-type-options'] == 'nosniff'
+
+
+def test_a_dot_study_id_is_404_and_stores_nothing(jobs_dir):
+    for bad in ('%2e', '%2e%2e'):
+        assert client.get(f'/agent/hazop/studies/{bad}/package').status_code == 404
+        assert upload('pid', study=bad).status_code == 404
+    assert not (jobs_dir / 'documents').exists() and not (jobs_dir.parent / 'documents').exists()

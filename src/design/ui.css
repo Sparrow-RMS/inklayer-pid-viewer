@@ -1,0 +1,124 @@
+/* Shared v5 pieces (Button, IconButton, Chip, NodeChip, Pill, Card, EmptyState, Tabs, Accordion, Composer, Icon).
+   Classes are prefixed sp-. Every value comes from tokens.css.
+   Touch: on (pointer: coarse) every target is at least 44px. Buttons grow; icon buttons and chips keep their drawn size
+   and get the 44px box from a ::before layer (so the box is 44px and the picture is not bigger). */
+
+.sp-i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.sp-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ---- Button ---- */
+.sp-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: var(--h-btn); padding: 0 14px; border: 1px solid var(--btn-line); border-radius: var(--r-pill); background: var(--card); color: var(--ink); font: 600 13px/1.2 var(--font-ui); white-space: nowrap; cursor: pointer; }
+.sp-btn:hover:not(:disabled) { background: var(--btn-h); border-color: var(--btn-line-h); }
+.sp-btn:disabled { opacity: .6; cursor: default; }
+.sp-btn--sm { min-height: var(--h-btn-sm); padding: 0 10px; font-size: 12px; }
+.sp-btn--flat { border-color: transparent; background: none; color: var(--ink2); }
+.sp-btn--flat:hover:not(:disabled) { background: var(--seg); border-color: transparent; }
+.sp-btn--pri { background: var(--brand-btn); border-color: var(--brand-btn); color: #fff; box-shadow: var(--sh-btn); }
+.sp-btn--pri:hover:not(:disabled) { background: var(--brand-h); border-color: var(--brand-h); }
+.sp-btn--acc { background: var(--green-t); border-color: #A9D9B8; color: var(--brand-d); box-shadow: none; }
+.sp-btn--acc:hover:not(:disabled) { background: var(--brand-t2); border-color: #8CCB9F; }
+.sp-btn--lime { background: var(--lime); border-color: var(--lime); color: var(--forest); font-weight: 700; }
+.sp-btn--lime:hover:not(:disabled) { background: var(--lime-h); border-color: var(--lime-h); }
+.sp-cnt { align-self: center; padding: 0 7px; border-radius: var(--r-pill); background: var(--seg); color: var(--mut); font-size: 11px; font-weight: 600; line-height: 18px; }
+.sp-cnt--amber { background: var(--amber-t); color: var(--amber); }
+.sp-btn--pri .sp-cnt { background: rgba(255, 255, 255, .22); color: #fff; }
+
+/* Split button: the main action and an arrow that opens a menu */
+.sp-split { display: inline-flex; }
+.sp-split > .sp-btn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.sp-split > .sp-btn:last-child { min-width: 34px; padding: 0 8px; margin-left: -1px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.sp-split > .sp-btn--sm:last-child { min-width: 30px; }
+.sp-split > .sp-btn--pri:last-child { border-left-color: rgba(255, 255, 255, .35); }
+
+/* ---- Icon button: 32px, 6px radius, pressed = green tint ---- */
+.sp-ibtn { position: relative; isolation: isolate; width: var(--h-ibtn); height: var(--h-ibtn); display: inline-grid; place-items: center; padding: 0; border: 1px solid transparent; border-radius: var(--r-input); background: none; color: var(--ink2); cursor: pointer; }
+.sp-ibtn:hover:not(:disabled) { background: var(--seg); }
+.sp-ibtn[aria-pressed='true'] { background: var(--brand-t); color: var(--brand-d); border-color: var(--brand-t2); }
+.sp-ibtn:disabled { opacity: .5; cursor: default; }
+.sp-ibtn--round { border-radius: 50%; }
+.sp-ibtn--send { width: var(--h-input); height: var(--h-input); border-radius: 50%; border: 0; background: var(--brand-btn); color: #fff; }
+.sp-ibtn--send:hover:not(:disabled) { background: var(--brand-h); }
+.sp-ibtn--send:disabled { background: var(--btn-line); opacity: 1; }
+.sp-ibtn .sp-badge { position: absolute; top: -3px; right: -3px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--r-pill); background: var(--amber-t); color: var(--amber); border: 1px solid var(--amber-b); font: 700 10px/14px var(--font-ui); text-align: center; }
+
+/* ---- Chip: mono tag, pressed = filled. NodeChip: node colour via --c. Pill, NeedChip ---- */
+.sp-chip { position: relative; isolation: isolate; display: inline-flex; align-items: center; min-height: 28px; padding: 0 10px; border: 1px solid var(--brand-t2); border-radius: var(--r-chip); background: var(--brand-t); color: var(--brand-d); font: 500 var(--fs-chip) var(--mono); cursor: pointer; }
+.sp-chip:hover:not(:disabled) { border-color: var(--brand); }
+.sp-chip[aria-pressed='true'] { background: var(--brand-btn); border-color: var(--brand-btn); color: #fff; }
+.sp-chip--more { background: var(--card); border-color: var(--line); color: var(--ink2); font: 600 var(--fs-chip) var(--font-ui); }
+.sp-chip:disabled { opacity: .6; cursor: default; }
+span.sp-chip { cursor: default; }
+
+.sp-nchip { display: inline-grid; place-items: center; min-width: 32px; height: 24px; padding: 0 7px; border: 1.5px solid var(--c, var(--node-1)); background: color-mix(in srgb, var(--c, var(--node-1)) 13%, #fff); color: var(--ink); border-radius: var(--r-chip); font: 600 var(--fs-chip) var(--mono); }
+button.sp-nchip { position: relative; isolation: isolate; cursor: pointer; }
+button.sp-nchip[aria-pressed='true'] { background: color-mix(in srgb, var(--c, var(--node-1)) 30%, #fff); }
+
+.sp-pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border: 1px solid var(--field-line); border-radius: var(--r-pill); background: var(--card); color: var(--mut); font: 600 var(--fs-chip) var(--font-ui); white-space: nowrap; }
+.sp-pill--ok { background: var(--green-t); border-color: var(--green-b); color: var(--green); }
+.sp-pill--bad { background: var(--red-t); border-color: transparent; color: var(--red); }
+.sp-pill--amber { background: var(--amber-t); border-color: var(--amber-b); color: var(--amber-ink); }
+.sp-pill--quiet { background: var(--chip-bg); border-color: transparent; font-weight: 500; font-size: var(--fs-xs); }
+.sp-needchip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border: 1px solid var(--amber-b); border-radius: var(--r-pill); background: var(--amber-t); color: var(--amber-ink); font: 600 var(--fs-chip) var(--font-ui); white-space: nowrap; }
+button.sp-needchip { position: relative; isolation: isolate; cursor: pointer; }
+button.sp-needchip:hover { background: #FCE9B8; }
+
+/* ---- Card, EmptyState ---- */
+.sp-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-card); }
+.sp-card--chat { border-radius: var(--r-chat); padding: 13px; }
+.sp-card--pad { padding: 16px; }
+.sp-empty { margin: auto; max-width: 250px; padding: 24px; text-align: center; color: var(--mut); }
+.sp-empty-tile { width: 44px; height: 44px; margin: 0 auto 12px; display: grid; place-items: center; border-radius: var(--r-chat); background: var(--brand-t); color: var(--brand); }
+.sp-empty-tile .sp-i { width: 20px; height: 20px; }
+.sp-empty b { display: block; margin-bottom: 4px; color: var(--ink); }
+
+/* ---- Tabs: underline, selected 650 with a 2px green line, count badge ---- */
+.sp-tabs { display: flex; flex: 1; min-width: 0; }
+.sp-tab { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--h-touch); margin-top: 2px; padding: 0 8px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--mut); font: 500 var(--fs-lg) var(--font-ui); cursor: pointer; }
+.sp-tab[aria-selected='true'] { color: var(--ink); font-weight: 650; border-bottom-color: var(--brand); }
+.sp-tab-count { min-width: 18px; padding: 0 5px; border-radius: var(--r-pill); background: var(--seg); color: var(--mut); font: 600 var(--fs-2xs)/17px var(--font-ui); text-align: center; }
+
+/* ---- Accordion: button header, aria-expanded, chevron turns 90deg ---- */
+.sp-acc-head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: var(--h-touch); padding: 6px 2px; border: 0; background: none; color: var(--brand-d); font: 500 var(--fs-sm2) var(--font-ui); text-align: left; cursor: pointer; }
+.sp-acc-chev { margin-left: auto; color: var(--mut); transition: transform .15s; }
+.sp-acc-head[aria-expanded='true'] .sp-acc-chev { transform: rotate(90deg); }
+.sp-acc-body[hidden] { display: none; }
+.sp-acc--card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-chat); overflow: hidden; }
+.sp-acc--card > .sp-acc-head { padding: 10px 12px; color: var(--ink); font-size: var(--fs-md); }
+.sp-acc--card > .sp-acc-head:hover { background: var(--band); }
+.sp-acc--card > .sp-acc-body { border-top: 1px solid var(--line2); padding: 12px; background: #FBFBFC; }
+.sp-acc-tile { width: 28px; height: 28px; display: grid; place-items: center; flex: none; border-radius: 7px; background: var(--brand-t); color: var(--brand); }
+.sp-acc-tile--ok { background: var(--green-t); color: var(--green); }
+.sp-acc-text { flex: 1; min-width: 0; }
+.sp-acc-text b { display: block; font-size: var(--fs-md); font-weight: 600; }
+.sp-acc-text small { display: block; font-size: var(--fs-sm); color: var(--mut); font-weight: 400; }
+
+/* ---- Composer: .cbox textarea + round send button ---- */
+.sp-cbox { display: flex; gap: 8px; align-items: flex-end; padding: 5px 5px 5px 12px; border: 1px solid var(--field-line); border-radius: 8px; background: var(--card); }
+.sp-cbox:focus-within { border-color: var(--brand); box-shadow: var(--ring); }
+.sp-cbox textarea { flex: 1; min-width: 0; max-height: 120px; padding: 7px 0; border: 0; outline: 0; resize: none; background: none; font: 16px/1.4 var(--font-ui); color: var(--ink); }
+.sp-comp { padding: 12px 14px calc(14px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); }
+
+/* ---- Touch: 44px boxes ---- */
+@media (pointer: coarse) {
+  .sp-btn, .sp-btn--sm { min-height: var(--h-touch); }
+  .sp-split > .sp-btn:last-child { min-width: var(--h-touch); }
+  .sp-ibtn { width: var(--h-touch); height: var(--h-touch); border: 0; background: none !important; }
+  .sp-ibtn::before { content: ''; position: absolute; inset: 6px; z-index: -1; border: 1px solid transparent; border-radius: var(--r-input); }
+  .sp-ibtn--round::before, .sp-ibtn--send::before { border-radius: 50%; }
+  .sp-ibtn:hover:not(:disabled)::before { background: var(--seg); }
+  .sp-ibtn[aria-pressed='true']::before { background: var(--brand-t); border-color: var(--brand-t2); }
+  .sp-ibtn--send { border: 0; background: none !important; }
+  .sp-ibtn--send::before { background: var(--brand-btn); inset: 5px; }
+  .sp-ibtn--send:disabled::before { background: var(--btn-line); }
+  .sp-chip, button.sp-nchip, button.sp-needchip { min-height: var(--h-touch); border-color: transparent !important; background: none !important; }
+  button.sp-nchip { min-width: var(--h-touch); height: var(--h-touch); }
+  .sp-chip::before, button.sp-nchip::before, button.sp-needchip::before { content: ''; position: absolute; inset: 8px 0; z-index: -1; border: 1px solid var(--brand-t2); border-radius: var(--r-chip); background: var(--brand-t); }
+  .sp-chip:not(span)[aria-pressed='true']::before { background: var(--brand-btn); border-color: var(--brand-btn); }
+  .sp-chip--more::before { background: var(--card); border-color: var(--line); }
+  button.sp-nchip::before { inset: 10px 6px; border: 1.5px solid var(--c, var(--node-1)); background: color-mix(in srgb, var(--c, var(--node-1)) 13%, #fff); }
+  button.sp-needchip::before { inset: 8px 0; border-color: var(--amber-b); background: var(--amber-t); border-radius: var(--r-pill); }
+  span.sp-chip { min-height: 28px; background: var(--brand-t) !important; border-color: var(--brand-t2) !important; }
+  span.sp-chip::before { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) { .sp-acc-chev { transition: none; } }

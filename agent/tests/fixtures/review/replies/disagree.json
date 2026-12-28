@@ -1,0 +1,5 @@
+{"changes": [
+ {"itemId": "C1", "type": "add_flag", "reason": "r", "evidence": "the drawing shows a blind here", "drawingDisagrees": true,
+  "target": [{"key": "entity", "value": "\"tk01-fa4\""}],
+  "value": [{"key": "text", "value": "\"x\""}]}
+]}
