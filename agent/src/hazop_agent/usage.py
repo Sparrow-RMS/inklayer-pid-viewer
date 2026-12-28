@@ -39,7 +39,7 @@ BUILT_IN_PRICES = {
     'claude-fable-5-2': {'input': 8.0, 'output': 40.0, 'cacheRead': 0.20, 'cacheWrite': 10.0},
 }
 
-FEATURES = ('pipeline', 'worksheet', 'chat', '3d-view', '3d-nodes', 'survey', 'other')
+FEATURES = ('pipeline', 'worksheet', 'chat', '3d-view', '3d-nodes', 'survey', 'client-review', 'other')
 
 # What the current work is for, and on which drawing: set where the work starts (activity()).
 _activity: ContextVar[tuple[str, str | None]] = ContextVar('usage_activity', default=('other', None))

@@ -157,6 +157,23 @@ The viewer uses whichever provider the server was started with
 stored by node id (`p0-node-1`, ...), which both providers use, so draft
 worksheets on one provider at a time.
 
+## Client review
+
+`/agent/client-review` (`src/hazop_agent/client_review/api.py`) checks a client's node-marked P&ID against their own
+HAZOP workbook. Writes are admin-only, like the other runs.
+
+    POST /agent/client-review?fileName=marked.pdf          the PDF as the body -> {"id": ...}
+    PUT  /agent/client-review/{id}/worksheet?fileName=     the .xlsx as the body
+    POST /agent/client-review/{id}/run?mode=compare        or mode=drawing: only lists what the drawing shows
+    GET  /agent/client-review/{id}                         status and steps, then the findings or the extraction
+    GET  /agent/client-review/{id}/files/report.html       also extraction.xlsx (mode=drawing) and marked.pdf
+
+Two steps need the pipeline's model (`PIPELINE_PROVIDER`). Without a key the run still finishes with the code checks
+and says that nothing was judged. A drawing that is only a picture needs `tesseract` on the server.
+`CLIENT_REVIEW_CONCURRENCY` (default 1) and `CLIENT_REVIEW_TIMEOUT` (seconds, default 600) limit the file reading.
+Results are in `<organisation>/.client-reviews/<id>/`. The same steps run from the command line:
+`python -m hazop_agent.client_review --help`. What to build next: `docs/client-review-prompt.md`.
+
 ## 3D plant view
 
 **3D view** in the viewer's toolbar sends the open PDF to Claude

@@ -37,6 +37,8 @@ documents and readiness checklist) in study_package.py; both under /agent/hazop/
 The 3D plant view (Claude draws the P&ID as a Three.js page) is in plant3d.py,
 under /agent/plant3d. The 3D nodes view (the pipeline's own entities and
 pipes in 3D, so nodes map onto it) is in plant_scene.py, under /agent/plant-scene.
+The client review (a client's node-marked P&ID checked against their own HAZOP workbook) is in
+client_review/api.py, under /agent/client-review.
 Bots and MCP servers (bots/routes.py) are under /agent/bots and /agent/mcp-servers; their store and
 secret key are per organisation (worksheets.db_path, jobs_root).
 The review loop (review/api.py, /agent/jobs/{job}/review) and the extraction harness
@@ -73,6 +75,7 @@ from . import chat as chat_agent
 from .auth import require, signed_in, writes_need
 from .auth import router as auth_router
 from .bots.routes import router as bots_router
+from .client_review.api import router as client_review_router
 from .comments import router as comments_router
 from .errors import OTHER, public_error
 from .graph.builder import graph
@@ -137,7 +140,7 @@ app.include_router(comments_router, dependencies=[Depends(writes_need('admin', '
 app.include_router(harness_router, dependencies=[Depends(writes_need('admin'))])
 app.include_router(review_router)
 app.include_router(study_package_router, dependencies=[Depends(writes_need('admin')), Depends(grasim_sync.after_write)])
-for _router in (plant3d_router, plant_scene_router, library_router, bots_router):
+for _router in (plant3d_router, plant_scene_router, library_router, bots_router, client_review_router):
     app.include_router(_router, dependencies=[Depends(writes_need('admin'))])
 
 

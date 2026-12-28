@@ -88,7 +88,7 @@ export const revokeApiKey = (id: string, keyId: string) => request<void>(`${keys
 
 // --- billing: what each organisation's AI use costs (agent usage.py) ---------------------------
 
-export const FEATURES = ['pipeline', 'worksheet', 'chat', '3d-view', '3d-nodes', 'survey', 'other'] as const
+export const FEATURES = ['pipeline', 'worksheet', 'chat', '3d-view', '3d-nodes', 'survey', 'client-review', 'other'] as const
 export type Feature = typeof FEATURES[number]
 export interface Tokens { input: number; output: number; cacheRead: number; cacheWrite: number }
 export interface Totals { calls: number; cost: number; unpricedCalls: number; tokens: Tokens; drawingsRun: number }

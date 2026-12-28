@@ -313,7 +313,7 @@ function ConsoleHeader({ operator, onSignOut }: { operator: Operator; onSignOut:
 // --- billing ------------------------------------------------------------------------------------
 
 const FEATURE_LABELS: Record<Feature, string> = {
-  pipeline: 'HAZOP pipeline', worksheet: 'Worksheet drafts', chat: 'Chat', '3d-view': '3D view', '3d-nodes': '3D nodes', survey: 'Survey', other: 'Other',
+  pipeline: 'HAZOP pipeline', worksheet: 'Worksheet drafts', chat: 'Chat', '3d-view': '3D view', '3d-nodes': '3D nodes', survey: 'Survey', 'client-review': 'Client review', other: 'Other',
 }
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const money = (value: number) => (value > 0 && value < 0.005 ? '< $0.01' : dollars.format(value))
