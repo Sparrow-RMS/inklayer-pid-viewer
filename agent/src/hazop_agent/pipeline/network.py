@@ -39,18 +39,20 @@ from .pdf import _normalizer
 
 log = logging.getLogger(__name__)
 
-# Stroke widths (pt) of pipes on the sheets seen so far: 0.48 normal, 0.72 revised.
-PIPE_WIDTHS = (0.48, 0.72)
-# A sheet with no stroke wider than a hairline (some AutoCAD plots) cannot
-# tell pipe from detail by weight; its pipes are the hairlines themselves.
-HAIRLINE_WIDTHS = (0.0,)
-WIDTH_TOL = 0.03
+# Pipe is told from detail by shape, length and position, never by stroke width:
+# widths differ from sheet to sheet (0.48 and 0.72 pt on some, hairlines or 0.375 pt
+# on others), and a plotted sheet may draw every line at the same width.
+ARROW_AXIS_WIDTH = 0.48  # pt, the width given to a stroke made up along an arrowhead's axis
+OUTLINE_MAX = 1.0    # pt: a fill-only shape this thin is a line drawn as its own outline
 AXIS_TOL = 0.6       # pt off-axis a stroke may be and still count as straight
 JOIN_GAP = 14.0      # pt: largest straight-ahead gap bridged unconditionally (crossings, labels)
 SYMBOL_GAP = 40.0    # pt: a longer gap is bridged when symbol strokes sit in it, on the line
 SYMBOL_MARKS = 2     # strokes needed in such a gap (valve bowtie, flanges, strainer)
 SYMBOL_ACROSS = 8.0  # pt either side of the line a symbol stroke may sit
-LANE_TOL = 1.0       # pt sideways two collinear pieces may sit and still be one run
+LANE_TOL = 1.0       # pt sideways two collinear pieces may sit and still be one run, at most...
+LANE_WEIGHTS = 2.0   # ...and at most this many times the drawing's pipe line weight (lane_tolerance)...
+LANE_TOL_MIN = 0.3   # ...but never less than this
+HAIRLINE_MAX = 0.05  # pt: a line weight up to this is a hairline, which says nothing about the drawing
 TOUCH = 2.5          # pt: end-to-run or end-to-symbol contact
 NOZZLE_REACH = 8.0   # pt: a pipe end or valve this close to equipment is on its nozzle (stub + flange)
 MIN_RUN = 12.0       # pt: shorter runs are symbol detail, not pipe
@@ -60,6 +62,7 @@ DASH_GAPS = 4        # a run broken this many times...
 DASH_DENSITY = 2.5   # ...at more than this many gaps per 100 pt is a dash-dot line
 HATCH_REACH = 20.0   # pt: diagonal hatching this close to a run makes it a wall
 HATCH_DENSITY = 3.0  # parallel hatch strokes per 100 pt of run...
+HATCH_PURITY = 0.5   # ...that are at least this share of the slanted strokes beside it...
 HATCH_MIN_STROKES = 10 # ...and at least this many, on a run at least
 HATCH_MIN_RUN = 120.0   # this long; short pipe pieces between valves sit beside bowties
 STUB_MAX = 25.0      # pt: an isolated span shorter than this, touching nothing, is symbol detail
@@ -68,8 +71,11 @@ HATCH_STROKE_MAX = 40.0  # pt: diagonal strokes up to this long can be hatching
 SHELL_MAX = 0.25      # share of the page an equipment shell may span
 SYMBOL_OUTLINE_MAX = 30.0  # pt: a closed shape thinner than this is a symbol, not pipe
 FRAME_SPAN = 0.8     # a rule spanning this share of the page is frame / column furniture
+INSET_FRAME_MIN = 0.3  # share of the page height full-width rules must enclose to be an inset sheet's frame
 TABLE_ROWS = 3       # ruled rows of one width that make a table...
 TABLE_MIN_WIDTH = 40.0  # pt wide at least...
+TABLE_MIN_HEIGHT = 3.0  # pt: a piece of side rule closing such rows is at least this tall...
+TABLE_SIDE_COVER = 0.9  # ...and the pieces cover this share of the rows' height on both sides
 TABLE_WORDS = re.compile(r'\b(REV|DATE|DRAWN|CHKD|CHECKED|APPD|APPROVED|SCALE|SHEET|TITLE|DWG|LEGEND|LINE TYPE|SERVICE|DESCRIPTION)\b', re.I)
 TABLE_MIN_WORDS = 2  # ...and holding this many different title-block words is title block / legend, not pipe
 ARROW_SIZE = (1.5, 9.0)  # pt: arrowhead extent
@@ -105,6 +111,40 @@ def _visible(path, matrix):
     return {**path, 'items': items, 'rect': (path['rect'] * matrix).normalize()}
 
 
+def _outlined_strokes(path):
+    """The straight legs of a line the PDF draws as its own filled outline rather
+    than as a stroke, each as a stroke along its centre; [] for anything else.
+
+    Plot drivers and raster-to-vector exports turn every stroke into a thin filled
+    shape with rounded caps, so a sheet from one has almost no stroked pipe at all.
+    A pipe with bends becomes one outline: an L or a U of thin legs. A leg is two
+    parallel axis-aligned edges of the outline at most OUTLINE_MAX apart, running
+    side by side for at least PIECE_MIN; a filled symbol body or arrowhead has no
+    such pair."""
+    if path.get('type') != 'f':
+        return []
+    edges = {'H': [], 'V': []}
+    for it in path['items']:
+        if it[0] != 'l':
+            continue
+        a, b = it[1], it[2]
+        if abs(a.y - b.y) <= AXIS_TOL and abs(a.x - b.x) >= PIECE_MIN:
+            edges['H'].append(((a.y + b.y) / 2, min(a.x, b.x), max(a.x, b.x)))
+        elif abs(a.x - b.x) <= AXIS_TOL and abs(a.y - b.y) >= PIECE_MIN:
+            edges['V'].append(((a.x + b.x) / 2, min(a.y, b.y), max(a.y, b.y)))
+    legs = []
+    for o, side in edges.items():
+        side.sort()
+        for i, (c, lo, hi) in enumerate(side):
+            for c2, lo2, hi2 in side[i + 1:]:
+                if c2 - c > OUTLINE_MAX:
+                    break
+                if c2 - c > 0.01 and min(hi, hi2) - max(lo, lo2) >= PIECE_MIN:
+                    # The longer edge is the leg's outer side: at a bend the inner edge stops a width short.
+                    legs.append({'o': o, 'c': (c + c2) / 2, 'lo': min(lo, lo2), 'hi': max(hi, hi2), 'w': c2 - c})
+    return legs
+
+
 def trace_page(page, page_index, entities, text_items):
     """Reads the page's strokes and builds the network. The only impure call."""
     _, matrix = _normalizer(page)
@@ -125,8 +165,15 @@ def trace_page(page, page_index, entities, text_items):
         if lettering and in_lettering(path['rect'].tl, path['rect'].br):
             continue
         width = path.get('width') or 0
-        color = path.get('color') or ()
+        color = path.get('color') or path.get('fill') or ()
         red = len(color) >= 3 and color[0] > 0.6 and color[1] < 0.35 and color[2] < 0.35
+        legs = _outlined_strokes(path)
+        if legs:
+            straight += [{**leg, 'red': red, 'symbol': False, 'path': n_path} for leg in legs]
+            continue
+        # A fill-only shape's slanted edges are the sides of filled lettering or a
+        # symbol body, never hatching: lettering in a slanted font lines them all up.
+        filled_only = path.get('type') == 'f'
         lines = [it for it in path['items'] if it[0] == 'l']
         closed = bool(path.get('closePath')) or any(it[0] in ('re', 'qu') for it in path['items']) or (
             len(lines) >= 3 and math.hypot(lines[0][1].x - lines[-1][2].x, lines[0][1].y - lines[-1][2].y) < 0.5)
@@ -153,7 +200,7 @@ def trace_page(page, page_index, entities, text_items):
             elif abs(a.x - b.x) <= AXIS_TOL and abs(a.y - b.y) > 0.5:
                 straight.append({'o': 'V', 'c': (a.x + b.x) / 2, 'lo': min(a.y, b.y), 'hi': max(a.y, b.y), 'w': width, 'red': red, 'symbol': symbol, 'path': n_path})
             elif math.hypot(a.x - b.x, a.y - b.y) < HATCH_STROKE_MAX:
-                angle = round(math.degrees(math.atan2(b.y - a.y, b.x - a.x)) % 180 / 10)
+                angle = None if filled_only else round(math.degrees(math.atan2(b.y - a.y, b.x - a.x)) % 180 / 10)
                 diagonals.append(((a.x + b.x) / 2, (a.y + b.y) / 2, angle))
     return build_network(page_index, W, H, straight, diagonals, triangles, entities, text_items, outlines)
 
@@ -180,13 +227,27 @@ def _seg_inside(s, bx):
 
 def _frame(straight, W, H):
     """The usable drawing area: inside the frame and left of a full-height
-    notes / title-block column rule, if the sheet has one."""
-    tall = sorted(s['c'] for s in straight if s['o'] == 'V' and s['hi'] - s['lo'] > FRAME_SPAN * H)
+    notes / title-block column rule, if the sheet has one.
+
+    A landscape sheet printed onto a portrait page sits in a band across the
+    middle, its frame rules far from the page's top and bottom: then the frame is
+    the outermost pair of full-width rules, and a column rule need only span
+    FRAME_SPAN of that frame's height."""
     wide = sorted(s['c'] for s in straight if s['o'] == 'H' and s['hi'] - s['lo'] > FRAME_SPAN * W)
+    y0 = max([y for y in wide if y < 0.1 * H], default=None)
+    y1 = min([y for y in wide if y > 0.9 * H], default=None)
+    inset = y0 is None and y1 is None and len(wide) >= 2 and wide[-1] - wide[0] > INSET_FRAME_MIN * H
+    if inset:
+        band = 0.1 * (wide[-1] - wide[0])  # the inner of a double frame rule
+        y0 = max(y for y in wide if y < wide[0] + band)
+        y1 = min(y for y in wide if y > wide[-1] - band)
+    y0 = 0.0 if y0 is None else y0
+    y1 = H if y1 is None else y1
+    tall_min = FRAME_SPAN * ((y1 - y0) if inset else H)
+    tall = sorted(s['c'] for s in straight if s['o'] == 'V' and s['hi'] - s['lo'] > tall_min
+                  and (not inset or (s['lo'] > y0 - 2 * TOUCH and s['hi'] < y1 + 2 * TOUCH)))
     x0 = max([x for x in tall if x < 0.1 * W], default=0.0)
     x1 = min([x for x in tall if x > 0.6 * W], default=W)
-    y0 = max([y for y in wide if y < 0.1 * H], default=0.0)
-    y1 = min([y for y in wide if y > 0.9 * H], default=H)
     return (x0 + 1, y0 + 1, x1 - 1, y1 - 1)
 
 
@@ -199,6 +260,7 @@ def _title_tables(straight, text_items, W, H):
     for s in straight:
         if s['o'] == 'H' and s['hi'] - s['lo'] >= TABLE_MIN_WIDTH:
             rows[(round(s['lo'] / 2), round(s['hi'] / 2))].append(s)
+    sides = [(s['c'], s['lo'], s['hi']) for s in straight if s['o'] == 'V' and s['hi'] - s['lo'] >= TABLE_MIN_HEIGHT]
     words = []
     for t in text_items:
         b = t['bbox']
@@ -209,19 +271,66 @@ def _title_tables(straight, text_items, W, H):
         if len(ys) < TABLE_ROWS:
             continue
         box = (min(s['lo'] for s in group) - 1, ys[0] - 1, max(s['hi'] for s in group) + 1, ys[-1] + 1)
-        if len({w for p, w in words if _in_box(p, box)}) >= TABLE_MIN_WORDS:
+        # Rules boxed in across most of the sheet are its frame (with the title-block rule), not a table.
+        framelike = box[2] - box[0] > FRAME_SPAN * W or box[3] - box[1] > FRAME_SPAN * H
+        if (not framelike and _ruled_both_sides(box, sides)) or len({w for p, w in words if _in_box(p, box)}) >= TABLE_MIN_WORDS:
             boxes.append(box)
     return boxes
 
 
-def _join(straight):
-    """Collinear pieces -> runs, bridging gaps up to JOIN_GAP; records the gaps."""
+def _ruled_both_sides(box, sides):
+    """Rows closed by a vertical rule at both ends and split by at least one column
+    rule, each running past every row: a table drawn as a grid (an equipment list,
+    a data sheet). Parallel pipes on a ladder may share their ends and be closed by
+    the two headers they hang between, but are not divided into columns."""
+    x0, y0, x1, y1 = box
+    def closed_at(x):  # the side may be drawn row by row: count how much of the rows' height it covers
+        covered, reach = 0.0, y0
+        for lo, hi in sorted((max(lo, y0), min(hi, y1)) for c, lo, hi in sides if abs(c - x) <= 2 * TOUCH and hi > y0 and lo < y1):
+            covered += max(0.0, hi - max(lo, reach))
+            reach = max(reach, hi)
+        return covered >= TABLE_SIDE_COVER * (y1 - y0)
+    if not (closed_at(x0 + 1) and closed_at(x1 - 1)):
+        return False
+    inner = {round(c) for c, lo, hi in sides if x0 + 1 + 4 * TOUCH < c < x1 - 1 - 4 * TOUCH}
+    return any(closed_at(c) for c in inner)
+
+
+def lane_tolerance(straight):
+    """How far sideways (pt) two collinear pieces may sit and still be one pipe, for
+    this drawing: LANE_WEIGHTS times its pipe line weight, never above LANE_TOL.
+
+    The weight is the length-weighted median width of the pieces long enough to be
+    pipe, so lettering does not count. A sheet drawn with fine lines (a plot shrunk
+    onto a small page: 0.12-0.24 pt) packs its pipes, symbol edges and lettering
+    closer together, and a fixed 1 pt band merged a pipe with the connector or label
+    beside it, painting the route in the blank space next to the line. A hairline
+    sheet (width 0) says nothing about its weight and keeps LANE_TOL."""
+    weights = defaultdict(float)
+    for s in straight:
+        if s['hi'] - s['lo'] >= PIECE_MIN:
+            weights[round(s.get('w') or 0, 2)] += s['hi'] - s['lo']
+    total, seen, median = sum(weights.values()), 0.0, 0.0
+    for w in sorted(weights):
+        seen += weights[w]
+        if seen >= total / 2:
+            median = w
+            break
+    if median <= HAIRLINE_MAX:
+        return LANE_TOL
+    return max(LANE_TOL_MIN, min(LANE_TOL, LANE_WEIGHTS * median))
+
+
+def _join(straight, lane_tol=LANE_TOL):
+    """Collinear pieces -> runs, bridging gaps up to JOIN_GAP; records the gaps.
+    A lane holds the pieces within lane_tol of its first one (never a chain of
+    small steps), and each run sits where its own pieces are, length-weighted."""
     runs = []
     for o in ('H', 'V'):
         pieces = sorted((s for s in straight if s['o'] == o), key=lambda s: s['c'])
         lanes, cur = [], []
         for s in pieces:
-            if cur and s['c'] - cur[-1]['c'] > LANE_TOL:
+            if cur and s['c'] - cur[0]['c'] > lane_tol:
                 lanes.append(cur)
                 cur = []
             cur.append(s)
@@ -229,39 +338,47 @@ def _join(straight):
             lanes.append(cur)
         for lane in lanes:
             lane.sort(key=lambda s: s['lo'])
-            c = sum(s['c'] for s in lane) / len(lane)
-            run = None
+            run, members = None, []
+
+            def close():
+                weight = sum(max(m['hi'] - m['lo'], 0.01) for m in members)
+                run['c'] = sum(m['c'] * max(m['hi'] - m['lo'], 0.01) for m in members) / weight
+                runs.append(run)
             for s in lane:
                 if run and s['lo'] - run['hi'] <= JOIN_GAP:
                     if s['lo'] > run['hi'] + 0.5:
                         run['gaps'].append((run['hi'], s['lo']))
                     run['hi'] = max(run['hi'], s['hi'])
                     run['redLen'] += (s['hi'] - s['lo']) if s['red'] else 0
+                    members.append(s)
                 else:
                     if run:
-                        runs.append(run)
-                    run = {'o': o, 'c': c, 'lo': s['lo'], 'hi': s['hi'], 'redLen': (s['hi'] - s['lo']) if s['red'] else 0, 'gaps': []}
+                        close()
+                    run = {'o': o, 'c': s['c'], 'lo': s['lo'], 'hi': s['hi'], 'redLen': (s['hi'] - s['lo']) if s['red'] else 0, 'gaps': []}
+                    members = [s]
             if run:
-                runs.append(run)
+                close()
     return runs
 
 
-def _bridge_symbols(runs, marks):
+def _bridge_symbols(runs, marks, lane_tol=LANE_TOL):
     """Joins collinear pipe runs across a gap that holds an inline symbol: a
     valve bowtie, flanges, a strainer. The drawing says where a valve is more
     reliably than a model's box does. Returns the merged runs and where each
     bridge was made (for naming the symbol afterwards)."""
-    lanes = defaultdict(list)
-    for r in runs:
-        lanes[(r['o'], round(r['c'] / LANE_TOL))].append(r)
-    keys = sorted(lanes)
+    # Lanes as in _join: the runs within lane_tol of the first one, so two pipes side by side never merge.
+    lanes = []
+    for o in ('H', 'V'):
+        cur = []
+        for r in sorted((r for r in runs if r['o'] == o), key=lambda r: r['c']):
+            if cur and r['c'] - cur[0]['c'] > lane_tol:
+                lanes.append(cur)
+                cur = []
+            cur.append(r)
+        if cur:
+            lanes.append(cur)
     merged, bridges = [], []
-    done = set()
-    for key in keys:
-        if key in done:
-            continue
-        lane = [r for k in (key, (key[0], key[1] + 1)) for r in lanes.get(k, []) if (k not in done or k == key)]
-        done.update({key, (key[0], key[1] + 1)})
+    for lane in lanes:
         lane.sort(key=lambda r: r['lo'])
         cur = None
         for r in lane:
@@ -346,7 +463,11 @@ def _hatch_density(run, diagonals):
             by_angle[angle] += 1
         elif run['o'] == 'V' and ay <= y <= by and abs(x - run['c']) <= HATCH_REACH:
             by_angle[angle] += 1
-    return 100 * max(by_angle.values(), default=0) / max(run['hi'] - run['lo'], 1)
+    top = max(by_angle.values(), default=0)
+    # Lettering beside a pipe (line numbers, notes) is slanted every which way; hatching is one angle.
+    if top < HATCH_PURITY * sum(by_angle.values()):
+        return 0.0
+    return 100 * top / max(run['hi'] - run['lo'], 1)
 
 
 def _classify(runs, diagonals):
@@ -389,9 +510,9 @@ def _arrow_axes(triangles):
             continue  # valve bowtie
         dx, dy = tip[0] - mid[0], tip[1] - mid[1]
         if abs(dy) <= AXIS_TOL and abs(dx) > 0.5:
-            out.append({'o': 'H', 'c': (tip[1] + mid[1]) / 2, 'lo': min(tip[0], mid[0]), 'hi': max(tip[0], mid[0]), 'w': PIPE_WIDTHS[0], 'red': False})
+            out.append({'o': 'H', 'c': (tip[1] + mid[1]) / 2, 'lo': min(tip[0], mid[0]), 'hi': max(tip[0], mid[0]), 'w': ARROW_AXIS_WIDTH, 'red': False})
         elif abs(dx) <= AXIS_TOL and abs(dy) > 0.5:
-            out.append({'o': 'V', 'c': (tip[0] + mid[0]) / 2, 'lo': min(tip[1], mid[1]), 'hi': max(tip[1], mid[1]), 'w': PIPE_WIDTHS[0], 'red': False})
+            out.append({'o': 'V', 'c': (tip[0] + mid[0]) / 2, 'lo': min(tip[1], mid[1]), 'hi': max(tip[1], mid[1]), 'w': ARROW_AXIS_WIDTH, 'red': False})
     return out
 
 
@@ -646,7 +767,6 @@ def build_network(page_index, W, H, straight, diagonals, triangles, entities, te
         a, b = _run_points(s)
         mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
         return any(_in_poly(mid, poly) and _in_poly(a, poly) and _in_poly(b, poly) for poly in shell_polys.values())
-    pipe_widths = PIPE_WIDTHS if any(s['w'] > WIDTH_TOL for s in straight) else HAIRLINE_WIDTHS
     # A stroke under PIECE_MIN is lettering or symbol detail, except a lone one on a
     # vessel's box (a nozzle stub): lettering always has other short strokes close by.
     vessels = [padded(e, NOZZLE_REACH) for e in entities if e['category'] == 'equipment']
@@ -669,16 +789,17 @@ def build_network(page_index, W, H, straight, diagonals, triangles, entities, te
             return True
         return any(_in_box(p, bx) for p in _run_points(s) for bx in vessels) and not crowded(mid(s))
     keep = [s for s in straight
-            if any(abs(s['w'] - w) <= WIDTH_TOL for w in pipe_widths) and not s.get('symbol') and long_enough(s)
+            if not s.get('symbol') and long_enough(s)
             and _seg_inside(s, frame) and not any(_seg_inside(s, bx) for _, bx in bodies) and not in_shell(s)
             and not any(_seg_inside(s, bx) for bx in tables)]
     keep += [s for s in _arrow_axes(triangles) if _seg_inside(s, frame)]
-    runs, rejected = _classify(_join(keep), diagonals)
+    lane_tol = lane_tolerance(keep)
+    runs, rejected = _classify(_join(keep, lane_tol), diagonals)
     # Symbol strokes: everything that is not itself a pipe run, by midpoint.
     marks = [(x, y) for x, y, _ in diagonals] + [(sum(p[0] for p in t['pts']) / 3, sum(p[1] for p in t['pts']) / 3) for t in triangles] + [
         (((s['lo'] + s['hi']) / 2, s['c']) if s['o'] == 'H' else (s['c'], (s['lo'] + s['hi']) / 2))
         for s in straight if s['hi'] - s['lo'] < MIN_RUN]
-    runs, bridges = _bridge_symbols(runs, marks)
+    runs, bridges = _bridge_symbols(runs, marks, lane_tol)
     runs, rejected['short'] = _drop_short(runs, entities, W, H, shell_boxes)
     arrows = _arrowheads(triangles, runs)
 
@@ -974,6 +1095,7 @@ def build_network(page_index, W, H, straight, diagonals, triangles, entities, te
             'arrows': len(arrows), 'spans': len(span_out), 'pipes': len(pipes),
             'spansWithFlow': sum(1 for s in span_out if s['flow']),
             'frame': [round(frame[0] / W, 4), round(frame[1] / H, 4), round(frame[2] / W, 4), round(frame[3] / H, 4)],
+            'laneTol': round(lane_tol, 2),
             'titleTables': [[round(b[0] / W, 4), round(b[1] / H, 4), round(b[2] / W, 4), round(b[3] / H, 4)] for b in tables],
         },
     }

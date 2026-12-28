@@ -1,7 +1,7 @@
 import Konva from 'konva'
 import type { PdfAnnotatorProps } from 'inklayer-react'
 import type { ProposedNode } from '../components/ChatPanel'
-import { chevronPoints } from './chevrons'
+import { arrowMarks } from './chevrons'
 
 export type Annotation = NonNullable<PdfAnnotatorProps['initialAnnotations']>[number]
 
@@ -31,7 +31,13 @@ const CHIP_HEIGHT = 24 // 13px text + 2 x 4px padding, rounded up
 // stroke, same color/position/id — a visual state change, not a new shape.
 const PENDING_DASH = [10, 6]
 const HALO_EXTRA = 4 // the white halo under a route is this much wider than the line
-const CHEVRON_GAP = 100
+// Flow arrows along a route, sized to the page so a sheet shrunk onto a small page is not
+// crowded: about one per ARROW_GAP of the page's longer side, none on a route shorter than
+// ARROW_MIN_ROUTE of it (the stubs between symbols), so they stay sparse across a node.
+const ARROW_GAP = 0.15
+const ARROW_MIN_ROUTE = 0.05
+const ARROW_LENGTH = 11 // the arrowhead, in canvas units at scale 1
+const ARROW_HALF_WIDTH = 6
 
 // Validated categorical palette (dataviz skill, references/palette.md) — 8
 // slots pass adjacent-pair CVD/contrast gates in both modes. Past 8 nodes
@@ -122,12 +128,14 @@ function buildRectGroup(
 
 /**
  * Same idea, but for a node traced along its process flow path — points
- * ordered upstream-to-downstream, with an arrowhead at the end showing flow
- * direction. Konva.Arrow accepts a multi-point `points` array just like
- * Konva.Line (it draws the pointer off the final segment's direction), so
- * this is EditorArrow's shape with more than two points, no smoothing (no
- * `tension`) so it stays sharp through 90° pipe bends instead of rounding
- * them off.
+ * ordered upstream-to-downstream. Konva.Arrow accepts a multi-point `points`
+ * array just like Konva.Line, so this is EditorArrow's shape with more than
+ * two points, no smoothing (no `tension`) so it stays sharp through 90° pipe
+ * bends instead of rounding them off. It is drawn without its own end pointer:
+ * a node is often many short routes, and an arrowhead at the end of each piled
+ * up arrows at every valve. The flow is shown instead by filled arrowheads
+ * spaced sparsely along the route (arrowMarks), sized to the page (`pageSize`,
+ * its longer side).
  */
 function buildPathGroup(
   id: string,
@@ -136,6 +144,7 @@ function buildPathGroup(
   review: NodeReviewState,
   arrow = true,
   chipText?: string,
+  pageSize = 0,
 ) {
   const group = new Konva.Group({ draggable: false, name: SHAPE_GROUP_NAME, id })
   const line = points.map((p, i) => `${i ? 'L' : 'M'}${p.x} ${p.y}`).join(' ')
@@ -146,9 +155,9 @@ function buildPathGroup(
       fill: color,
       strokeWidth: PATH_STROKE_WIDTH,
       dash: review === 'pending' ? PENDING_DASH : undefined,
-      // No arrowhead where the flow direction isn't known: a wrong arrow is worse than none.
-      pointerLength: arrow ? 12 : 0,
-      pointerWidth: arrow ? 12 : 0,
+      // The flow arrows are drawn along the route below, not as one pointer at its end.
+      pointerLength: 0,
+      pointerWidth: 0,
       lineCap: 'round',
       lineJoin: 'round',
       hitStrokeWidth: 20,
@@ -161,13 +170,16 @@ function buildPathGroup(
   // child (InkLayer's export and transformer read children[0]) yet is readable over black linework.
   // Path rather than Line/Arrow: the export's line writer only reads those two.
   group.add(new Konva.Path({ data: line, stroke: 'white', strokeWidth: PATH_STROKE_WIDTH + HALO_EXTRA, lineCap: 'round', lineJoin: 'round', strokeScaleEnabled: false, globalCompositeOperation: 'destination-over', listening: false }))
-  // Chevrons along the route show the flow where it is known (the same rule as the arrowhead).
+  // Flow arrows along the route, only where the direction is known: a wrong arrow is worse than none.
   if (arrow) {
-    const chevrons = chevronPoints(points.map((p): [number, number] => [p.x, p.y]), CHEVRON_GAP).map(({ x, y, angle }) => {
+    const size = pageSize || Math.max(...points.map((p) => p.x), ...points.map((p) => p.y), 1)
+    const heads = arrowMarks(points.map((p): [number, number] => [p.x, p.y]), ARROW_GAP * size, ARROW_MIN_ROUTE * size).map(({ x, y, angle }) => {
       const [c, s] = [Math.cos((angle * Math.PI) / 180), Math.sin((angle * Math.PI) / 180)]
-      return [[-5, -6], [3, 0], [-5, 6]].map(([u, v], i) => `${i ? 'L' : 'M'}${x + u * c - v * s} ${y + u * s + v * c}`).join(' ')
+      // A filled head centred on the point: tip ahead along the flow, base behind it.
+      const tip = ARROW_LENGTH / 2
+      return [[tip, 0], [-tip, -ARROW_HALF_WIDTH], [-tip, ARROW_HALF_WIDTH]].map(([u, v], i) => `${i ? 'L' : 'M'}${x + u * c - v * s} ${y + u * s + v * c}`).join(' ') + ' Z'
     })
-    if (chevrons.length) group.add(new Konva.Path({ data: chevrons.join(' '), stroke: color, strokeWidth: PATH_STROKE_WIDTH, lineCap: 'round', lineJoin: 'round', strokeScaleEnabled: false, listening: false, opacity: OPACITY }))
+    if (heads.length) group.add(new Konva.Path({ data: heads.join(' '), fill: color, stroke: 'white', strokeWidth: 1, lineJoin: 'round', strokeScaleEnabled: false, listening: false, opacity: OPACITY }))
   }
   if (chipText && points[0]) addChip(group, { x: points[0].x, y: Math.max(0, points[0].y - CHIP_HEIGHT), text: chipText }, color)
   return group
@@ -190,8 +202,9 @@ function routeAnnotation(
   hazopNode: Record<string, unknown>,
   arrow = true,
   chipText?: string,
+  pageSize = 0,
 ): Annotation {
-  const konvaGroup = buildPathGroup(id, points, color, review, arrow, chipText)
+  const konvaGroup = buildPathGroup(id, points, color, review, arrow, chipText, pageSize)
   const serialized = konvaGroup.toJSON()
   const clientRect = Konva.Node.create(serialized).getClientRect()
 
@@ -203,7 +216,7 @@ function routeAnnotation(
       geometry: { type: 'path', points, closed: false },
       coordinateSystem: 'pdf-user-space',
     },
-    payload: { kind: 'line', arrowStart: false, arrowEnd: arrow },
+    payload: { kind: 'line', arrowStart: false, arrowEnd: false }, // the flow arrows sit along the route, not at its end
     appearance: { strokeColor: color, strokeWidth: PATH_STROKE_WIDTH, opacity: OPACITY },
     meta,
     extensions: { konva: { serialized, clientRect }, hazopNode },
@@ -245,7 +258,7 @@ export function nodeToAnnotation(
 
   if (node.shapeType === 'path') {
     const points = node.path.map((p) => ({ x: p.x * pageDims.width, y: p.y * pageDims.height }))
-    return routeAnnotation(id, node.pageIndex, points, color, review, meta, hazopNode, true, `N${nodeNumber}`)
+    return routeAnnotation(id, node.pageIndex, points, color, review, meta, hazopNode, true, `N${nodeNumber}`, Math.max(pageDims.width, pageDims.height))
   }
 
   const rect = {
@@ -341,7 +354,7 @@ export function hazopNodeToAnnotations(
       const points = route.points.map((p) => ({ x: p.x * pageDims.width, y: p.y * pageDims.height }))
       // Traced routes say whether their direction is known; the model's own
       // routes are always drawn upstream-first.
-      return routeAnnotation(id, node.pageIndex, points, color, review, meta, { ...hazopNode, entityId: route.entityId }, route.flow ?? true, i === 0 ? `N${nodeNumber}` : undefined)
+      return routeAnnotation(id, node.pageIndex, points, color, review, meta, { ...hazopNode, entityId: route.entityId }, route.flow ?? true, i === 0 ? `N${nodeNumber}` : undefined, Math.max(pageDims.width, pageDims.height))
     })
   }
 

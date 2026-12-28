@@ -2,7 +2,7 @@
 import pymupdf
 import pytest
 
-from hazop_agent.pipeline.network import build_network, node_routes, trace_page
+from hazop_agent.pipeline.network import build_network, lane_tolerance, node_routes, trace_page
 
 W = H = 1000.0
 
@@ -249,10 +249,93 @@ def test_a_hairline_only_sheet_traces_its_hairlines_as_pipe():
     assert len(net['spans']) == 1
 
 
-def test_hairlines_are_not_pipe_on_a_sheet_that_draws_pipes_heavier():
-    net = trace([h(500, 100, 900, w=0.0), h(300, 100, 900)])
-    assert len(net['spans']) == 1
-    assert net['spans'][0]['points'][0]['y'] == 0.3
+def test_stroke_width_does_not_decide_what_is_pipe():
+    # Pipe is told from detail by shape and position: a hairline, a 0.375 pt plot line
+    # and a 0.48 pt pipe on one sheet are all traced.
+    net = trace([h(300, 100, 900), h(500, 100, 900, w=0.0), h(700, 100, 900, w=0.375)])
+    assert sorted(sp['points'][0]['y'] for sp in net['spans']) == [0.3, 0.5, 0.7]
+
+
+def _outline(page, pts):
+    """A line drawn as its own thin filled outline, the way plot drivers write strokes."""
+    shape = page.new_shape()
+    shape.draw_polyline(pts + pts[:1])
+    shape.finish(fill=(0, 0, 0), color=None, closePath=True)
+    shape.commit()
+
+
+def test_lines_drawn_as_filled_outlines_are_traced_as_pipe():
+    # From PID NAPHTHA-2: every pipe is a 0.12-0.24 pt wide filled shape, a bent one a single L outline.
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=400)
+    _outline(page, [(100, 100), (400, 100), (400, 100.24), (100, 100.24)])
+    _outline(page, [(100, 300), (300, 300), (300, 200), (300.24, 200), (300.24, 300.24), (100, 300.24)])
+    net = trace_page(page, 0, [], [])
+    # The straight line, and the L as one span round its corner (200 pt along, 100 pt up).
+    assert sorted((round(sp['lengthPt']), len(sp['points'])) for sp in net['spans']) == [(300, 2), (300, 3)]
+
+
+def test_a_filled_symbol_body_is_not_pipe():
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=400)
+    _outline(page, [(100, 100), (110, 105), (100, 110)])  # a filled arrowhead / valve half
+    _outline(page, [(200, 100), (220, 100), (220, 104), (200, 104)])  # a filled block, 4 pt thick
+    assert trace_page(page, 0, [], [])['spans'] == []
+
+
+def test_a_sheet_printed_in_a_band_across_a_portrait_page_keeps_its_notes_column_out():
+    # From PID NAPHTHA-2: a landscape sheet on a Letter page, framed from y 190 to 600 of 792,
+    # with its notes / title column ruled off at x 500.
+    W_, H_ = 612.0, 792.0
+    frame = [{'o': 'H', 'c': y, 'lo': 10, 'hi': 600, 'w': 0.24, 'red': False, 'symbol': False, 'path': None} for y in (190, 600)]
+    frame += [{'o': 'V', 'c': x, 'lo': 190, 'hi': 600, 'w': 0.24, 'red': False, 'symbol': False, 'path': None} for x in (10, 500, 600)]
+    pipe = {'o': 'H', 'c': 400, 'lo': 100, 'hi': 300, 'w': 0.24, 'red': False, 'symbol': False, 'path': None}
+    note_rule = {'o': 'H', 'c': 300, 'lo': 520, 'hi': 590, 'w': 0.24, 'red': False, 'symbol': False, 'path': None}
+    net = build_network(0, W_, H_, frame + [pipe, note_rule], [], [], [], [])
+    assert [round(sp['points'][0]['y'] * H_) for sp in net['spans']] == [400]
+    x0, y0, x1, y1 = net['diagnostics']['frame']
+    assert round(y0 * H_) == 191 and round(y1 * H_) == 599 and round(x1 * W_) == 499
+
+
+def test_lettering_slanted_every_which_way_beside_a_pipe_is_not_hatching():
+    # A line number written along a pipe: its slanted strokes are at many angles, hatching at one.
+    lettering = [(150 + 3 * i, 490, (i * 7) % 18) for i in range(200)]
+    assert len(trace([h(500, 100, 900)], diagonals=lettering)['spans']) == 1
+    hatching = [(150 + 3 * i, 490, 4) for i in range(200)]
+    assert trace([h(500, 100, 900)], diagonals=hatching)['spans'] == []
+
+
+def test_the_lane_band_follows_the_drawings_own_pipe_line_weight():
+    # Twice the length-weighted line weight of the pieces long enough to be pipe, capped at 1 pt.
+    assert lane_tolerance([h(300, 100, 900, w=0.24), h(310, 100, 102, w=0.9)]) == pytest.approx(0.48)
+    assert lane_tolerance([h(300, 100, 900, w=0.72)]) == 1.0  # a heavier sheet keeps the 1 pt band
+    assert lane_tolerance([h(300, 100, 900, w=0.0)]) == 1.0  # a hairline says nothing about the sheet
+    assert lane_tolerance([h(300, 100, 900, w=0.1)]) == 0.3  # never narrower than 0.3 pt
+
+
+def test_a_pipe_beside_a_connector_edge_stays_on_its_own_line():
+    # From PID NAPHTHA-2 (0.24 pt lines): the pipe at y 387.12 runs into an off-page connector
+    # whose lower outline edge sits at 388.80, with lettering pieces elsewhere at 388.0 and 389.6.
+    # A fixed 1 pt band chained them all into one lane, step by step, and painted the pipe at
+    # their average (388.38), in the blank paper beside it.
+    pipe = h(387.12, 391.8, 461.76, w=0.24)
+    others = [h(388.80, 459.96, 469.92, w=0.24), h(388.0, 150, 154, w=0.24), h(389.6, 200, 204, w=0.24)]
+    net = trace([pipe, *others])
+    ys = sorted(round(p['y'] * H, 2) for sp in net['spans'] for p in sp['points'] if sp['lengthPt'] > 50)
+    assert ys and all(y == 387.12 for y in ys)
+
+
+def test_a_run_sits_on_its_own_pieces_not_on_every_line_in_its_band():
+    # Two pipes far apart along x, 0.4 pt apart across: each run keeps its own position.
+    net = trace([h(500.0, 100, 300), h(500.4, 600, 900)])
+    assert sorted(round(sp['points'][0]['y'] * H, 1) for sp in net['spans']) == [500.0, 500.4]
+
+
+def test_a_table_ruled_as_a_grid_is_not_pipe_even_without_title_words():
+    # An equipment list: rows with the same ends, closed at both sides and split into columns.
+    rows = [h(y, 600, 980) for y in (100, 130, 160, 190, 220)]
+    grid = rows + [v(600, 100, 220), v(700, 100, 220), v(980, 100, 220)]
+    assert len(trace([*grid, h(500, 100, 900)])['spans']) == 1
 
 
 @pytest.mark.parametrize('rotation', [0, 90, 180, 270])
@@ -315,7 +398,9 @@ def test_a_stub_shorter_than_the_snap_distance_is_a_dead_end_not_a_crash():
         stroke('V', 945.76, 390.52, 391.72),
         stroke('V', 945.76, 392.92, 394.12),
         stroke('V', 947.56, 1064.56, 1069.36),
-        stroke('V', 948.16, 265.48, 268.48),
+        # The pipe the stub meets. The cut-out had it at 948.16 and 946.72, which only a lane
+        # chained piece by piece ever joined: 1.4 pt apart on a 0.72 pt sheet is two lines.
+        stroke('V', 946.72, 265.48, 268.48),
         stroke('V', 946.72, 276.16, 280.72),
         stroke('H', 279.16, 948.52, 950.80),
     ]
