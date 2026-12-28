@@ -10,7 +10,7 @@ export interface Tenant {
   /** Active and the contract (if it has an end date) not over: its users can sign in. */
   open: boolean
   tier: 'pooled' | 'silo'; region: string | null; seats: number | null; contractEnd: string | null
-  users: number; admins: number; pendingInvitations: number; createdAt: string; createdBy: string | null
+  users: number; admins: number | null; pendingInvitations: number; createdAt: string; createdBy: string | null
   /** The shared app key (AGENT_API_KEYS) still works for this organisation: the default. */
   sharedKey: boolean
   /** Active keys of its own. */
@@ -75,7 +75,7 @@ export const operatorLogout = () => {
 export const operatorMe = () => request<{ operator: Operator }>('/me').then((r) => r.operator)
 /** Every organisation, or those whose name or region contains `q` (searched on the agent). */
 export const listTenants = (q = '') => request<Tenant[]>(q ? `/tenants?q=${encodeURIComponent(q)}` : '/tenants')
-export const createTenant = (tenant: NewTenant) => request<{ tenant: Tenant; invitation: AdminInvitation }>('/tenants', send('POST', tenant))
+export const createTenant = (tenant: NewTenant) => request<{ tenant: Tenant; invitation: AdminInvitation | null }>('/tenants', send('POST', tenant))
 export const updateTenant = (id: string, change: TenantChange) => request<Tenant>(`/tenants/${encodeURIComponent(id)}`, send('PATCH', change))
 export const inviteAdmin = (id: string, email: string) => request<AdminInvitation>(`/tenants/${encodeURIComponent(id)}/admin-invitations`, send('POST', { email }))
 

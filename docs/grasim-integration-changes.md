@@ -17,7 +17,9 @@ The frontend developer's steps are in [handoff-grasim-frontend.md](handoff-grasi
 - The token is checked with Grasim's `GET /profile` (answer kept for 60 s). It is never trusted by decoding it.
 - Each person gets a user row `grasim-<id>`. Their token is held in memory only, never on disk or in logs.
 - Pushes to Grasim use that person's token. After a restart or an expired token, a push waits for their next request.
-- Local accounts keep working. The `GRASIM_TOKEN` settings serve local accounts only.
+- Only Grasim people sign in (changed 28 December 2026): our own login, signup and invitations answer 403, the role is
+  Grasim's answer and never a stored one, and the `GRASIM_TOKEN` settings are gone. Sparrow's operator console keeps its
+  own sign-in. Without `GRASIM_BASE_URL` nothing changes.
 
 | In Grasim | In the service |
 |---|---|
@@ -43,13 +45,14 @@ applied action, updated risk, reference), a merged node was not accepted, or a r
 
 | Route | Who | Answer |
 |---|---|---|
-| `PUT /agent/hazop/studies/{studyId}/nodes/{nodeUuid}/status` with `{"status": "accepted"\|"rejected"\|"pending"}` | admin, member, Hazop Owner | the drawing's decisions; 409 if the node no longer exists |
+| `PUT /agent/hazop/studies/{studyId}/nodes/{nodeUuid}/status` with `{"status": "accepted"\|"rejected"\|"pending"}` | admin, Hazop Owner | the drawing's decisions; 409 if the node no longer exists |
 | `GET /agent/hazop/studies/{studyId}/node-statuses` | signed in | the drawing's decisions |
 | `GET /agent/grasim/hazops/{hazopId}/drawing` | signed in, and Grasim shows them the Hazop | `{jobId, canEdit}`; `jobId` is null when nothing is linked |
 
 ## Setup on a server
 
-1. Set `GRASIM_BASE_URL` to the same Grasim the frontend uses. Leave `GRASIM_TOKEN` and `GRASIM_REFRESH_TOKEN` empty.
+1. Set `GRASIM_BASE_URL` to the same Grasim the frontend uses. Delete `grasim-token.json` from the data directory if an
+   earlier version left one: it holds a refresh token and is no longer read.
 2. Run once: `uv run hazop-agent map-grasim-organisation --org-id 1 --tenant "Grasim"` (check the organisation id).
 3. If `AGENT_API_KEYS` is set, the proxy must add `X-API-Key`.
 4. Optional: `AGENT_OUT_LOG=out.log` records each request and response. Headers and sign-in bodies are left out, but
@@ -68,8 +71,10 @@ Stored data: a new table `node_statuses` in each organisation's `hazop.sqlite3`,
 
 ## Known limits
 
+- The viewer inside Grasim's app (branch `deepika-grasim`) does not send this token yet, so its users cannot reach the service. Our own UI has no Grasim sign-in.
 - Sign-in needs Grasim's token login. If Grasim switches to cookie login, the frontend has no token to send.
 - Node numbers come from the drawing, so a new `N1` can sit beside an existing `N1` on the Hazop.
 - After a re-run gives an accepted node a new identity, the old one must be removed in Grasim by hand.
 - An accept that lands while a delete is in progress is applied by the next push, without what was typed in Grasim.
-- The last local admin can be removed while only Grasim admins remain; `add-admin` restores one.
+- A Grasim admin row written before 28 December 2026 says `admin` until that person signs in again. Until then, with
+  `GRASIM_BASE_URL` removed, it counts as an admin, so the last local admin could be removed; `add-admin` restores one.

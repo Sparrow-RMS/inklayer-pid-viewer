@@ -31,6 +31,9 @@ export function storedSession(): AuthUser | null {
   try { return JSON.parse(localStorage.getItem(USER_KEY) ?? 'null') } catch { return null }
 }
 
+/** Whether people sign in through Grasim, so our own sign-in and signup forms are off. A failed call says no. */
+export const grasimSignIn = () => request<{ grasim?: boolean }>('/health').then((health) => health.grasim === true, () => false)
+
 export async function login(email: string, password: string): Promise<AuthUser> {
   const { token, user } = await request<{ token: string; user: AuthUser }>('/auth/login', json('POST', { email, password }))
   setToken(token)

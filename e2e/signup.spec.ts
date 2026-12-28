@@ -18,3 +18,13 @@ test('signup: an unusable invite asks for a new one', async ({ page }) => {
   await page.goto('/signup?token=bad')
   await expect(page.getByRole('alert')).toContainText('Ask your admin for a new invite')
 })
+
+test('signup: with Grasim as the sign-in, /login and /signup show a notice and no password field', async ({ page }) => {
+  await mockAgent(page, 'member')
+  await page.route('**/agent/health', (route) => route.fulfill({ json: { ok: true, grasim: true } }))
+  for (const path of ['/login', '/signup?token=good']) {
+    await page.goto(path)
+    await expect(page.getByRole('heading', { name: 'Sign in through Grasim' })).toBeVisible()
+    await expect(page.locator('input[type="password"]')).toHaveCount(0)
+  }
+})

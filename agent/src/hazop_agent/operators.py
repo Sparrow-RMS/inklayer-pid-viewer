@@ -24,6 +24,9 @@ null means no limit. The tenant lists show runsUsed against it.
 
 Operators never set a client's password: an admin gets an invite link and picks their own.
 
+With Grasim set up (GRASIM_BASE_URL) people sign in through Grasim, so no admin is invited here:
+creating an organisation returns invitation null, inviting an admin answers 409, and admins is null.
+
 The operator token is a JWT like a user's, but with aud='operator' and no organisation
 (tid). The two never stand in for each other: a user's token has no aud, so it fails here,
 and auth.current_user refuses a token that has one (and needs a tid). Every action is
@@ -42,7 +45,7 @@ import jwt
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
-from . import api_keys, auth, runs, usage
+from . import api_keys, auth, grasim, runs, usage
 
 AUDIENCE = 'operator'
 SESSION_HOURS = 8
@@ -138,7 +141,7 @@ def _tenant_out(row):
     return {'id': row['id'], 'name': row['name'], 'status': row['status'],
             'open': auth._tenant_open(row['status'], row['contract_end']),
             'tier': row['tier'], 'region': row['region'], 'seats': row['seat_limit'], 'contractEnd': row['contract_end'],
-            'users': row['users'], 'admins': row['admins'], 'pendingInvitations': row['pending'],
+            'users': row['users'], 'admins': None if grasim.enabled() else row['admins'], 'pendingInvitations': row['pending'],
             'sharedKey': bool(row['shared_key']), 'ownKeys': row['own_keys'],
             'runLimit': row['run_limit'], 'runsUsed': row['runs_used'],
             'createdAt': row['created_at'], 'createdBy': row['created_by_email']}
@@ -188,12 +191,12 @@ def create_tenant(body: TenantIn, operator=Depends(current_operator)):
     admin_email = auth._email(body.adminEmail)
     with closing(auth._connect()) as conn:
         try:
-            with conn:  # the organisation and its first admin's invitation, or neither
+            with conn:  # the organisation and its first admin's invitation (none with Grasim), or neither
                 conn.execute('BEGIN IMMEDIATE')
                 tenant_id = auth.insert_tenant(conn, body.name, admin_email, operator['id'], seats=body.seats,
                                                region=(body.region or '').strip() or None, contract_end=body.contractEnd,
                                                run_limit=body.runLimit)
-                invitation = auth.issue_invitation(conn, tenant_id, admin_email, 'admin', operator_id=operator['id'])
+                invitation = None if grasim.enabled() else auth.issue_invitation(conn, tenant_id, admin_email, 'admin', operator_id=operator['id'])
                 _record(conn, operator, tenant_id, 'create', name=body.name.strip(), admin=admin_email, seats=body.seats,
                         region=body.region, contractEnd=body.contractEnd, runLimit=body.runLimit)
         except ValueError as e:
@@ -231,6 +234,8 @@ def update_tenant(tenant_id: str, patch: TenantPatch, operator=Depends(current_o
 def invite_admin(tenant_id: str, body: AdminInviteIn, operator=Depends(current_operator)):
     """A new admin, or a fresh link for one whose link expired or was lost (the older
     pending links for that email stop working). Seats count as for any invitation."""
+    if grasim.enabled():
+        raise HTTPException(409, 'people sign in through Grasim; make them an admin there')
     email = auth._email(body.email)
     with closing(auth._connect()) as conn, conn:
         conn.execute('BEGIN IMMEDIATE')

@@ -84,7 +84,7 @@ def test_a_linked_drawing_without_results_yet_is_waiting_and_can_be_linked_again
     assert client.post(f'{G}/sync').json()['state'] == 'waiting' and fake.rows['node'] == {}
 
 
-@pytest.mark.parametrize('why, code', [('published', 409), ('no revision', 409), ('taken', 409), ('moved', 409), ('sign-in', 502)])
+@pytest.mark.parametrize('why, code', [('published', 409), ('no revision', 409), ('taken', 409), ('moved', 409), ('sign-in', 401)])
 def test_a_refused_hazop_stops_the_run_before_any_work(fake, graph, why, code):
     if why == 'published':
         fake.revision['status'] = 'Published'

@@ -120,7 +120,7 @@ def test_the_hazop_cannot_be_switched_while_the_first_push_runs(fake, monkeypatc
 def test_errors_and_limits(fake, monkeypatch):
     assert client.get('/agent/grasim/hazops').json() == {'count': 1, 'items': [
         {'id': 7, 'name': 'HAZOP-7', 'pidNumber': 'PID-1', 'site': 'Nagda', 'department': None, 'state': 'InProgress', 'revision': 'Rev-01'}]}
-    for error, code in ((SignInNeeded(), 502), (GrasimError('no', 403), 403), (GrasimError('no', 404), 404), (GrasimError('down'), 502)):
+    for error, code in ((SignInNeeded(), 401), (GrasimError('no', 403), 403), (GrasimError('no', 404), 404), (GrasimError('down'), 502)):
         fake.fail['get', 'detail'] = error
         assert link().status_code == code
     fake.fail.clear()

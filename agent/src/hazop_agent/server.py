@@ -144,7 +144,7 @@ for _router in (plant3d_router, plant_scene_router, library_router, bots_router)
 @app.get('/agent/health')
 async def health():
     return {'ok': True, 'hasApiKey': llm.has_api_key(), 'provider': llm.provider(), 'model': llm.model_name(),
-            'busy': run_queue.running_count() > 0 or RUN_LOCK.locked()}
+            'busy': run_queue.running_count() > 0 or RUN_LOCK.locked(), 'grasim': grasim.enabled()}
 
 
 # The raw PDF is the body; described here because FastAPI can't infer it from Request.

@@ -9,7 +9,7 @@ import SparrowLockup, { AboutDialog } from './components/SparrowLockup'
 import Spinner from './design/Spinner'
 import { HelpModePill, HelpModeToggle } from './design/Tooltip'
 import { tip } from './design/tooltipCopy'
-import { checkInvitation, listUsers, login, logout, refreshUser, removeUser, setUserRole, signup, storedSession, type AuthUser, type Role } from './lib/authApi'
+import { checkInvitation, grasimSignIn, listUsers, login, logout, refreshUser, removeUser, setUserRole, signup, storedSession, type AuthUser, type Role } from './lib/authApi'
 import { FORBIDDEN_EVENT } from './lib/agentClient'
 import { RoleContext, useRole } from './lib/role'
 import { backdropClose } from './lib/backdropClose'
@@ -126,6 +126,16 @@ function LoginScreen({ onSignIn }: { onSignIn: (user: AuthUser) => void }) {
       {error && <p className="auth-error" role="alert">{error}</p>}
       <button className="sign-in-button" disabled={busy} type="submit">{busy ? 'Signing in…' : <>Sign in <Symbol>arrow_forward</Symbol></>}</button>
     </form>
+  </AuthShell>
+}
+
+// What /login and /signup show when Grasim is the sign-in.
+function GrasimSignIn() {
+  return <AuthShell>
+    <header className="login-heading">
+      <h1>Sign in through Grasim</h1>
+      <p>Open the drawing from your Hazop in Grasim.</p>
+    </header>
   </AuthShell>
 }
 
@@ -398,7 +408,9 @@ function DashboardFrame({ children, fileName, memberCount, user, section, onSect
 
 export default function Portal() {
   const [user, setUser] = useState<AuthUser | null>(storedSession)
+  const [grasim, setGrasim] = useState(false)
   const navigate = useNavigate()
+  useEffect(() => { void grasimSignIn().then(setGrasim) }, [])
   // The agent's view of the user wins over the stored copy: roles change while a tab is open.
   const refresh = useCallback(() => { refreshUser().then(setUser, () => {}) }, [])
   useEffect(() => {
@@ -425,8 +437,8 @@ export default function Portal() {
 
   return <RoleContext.Provider value={user}>
     <Routes>
-      <Route path="/login" element={user ? <Navigate to="/team" replace /> : <LoginScreen onSignIn={signIn} />} />
-      <Route path="/signup" element={<SignupScreen />} />
+      <Route path="/login" element={user ? <Navigate to="/team" replace /> : grasim ? <GrasimSignIn /> : <LoginScreen onSignIn={signIn} />} />
+      <Route path="/signup" element={grasim ? <GrasimSignIn /> : <SignupScreen />} />
       {/* Sparrow's operators: its own sign-in and session, apart from the users' (Operator.tsx). */}
       <Route path="/operator/*" element={<OperatorConsole />} />
       <Route element={user ? <Dashboard user={user} onSignOut={signOut} /> : <Navigate to="/login" replace />}>

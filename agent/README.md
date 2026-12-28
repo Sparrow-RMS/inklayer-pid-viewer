@@ -239,7 +239,9 @@ People sign in with their Grasim access token as the `Authorization: Bearer` ses
 `uv run hazop-agent map-grasim-organisation --org-id 1 --tenant "Grasim"`. A Grasim admin is an `admin`, everyone else
 a `viewer`, who may edit only the drawing linked to a Hazop they are an Owner of; every one of them can read all the
 organisation's drawings. Each push is made with that person's own token, which is held in memory only.
-`GRASIM_REFRESH_TOKEN` or `GRASIM_TOKEN` serve local accounts only (testing); leave them empty in production.
+Grasim is the only source of roles: our own login, signup and invitations are off (403) and our session tokens are
+refused, while Sparrow's operator console keeps its own sign-in. The viewer in this repo has no Grasim sign-in: Grasim
+people come in through Grasim's app.
 Code: `src/hazop_agent/grasim/` and `auth.py` (what was never tried against the live API is in `assumptions.py`).
 Routes for the frontend: `../docs/handoff-grasim-frontend.md`.
 

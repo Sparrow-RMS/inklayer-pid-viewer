@@ -108,7 +108,8 @@ function CreateDialog({ onClose, onCreated }: { onClose: () => void; onCreated: 
         region: form.region.trim() || null, contractEnd: form.contractEnd || null, runLimit: form.runLimit ? Number(form.runLimit) : null,
       })
       onCreated(created.tenant)
-      setInvitation(created.invitation)
+      if (created.invitation) setInvitation(created.invitation)
+      else onClose()
     } catch (err) {
       setError(message(err))
     } finally {
@@ -513,7 +514,7 @@ function Console({ operator, onSignOut }: { operator: Operator; onSignOut: () =>
               <td><StatusPill tenant={t} /></td>
               <td className="op-num">{t.users} / {t.seats ?? '∞'}{t.pendingInvitations > 0 && <small>{t.pendingInvitations} invited</small>}</td>
               <td className="op-num">{t.runsUsed} / {t.runLimit ?? '∞'}{t.runLimit !== null && t.runsUsed >= t.runLimit && <small className="op-warn">None left</small>}</td>
-              <td className="op-num">{t.admins}{t.admins === 0 && <small className="op-warn">{t.pendingInvitations ? 'Waiting to join' : 'None: send a link'}</small>}</td>
+              <td className="op-num">{t.admins ?? 'In Grasim'}{t.admins === 0 && <small className="op-warn">{t.pendingInvitations ? 'Waiting to join' : 'None: send a link'}</small>}</td>
               <td>{t.contractEnd ? day(t.contractEnd) : <span className="op-muted">None</span>}</td>
               <td className="action-cell"><div className="action-menu-wrap">
                 <button aria-expanded={menu === t.id} aria-label={`Actions for ${t.name}`} className="icon-button row-menu-button" onClick={() => setMenu(menu === t.id ? null : t.id)} type="button"><Symbol>more_horiz</Symbol></button>

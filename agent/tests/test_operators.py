@@ -113,6 +113,16 @@ def test_creating_an_organisation_sends_its_admin_an_invite_link(op):
     assert org(op, 'Acme') | {'users': 1, 'admins': 1, 'pendingInvitations': 0} == org(op, 'Acme')
 
 
+def test_with_grasim_set_up_no_admin_is_invited_here(op, monkeypatch):
+    monkeypatch.setenv('GRASIM_BASE_URL', 'https://grasim.invalid/api')
+    r = create(op)
+    assert r.status_code == 201 and r.json()['invitation'] is None
+    tenant = r.json()['tenant']
+    assert tenant['admins'] is None and tenant['pendingInvitations'] == 0
+    r = client.post(f"/agent/operator/tenants/{tenant['id']}/admin-invitations", json={'email': 'a@b.example'}, headers=op)
+    assert r.status_code == 409 and r.json()['detail'] == 'people sign in through Grasim; make them an admin there'
+
+
 def test_every_operator_action_is_recorded(op):
     tenant_id = create(op).json()['tenant']['id']
     client.patch(f'/agent/operator/tenants/{tenant_id}', json={'status': 'suspended'}, headers=op)

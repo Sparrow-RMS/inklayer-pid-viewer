@@ -65,6 +65,13 @@ def test_create_with_several_anchors_and_read_back(dev):
     assert threads() == [t]
 
 
+def test_with_grasim_set_up_no_stored_role_is_shown(dev, monkeypatch):
+    sign_in('member')
+    comment([a('deviations', dev)])
+    monkeypatch.setenv('GRASIM_BASE_URL', 'https://grasim.invalid/api')  # the role is Grasim's to say, of the person signed in only
+    assert threads()[0]['comments'][0]['author'] == {'id': 'test-member', 'name': 'Member', 'role': None}
+
+
 def test_invalid_anchors_and_bodies_are_rejected(dev):
     other = deviation()
     assert comment([], expect=422)

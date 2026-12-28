@@ -69,7 +69,8 @@ def add_test_user(user):
 def accounts_db(tmp_path, monkeypatch):
     """Every test gets its own accounts database, so none ever writes data/jobs/accounts.sqlite3."""
     monkeypatch.setenv('ACCOUNTS_DB', str(tmp_path / 'accounts.sqlite3'))
-    monkeypatch.delenv('GRASIM_BASE_URL', raising=False)  # never push a test's data to the client
+    # Never push a test's data to the client. Set, not removed: the CLI's load of agent/.env would fill in a missing one.
+    monkeypatch.setenv('GRASIM_BASE_URL', '')
 
 
 @pytest.fixture(autouse=True)

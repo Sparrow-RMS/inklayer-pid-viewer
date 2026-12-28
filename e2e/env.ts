@@ -24,6 +24,7 @@ export const agentEnv: Record<string, string> = {
   PIPELINE_JOBS_DIR: JOBS,
   HAZOP_DB: path.join(JOBS, 'hazop.sqlite3'),
   OPENAI_API_KEY: '',
+  GRASIM_BASE_URL: '', // the suite signs in with our own accounts, whatever agent/.env says
   REVIEW_REPLAY_DIR: REPLIES,
   // harness_runner splits this on spaces (checked in assertSafe).
   HARNESS_COMMAND: [PYTHON, FAKE_HARNESS, RUN_COPY, '0'].join(' '),

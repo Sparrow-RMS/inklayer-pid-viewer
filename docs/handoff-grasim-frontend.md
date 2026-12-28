@@ -22,7 +22,7 @@ when a run ends, and nodes sent before this change stay there and keep updating.
 | GET `/agent/hazop/studies/{studyId}/node-statuses` | - | 200, `{"<nodeUuid>": "accepted" or "rejected"}` |
 
 - `nodeUuid` is the field of that name on each node, not its `id`. A node missing from the answer is pending.
-- Who may PUT: admin, member, the Hazop's Owner (as for worksheet edits). Anyone signed in may GET.
+- Who may PUT: admin, the Hazop's Owner (as for worksheet edits). Anyone signed in may GET.
 - PUT answers 409 when the drawing has no such node any more (reload the nodes), 422 for another status.
 - **Call GET every time a drawing opens, and again after a run or a replay of it.** A re-run can give a changed node a new
   `nodeUuid`, which starts as pending.
@@ -85,17 +85,17 @@ Set these in `agent/.env` (names only here; get the values from the team, never 
 | Variable | Needed for |
 |---|---|
 | `OPENAI_API_KEY` | runs, Generate worksheet, chat |
-| `AGENT_SESSION_SECRET` | keeps local accounts signed in across restarts (any long random string) |
+| `AGENT_SESSION_SECRET` | keeps operator sessions (and, without Grasim, local accounts) signed in across restarts (any long random string) |
 | `AGENT_API_KEYS` | optional locally; if set, step 2 needs one of them |
 | `PIPELINE_JOBS_DIR` | where everything is stored (default `data/jobs` in the repo) |
 | `ANTHROPIC_API_KEY` | only the 3D view |
 | `E2B_API_KEY` | only Harness runs |
 | `GRASIM_BASE_URL` | turns Grasim sign-in and the push on. **Use the same Grasim your frontend talks to**, or your token is refused and `hazopId` means another Hazop |
-| `GRASIM_REFRESH_TOKEN` (or `GRASIM_TOKEN`) | local accounts only (testing): the Grasim account they write as. **Empty in production** |
 
 Leave `AGENT_PORT` unset: your `vite.config.ts` proxies `/agent` to port 4002.
 
-Make the organisation your Grasim users go to, and map it (the password needs 10 characters; you are asked for it):
+Make the organisation your Grasim users go to, and map it (the password needs 10 characters; you are asked for it. With
+`GRASIM_BASE_URL` set, that admin account cannot sign in: only Grasim people can):
 ```bash
 uv run hazop-agent create-operator --email operator@example.test
 uv run hazop-agent create-tenant --name "Grasim" --admin-email admin@example.test --operator operator@example.test
@@ -177,12 +177,10 @@ One Workflow run with `hazopId` against an empty draft Hazop. Read back from Gra
 
 ## Blocks production
 1. **Sign-in not yet tried against the real Grasim API** (only against a stand-in).
-2. **The server's own tokens.** `GRASIM_REFRESH_TOKEN` and `GRASIM_TOKEN` must be empty: a local account, of any
-   organisation, would reach the client's Hazops with them.
-3. **Storage must persist.** `PIPELINE_JOBS_DIR` holds the drawings, worksheets, accounts and the record of what was
+2. **Storage must persist.** `PIPELINE_JOBS_DIR` holds the drawings, worksheets, accounts and the record of what was
    sent to which Grasim row. If it is lost, the next push creates everything again beside the old rows. Run one service
    process: the run queue and the push are not shared between processes.
-4. **The branch must be pushed and deployed**, and tried against the real Grasim API.
+3. **The branch must be pushed and deployed**, and tried against the real Grasim API.
 
 ## Behaviour to know
 
@@ -214,17 +212,17 @@ open questions, or edits drawn on the drawing.
 ### Roles
 The service takes a Grasim person's role from Grasim, whatever `lib/grasimUser.ts` says: `isAdmin` makes an `admin`,
 everyone else a `viewer`. A viewer who is an Owner of a Hazop (asked of Grasim, kept for a minute) may edit the drawing
-linked to that Hazop, and no other.
+linked to that Hazop, and no other. Grasim is the only source of roles: nothing stored in the service gives a right, and
+there is no `member`. Our own accounts cannot sign in while Grasim is set up.
 
 | Who | May |
 |---|---|
 | admin | everything: run, Generate, chat, documents, send review answers, worksheet edits, node decisions, link |
-| member (local accounts only) | worksheet edits, node decisions, comments, review answers, link and Retry |
 | viewer who is the Hazop's Owner, on its drawing | worksheet edits, node decisions, comments, review answers, Retry |
 | viewer | read |
 
-Accounts of Grasim people are managed in Grasim: the service's invitation and user-change routes answer them 403,
-and no admin of the service can change or remove them.
+Accounts of Grasim people are managed in Grasim: the service's invitation and user routes (lists too) answer them 403.
+A comment's author has `role: null`.
 
 ## Reference
 
@@ -233,8 +231,9 @@ Grasim routes are served by the AI service under `/agent/grasim`, on the same ba
 (`VITE_AGENT_URL`; empty means same site). `{studyId}` is the drawing's job id, as in `/agent/hazop/studies/{studyId}`.
 
 **Authentication:** the person's Grasim access token as `Authorization: Bearer <token>`, and no cookies. The service
-checks it with Grasim's `GET /profile` (asked again after a minute). A local account's session token (from
-`POST /agent/auth/login`) still works. `POST /agent/auth/logout` makes the service drop a Grasim token it holds.
+checks it with Grasim's `GET /profile` (asked again after a minute). The service's own session tokens are refused (401),
+and `POST /agent/auth/login`, `/auth/signup` and `/invitations/check` answer 403 `sign in through Grasim`.
+`GET /agent/health` says `"grasim": true`. `POST /agent/auth/logout` makes the service drop a Grasim token it holds.
 
 | Method, path | Body | Response | Who | State |
 |---|---|---|---|---|
@@ -242,10 +241,10 @@ checks it with Grasim's `GET /profile` (asked again after a minute). A local acc
 | GET `/agent/grasim/hazops?page=1&pageSize=50` (max 200) | - | `{count, items: [{id, name, pidNumber, site, department, state, revision}]}` | any signed-in user | built |
 | GET `/agent/grasim/hazops/{hazopId}/drawing` | - | `{jobId, canEdit}` | any signed-in user Grasim shows the Hazop to | built |
 | GET `/agent/grasim/studies/{studyId}` | - | status | any signed-in user | built |
-| PUT `/agent/hazop/studies/{studyId}/nodes/{nodeUuid}/status` | `{status}` | the decisions | admin, member, the Hazop's Owner | built |
+| PUT `/agent/hazop/studies/{studyId}/nodes/{nodeUuid}/status` | `{status}` | the decisions | admin, the Hazop's Owner | built |
 | GET `/agent/hazop/studies/{studyId}/node-statuses` | - | the decisions | any signed-in user | built |
-| PUT `/agent/grasim/studies/{studyId}/link` | `{hazopId}` | 200 status; the push starts | admin, member | built |
-| POST `/agent/grasim/studies/{studyId}/sync` (Retry) | - | 202 status | admin, member, the Hazop's Owner | built |
+| PUT `/agent/grasim/studies/{studyId}/link` | `{hazopId}` | 200 status; the push starts | admin | built |
+| POST `/agent/grasim/studies/{studyId}/sync` (Retry) | - | 202 status | admin, the Hazop's Owner | built |
 
 Built and tested against a stand-in for Grasim only.
 
@@ -336,21 +335,19 @@ When in doubt the service changes nothing in Grasim and lists the row in `held`:
 Errors carry `{detail: "…"}` (`agentError` reads it).
 - Every route: 404 `Grasim is not set up on this server` when the connector is off. Hide the Grasim controls then.
 - A viewer calling PUT or POST: 403, except the Hazop's Owner calling Retry.
+- A token Grasim refuses: 401. Our own login, signup and invitation check: 403 `sign in through Grasim`.
 - Link: 404 no such drawing; 422 a Harness result (only Workflow results can be sent); 409
   `this drawing was already sent to another Hazop` (also while its first push is still running),
   `another drawing is already linked to this Hazop`, `this Hazop has no working revision`, or
   `this Hazop's revision is Published, so nothing can be sent to it` (or Superseded). Linking the same Hazop again is 200.
 - `POST /agent/run` with `hazopId` answers the same 409s, before any model work.
-- GET hazops, link and a run with `hazopId`, when Grasim itself fails: 403 and 404 passed through; anything else 502, including a missing or
-  expired server token for a local account (`Sign in again to reach Grasim.`), or
-  `Grasim could not renew the sign-in. Try again.` When it is the person's own Grasim token that Grasim refuses: 401.
+- GET hazops, link and a run with `hazopId`, when Grasim itself fails: 401 (`Sign in again to reach Grasim.`), 403 and
+  404 passed through; anything else 502.
 - A failed push never fails the person's own save. It shows in the status (`state: "failed"`).
 
 **Whose account writes:** the person's own, with their Grasim token, so Grasim records who did it. `signInNeeded` in
-the status means the service has no working token for them: their next request with a new one sends what was left.
-Only local accounts (testing) use the server's `GRASIM_REFRESH_TOKEN` (renewed by the service with `POST /auth/refresh`,
-a replacement kept in `<data directory>/grasim-token.json`) or else `GRASIM_TOKEN`; for them the same failure is 502
-and the server's token has to be replaced.
+the status means the service has no working token for them: their next request with a new one sends what was left. A push started by a local account before Grasim was set up does not restart by itself: a Grasim admin or the Hazop's Owner presses Retry.
+The service holds no Grasim account of its own.
 
 ### Recommendation fields
 | Field | Rule |
@@ -362,7 +359,7 @@ and the server's token has to be replaced.
 - Send them on `POST /agent/hazop/consequences/{id}/recommendations`, `PATCH /agent/hazop/recommendations/{id}`, or
   inside `recommendations` when adding a deviation, cause or consequence.
 - They are optional. In a PATCH, a field left out stays as it is and null clears it. An empty string is refused: send null.
-- Anything else (another date format, a rating of 6) is 422. Who may call: admin, member, the Hazop's Owner.
+- Anything else (another date format, a rating of 6) is 422. Who may call: admin, the Hazop's Owner.
 - The worksheet returns all four under the same names, null until filled.
 - **A responsible user cannot be cleared in Grasim** (its update takes no empty user). null clears it here; Grasim keeps
   the last one sent, and it can be changed there but not removed by us.
