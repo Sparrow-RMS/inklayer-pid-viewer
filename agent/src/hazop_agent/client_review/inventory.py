@@ -2,7 +2,8 @@
 import math
 import re
 
-from .core import LINE_RE, QUOTES, box_gap, key, parse_tags, shape_dist, union
+from . import reading
+from .core import LINE_RE, NOT_TAGS, QUOTES, TAG_RE, box_gap, key, parse_tags, shape_dist, union
 
 ON = 1.6       # text heights: the marking runs over the item or its lettering
 BESIDE = 6.0   # text heights: beside a marked line
@@ -21,7 +22,7 @@ def _tokens_to_tags(page):
     toks = [t for t in page['tokens'] if not any(b[0] - 1 <= t['bbox'][0] and t['bbox'][2] <= b[2] + 1 and b[1] - 1 <= t['bbox'][1] and t['bbox'][3] <= b[3] + 1 for b in page['labels'])]
     for t in toks:
         for g in parse_tags(t['text']):
-            out.append({**g, 'bbox': t['bbox'], 'source': t['source'], 'alone': key(t['text']) == g['key']})
+            out.append({**g, 'bbox': t['bbox'], 'source': t['source'], 'alone': key(t['text']) == g['key'], **({'bubble': True} if t.get('bubble') else {})})
     # An instrument bubble prints its letters above its number.
     letters = [t for t in toks if re.fullmatch(r'[A-Z]{1,5}', t['text'])]
     numbers = [t for t in toks if re.fullmatch(r'\d{2,5}[A-Z]?', t['text'])]
@@ -50,6 +51,8 @@ def build(run, pages, nodes, step):
             dist = sorted((min(shape_dist(s, t['bbox']) for s in shapes) / h, n) for n, shapes in by_node.items() if shapes)
             t.update(page=page['no'], on=[], node=None, how=None)
             t.pop('pos', None)
+            if t['source'] in ('ocr', 'model'):
+                t['doubtful'] = not reading.agreed(page, t['key'], t['bbox'])
             if dist:
                 t['on'] = [n for d, n in dist if d <= ON]
                 if len(t['on']) == 1:
@@ -71,14 +74,49 @@ def build(run, pages, nodes, step):
     return unique
 
 
-def drawing_refs(pages):
-    """Long codes that could be the drawing's own number: letters and digits in three or more parts, and not part of a pipe number."""
-    out = set()
+def _codes(text):
+    """Long codes that could be a drawing's number: letters and digits in three or more parts, and not part of a pipe number."""
+    return [m for m in re.findall(r'\b[A-Z0-9]{1,10}(?:[-/][A-Z0-9]{1,10}){2,}\b(?!\s?")', LINE_RE.sub(' ', text.upper().translate(QUOTES)))
+            if re.search(r'[A-Z]', m) and re.search(r'\d', m) and not parse_tags(m)]
+
+
+def _cited(text):
+    """The words of a workbook's drawing field that could be a number, however few parts it kept."""
+    words = (w.strip('."\'') for w in re.split(r'[\s,;:()&]+', text.upper().translate(QUOTES)))
+    return [w for w in words if re.search(r'[A-Z]', w) and re.search(r'\d', w) and len(key(w)) >= (6 if re.search(r'[-/]', w) else 8)]
+
+
+def is_item(word):
+    """Whether the whole word is an item of the plant: a tag, alone or paired (P-901A/B), or a pipe number."""
+    m = TAG_RE.fullmatch(word)
+    return bool(LINE_RE.fullmatch(word) or m and m[2] not in NOT_TAGS)
+
+
+def drawing_refs(pages, sheet=None):
+    """The codes printed on the drawing that could be its own number. One the workbook cites also counts when a reader of a
+    picture saw it, however it was hyphenated, whole or as its end. Those only one reader got go into page['unsure_refs']."""
+    out, sure = set(), set()
     for p in pages:
         for t in p['tokens']:
-            for m in re.findall(r'\b[A-Z0-9]{1,10}(?:[-/][A-Z0-9]{1,10}){2,}\b(?!\s?")', LINE_RE.sub(' ', t['text'].upper().translate(QUOTES))):
-                if re.search(r'[A-Z]', m) and re.search(r'\d', m) and not parse_tags(m):
+            for m in _codes(t['text']):
+                out.add(m)
+                if t.get('source') not in ('ocr', 'model') or reading.agreed(p, key(m), t['bbox']):
+                    sure.add(m)
+    if sheet:
+        for text in [n['drawing'] for n in sheet['nodes'].values()] + [u['text'] for u in sheet.get('loose', ()) if u['label'] == 'drawing']:
+            for m in _cited(text):
+                # shortcut: a drawing numbered like a tag (M-1001) is not recognised from the workbook; tell the two apart by the title block when a set has one
+                if is_item(m):
+                    continue
+                k = key(m)
+                places = [(p, box) for p in pages for found in p.get('readers', {}).values() for x, box in found if x.endswith(k)]   # not only its start
+                if places:
                     out.add(m)
+                    if any(reading.agreed(p, k, box, within=True) for p, box in places):
+                        sure.add(m)
+    for p in pages:
+        if 'readers' in p:
+            p['unsure_refs'] = sorted(out - sure)
     return sorted(out)
 
 

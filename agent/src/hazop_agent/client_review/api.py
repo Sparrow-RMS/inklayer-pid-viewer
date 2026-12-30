@@ -5,7 +5,8 @@
     POST   /agent/client-review/{id}/run?mode=compare       202; mode=drawing only lists what the drawing shows.
                                                             &judge=false leaves the model out (code checks only)
     GET    /agent/client-review                             the organisation's reviews, newest first
-    GET    /agent/client-review/{id}                        status, steps so far, then findings or the extraction
+    GET    /agent/client-review/{id}                        status, steps so far, then findings or the extraction;
+                                                            setAside: findings the judge set aside, each with its reason
     GET    /agent/client-review/{id}/files/{name}           report.html, extraction.xlsx or marked.pdf
     DELETE /agent/client-review/{id}
 
@@ -15,7 +16,10 @@ like a clean result.
 A review lives in <organisation's folder>/.client-reviews/<id>/ and is not a drawing of the library: the marked PDF is
 the client's evidence, not a study of ours. The client's files are read by a child process (this package's own command
 line) with a time limit and without the server's keys, so a hostile or broken file can't stop the server or reach them.
-Only the two judgement calls run here, where usage and tracing know the organisation.
+Only the model calls and the sandbox run here, where usage and tracing know the organisation.
+
+With E2B_API_KEY set, the pages of a drawing that is only a picture are read by RapidOCR in a cloud sandbox
+(sandbox.py): the child writes them out and stops, the server moves them there and back, and the child runs again.
 """
 import asyncio
 import json
@@ -24,6 +28,7 @@ import os
 import re
 import shutil
 import sys
+import time
 import uuid
 import zipfile
 from pathlib import Path
@@ -35,7 +40,7 @@ from fastapi.responses import FileResponse
 from .. import tenancy, usage
 from ..errors import OTHER, public_error
 from ..pipeline import jobs, llm
-from . import ask
+from . import ask, sandbox
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix='/agent/client-review')
@@ -77,8 +82,23 @@ def _dir(review_id):
     return d
 
 
+def _retry(action, *errors):
+    """Windows refuses a file that another process is swapping, or one still being read; it is free again in a moment."""
+    for _ in range(50):
+        try:
+            return action()
+        except errors:
+            time.sleep(.02)
+    return action()
+
+
 def _read(path, default=None):
-    return json.loads(path.read_text(encoding='utf-8')) if path.exists() else default
+    def once():
+        try:
+            return json.loads(path.read_text(encoding='utf-8'))
+        except FileNotFoundError:
+            return default
+    return _retry(once, PermissionError)
 
 
 def _update(d, **changes):
@@ -172,7 +192,7 @@ def get_review(review_id: str):
     out = {**review, 'steps': run_log.get('steps', []) if review['status'] != 'uploaded' else [], 'issues': []}
     if review['status'] == 'done':
         out |= {'issues': run_log.get('issues', []), 'coverage': _read(d / 'run/coverage.json'), 'findings': _read(d / 'run/findings.json') if review['mode'] == 'compare' else _read(d / 'run/code_findings.json'),
-                'extraction': _read(d / 'run/extraction.json')}
+                'extraction': _read(d / 'run/extraction.json'), 'setAside': _read(d / 'run/set_aside.json', [])}
         out['files'] = [f'/agent/client-review/{review_id}/files/{n}' for n in FILES if _file(d, n).exists()]
     return out
 
@@ -219,6 +239,43 @@ async def _pipeline(*args, cwd):
         raise RuntimeError(f'client review {args[0]} exited {p.returncode}: ' + ' | '.join(lines[-5:]))
 
 
+async def _prepare(folder, judge, *args, cwd):
+    """The code steps. A picture is read in the sandbox and by the model, and the steps run again with what each read."""
+    if os.environ.get('E2B_API_KEY'):
+        args = (*args, '--sandbox')
+
+    async def steps():
+        async with _slot():
+            await _pipeline('prepare', *args, cwd=cwd)
+
+    async def go():
+        await steps()
+        if (folder / 'ocr/pages.json').exists() and not (folder / 'ocr/reply.json').exists():
+            await sandbox.read(folder)   # not holding a slot: nothing runs here meanwhile
+            await steps()
+    stopped = None
+    try:
+        await go()
+    except Stopped as err:   # perhaps only because the node label could not be read
+        stopped = err
+    if judge and llm.has_api_key() and (folder / 'read/TASK.md').exists():
+        try:
+            jobs.write_json_atomic(folder / 'read/reply.json', await ask.read(folder))
+        except Exception as err:  # noqa: BLE001 — the text reader's words are still there, and the report says how poor they are
+            public_error(err, 'client review reading')
+        else:
+            try:
+                return await go()
+            except Stopped as err:
+                if stopped:
+                    raise
+                log.warning('the model\'s reading stopped the run, so the first result is kept: %s', err)
+                (folder / 'read/reply.json').unlink()
+                return await go()
+    if stopped:
+        raise stopped
+
+
 async def _judge(folder):
     """The two model calls. The report is still made without them, and says that nothing was judged."""
     if not llm.has_api_key():
@@ -234,21 +291,28 @@ async def _judge(folder):
         return 'failed', public_error(err, 'client review judgement')
 
 
+async def _steps(folder, pdf, xlsx, judge, title, cwd, key=None):
+    """One review in a fresh `folder` -> (judged, reason). measure.py runs this too, so what it measures is what the server does."""
+    def fresh():
+        shutil.rmtree(folder, ignore_errors=True)   # nothing of an earlier run may show in this one's result
+        folder.mkdir()
+    _retry(fresh, FileExistsError, PermissionError)
+    title = ('--title=' + title,)
+    await _prepare(folder, judge, pdf, *([xlsx] if xlsx else []), '--run', folder, *title, cwd=cwd)
+    if not xlsx:
+        return 'not needed', None
+    state, why = await _judge(folder) if judge else ('skipped', 'The run was started without the judging step.')
+    async with _slot():
+        await _pipeline('report', '--run', folder, *title, *(['--key', key] if key else []), cwd=cwd)
+    return state, why
+
+
 async def _run(key, d, review, judge):
     d = d.resolve()   # the pipeline runs in another working directory
     folder = d / 'run'
     usage.begin('client-review', review['jobId'])
     try:
-        shutil.rmtree(folder, ignore_errors=True)   # nothing of an earlier run may show in this one's result
-        folder.mkdir()
-        compare = review['mode'] == 'compare'
-        title = ('--title=' + review['drawing'],)
-        async with _slot():
-            await _pipeline('prepare', d / 'marked.pdf', *([d / 'upload.xlsx'] if compare else []), '--run', folder, *title, cwd=d)
-        state, why = (await _judge(folder) if judge else ('skipped', 'The run was started without the judging step.')) if compare else ('not needed', None)
-        if compare:
-            async with _slot():
-                await _pipeline('report', '--run', folder, *title, cwd=d)
+        state, why = await _steps(folder, d / 'marked.pdf', d / 'upload.xlsx' if review['mode'] == 'compare' else None, judge, review['drawing'], d)
         _update(d, status='done', judged=state, judgedReason=why)
     except Stopped as err:
         _update(d, status='failed', reason=str(err))

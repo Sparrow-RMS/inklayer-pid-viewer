@@ -36,7 +36,7 @@ Use a client's files as a test case only with that client's written consent, ins
 | What | From | Why it matters | Today |
 |---|---|---|---|
 | Node markings and labels | Marked PDF | Defines each node | Yes |
-| Tags, pipe numbers, printed notes | Marked PDF | Everything is checked against these | Yes; weak on scans |
+| Tags, pipe numbers, printed notes | Marked PDF | Everything is checked against these | Yes; a picture is read by RapidOCR in a sandbox and by a model, and only what both read is certain |
 | Deviation → cause → consequence → safeguard → action, with cells | Workbook | The study itself | Yes |
 | **What each pipe and signal line connects** | Drawing lines | A tag belongs to what it is connected to, not to what is nearest | **No. Biggest gap** |
 | **Sensor → interlock → valve or pump it moves** | Drawing signal lines | Shows whether a trip can act on the cause at all | **No** |
@@ -53,8 +53,9 @@ Ask the client for a document only when a named finding depends on it. Say which
 ## What exists
 
 - `client_review/`: steps `sheet` → `marks` → `inventory` → `worksheet` → `checks` → `judge` → `report`, and `extract` for a drawing alone.
+- `client_review/measure.py`: scores the pipeline on cases with an answer key (kept outside the repository); run it before and after a change to what is read.
 - `client_review/api.py`: `/agent/client-review`, mounted in `server.py`. Upload the PDF, add the workbook, run with `mode=compare` or `mode=drawing`, poll, download.
-- `client_review/ask.py`: the two model calls. Code verifies the evidence of every judged finding, and a second look checks it on the picture.
+- `client_review/ask.py`: the two model calls. Code verifies the evidence of every judged finding, and a second look checks it on the picture. The same look checks the code findings about the drawing, and sets aside those that are wrong or about a node that is not on it. It also settles whether a safeguard of a failed item's loop depends on it: no rule about tag letters decides that.
 - To reuse, not rebuild: `pipeline/network.py` (traces pipes and connections; expects step 1 entities), `pipeline/step3/node_rules.md`, `pipeline/content_key.py`, `study_package.py`, `review/`, `usage.py`.
 
 ## Build next, in this order

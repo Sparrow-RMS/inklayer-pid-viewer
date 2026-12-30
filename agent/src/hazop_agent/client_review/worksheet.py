@@ -118,7 +118,7 @@ def read(run, path, step):
                         took, k = True, 'name' if label == 'node_name' else label
                         n = node(current, ws.title, f'{letter(at)}{r}')
                         n[k] = n[k] or value
-                        n['cells'].setdefault(k, f'{letter(at)}{r}')
+                        n['cells'].setdefault(k, (ws.title, f'{letter(at)}{r}'))
                     elif label and value and label != 'node':
                         took = True
                         unread.append({'sheet': ws.title, 'cell': f'{letter(at)}{r}', 'text': value, 'label': label})
@@ -134,10 +134,12 @@ def read(run, path, step):
                 for k, src in (('name', 'node_name'), ('intent', 'intent'), ('scope', 'scope'), ('boundary', 'boundary'), ('drawing', 'drawing')):
                     if get(src) and not n[k]:
                         n[k] = get(src)
-                        n['cells'][k] = at(src)
+                        n['cells'][k] = ws.title, at(src)
             if not current:
                 trailing.append(f'{ws.title} row {r}')
                 continue
+            if get('drawing') and (ws.title, at('drawing')) != nodes[current]['cells'].get('drawing'):   # a row may name its own drawing
+                unread.append({'sheet': ws.title, 'cell': at('drawing'), 'text': get('drawing'), 'label': 'drawing', 'node': current})
             filled = [k for k in ('cause', 'consequence', 'safeguard', 'action') if get(k)]
             starts = [k for k in ('guideword', 'parameter', 'deviation') if get(k)]
             if not filled:
@@ -163,7 +165,7 @@ def read(run, path, step):
                     cause = {'text': '', 'items': [], 'cell': at('consequence') if 'consequence' in cols else dev['cell'], 'row': r, 'consequences': []}
                     dev['causes'].append(cause)
                 cons = {'text': clean(get('consequence')), 'cell': at('consequence') if 'consequence' in cols else cause['cell'], 'row': r, 'safeguards': [], 'actions': [],
-                        'severity': get('severity'), 'likelihood': get('likelihood'), 'risk': get('risk')}
+                        'severity': get('severity'), 'likelihood': get('likelihood'), 'risk': get('risk'), 'risk_cell': at('risk') if 'risk' in cols else None}
                 cause['consequences'].append(cons)
             if cons is not None:
                 cons['safeguards'] += [{'text': s, 'cell': at('safeguard')} for s in _split(get('safeguard'))] if get('safeguard') else []

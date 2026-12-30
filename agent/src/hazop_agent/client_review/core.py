@@ -1,4 +1,5 @@
 """Geometry, tags and the run log shared by every step."""
+import hashlib
 import json
 import math
 import re
@@ -11,16 +12,27 @@ from ..pipeline.jobs import write_json_atomic
 QUOTES = str.maketrans({'”': '"', '“': '"', '″': '"', '–': '-', '—': '-', '’': "'", '\u00a0': ' '})
 QUOTES[ord('°')] = '"'   # an inch mark is often read from a picture as a degree sign
 # A line number: size, then at least two hyphenated parts. The size may be unknown (XX).
-LINE_RE = re.compile(r'(?<![\w/])(?:(?:\d+(?:/\d+)?|[¼½¾]|XX?)\s?"\s?-\s?[A-Z]{1,5}-\d{2,6}[A-Z]?(?:-[A-Z0-9]{1,8})*|(?:\d{1,2}(?:/\d+)?|XX?)\s?-\s?[A-Z]{1,5}-\d{2,6}[A-Z]?(?:-[A-Z0-9]{1,8})+)(?![\w-])')   # without an inch mark it needs a pipe class: '20-P-901' is a pump in area 20
+LINE_RE = re.compile(r'(?<![\w/])(?:(?:\d+(?:/\d+)?|[¼½¾]|XX?)\s?"\s?-\s?[A-Z]{1,5}-\d{2,6}[A-Z]?(?:-[A-Z0-9]{1,8})*|(?:\d{1,2}(?:/\d+)?|XX?)\s?-\s?[A-Z]{1,5}-\d{2,6}[A-Z]?(?:-[A-Z0-9]{1,8})+|[A-Z]{1,5}-\d{2,6}[A-Z]?-(?:NB|DN|NPS)\s?\d+(?:-[A-Z0-9]{1,8})*)(?![\w-])')   # metric sheets write the bore in the middle: 'WX-901-DN80-A1'. Otherwise, without an inch mark it needs a pipe class: '20-P-901' is a pump in area 20
 # A nozzle: short letter-number name followed by its size, e.g. N3-4\" or N12/1\".
 NOZZLE_RE = re.compile(r'(?<![\w"/-])([A-Z]{1,2})(\d{1,3}[A-Z]?)\s?[-/]\s?\d+(?:/\d+)?\s?"')
 # 'P-01 to P-05': every number in between is meant.
 RANGE_RE = re.compile(r'((?:\d+"\s?-\s?)?[A-Z]{1,5}-)(\d{2,6})\s*(?:to|through|thru)\s*(?:\1)?(\d{2,6})(?![\w"])')
-# A tag: optional area number, letters, number, optional train letters (A/B). With an area number the hyphen is required.
-TAG_RE = re.compile(r'(?<![\w"/-])(?:(\d{2,4})-(?=[A-Z]{1,5}-))?([A-Z]{1,5})-?(\d{2,5})([A-Z]?)((?:\s?/\s?[A-Z](?![A-Z0-9]))*)(?![\w-]|\s?")')
+# A tag: optional area number, letters, number, optional train letters (A/B or -A). With an area number the hyphen is required.
+TAG_RE = re.compile(r'(?<![\w"/-])(?:(\d{2,4})-(?=[A-Z]{1,5}-))?([A-Z]{1,5})-?(\d{2,5})(-?[A-Z])?((?:\s?/\s?[A-Z](?![A-Z0-9]))*)(?![\w-]|\s?")')
 # Codes and standards that read like tags. General engineering vocabulary, not drawing content.
 NOT_TAGS = {'API', 'ASME', 'IEC', 'ISO', 'NFPA', 'OISD', 'BS', 'EN', 'IS', 'DIN', 'SIL', 'REV', 'NOTE', 'NODE', 'ROW', 'SHEET', 'UNIT', 'REC', 'DN', 'NB', 'NPS', 'SCH', 'PAGE', 'PID', 'PFD', 'DWG', 'DRG'}
 NODE_RE = re.compile(r'^\W*(?:HAZOP\s+)?(?:NODE|N)\s*(?:NO\.?|NUMBER)?\s*[-#.:]?\s*0*(\d{1,3})([A-Z]?)(?![\d"/])', re.I)
+
+
+# The only things said about a sandbox that failed (sandbox.py writes them, sheet.py accepts nothing else).
+TOO_SLOW = 'The sandbox that reads pictures took too long.'
+UNUSABLE = 'The sandbox that reads pictures could not be used.'
+TOO_BIG = 'The pictures are too large to send to the sandbox that reads them.'
+MAX_SENT = 100 * 1024 * 1024   # the upload is read into the server's memory
+
+
+def fingerprint(pdf_path):
+    return hashlib.sha256(pdf_path.read_bytes()).hexdigest()
 
 
 def key(s):
@@ -50,7 +62,7 @@ def parse_tags(text):
         area, prefix, number, suffix, more = m.groups()
         if prefix in NOT_TAGS:
             continue
-        for s in [suffix, *re.findall(r'[A-Z]', more)]:
+        for s in [suffix or '', *re.findall(r'[A-Z]', more)]:
             add(f"{area + '-' if area else ''}{prefix}-{number}{s}", 'tag', prefix, number, m.start())
     return out
 
@@ -81,6 +93,12 @@ def near_miss(a, b):
 
 
 # ---------------------------------------------------------------- geometry (page points, displayed orientation)
+def on_page(p, at):
+    """Percent of the part of the page that holds the drawing -> a box on the page."""
+    x0, y0, x1, y1 = p['view']
+    return [x0 + at[0] / 100 * (x1 - x0), y0 + at[1] / 100 * (y1 - y0), x0 + at[2] / 100 * (x1 - x0), y0 + at[3] / 100 * (y1 - y0)]
+
+
 def seg_point(px, py, s):
     x0, y0, x1, y1 = s
     dx, dy = x1 - x0, y1 - y0

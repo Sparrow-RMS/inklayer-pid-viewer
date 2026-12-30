@@ -30,6 +30,7 @@ def build(pages, nodes, items, refs, step):
     """{'drawing': [...], 'nodes': [...], 'tags': [one row per tag and node], 'notes': [...]}"""
     services = {m for t in items if t['kind'] == 'line' for m in re.findall(r'[A-Z]{2,5}(?=-)', t['tag'])}
     nozzles = {t['prefix'] for t in items if t['kind'] == 'nozzle' and len(t['prefix']) == 1}   # letters this drawing uses for nozzles
+    both = {t['key'] for t in items if t['source'] in ('ocr', 'model') and not t.get('doubtful')}   # certain if one printing of it is
     rows = {}
     for t in items:
         if len(t['on']) > 1:
@@ -37,7 +38,7 @@ def build(pages, nodes, items, refs, step):
         else:
             node, place = t['node'], {'on the marking': 'In the node', 'beside the marking': 'Beside the marking'}.get(t['how'], 'Not in a node')
         row = {'tag': t['tag'], 'kind': kind(t, services, nozzles), 'node': node if place != 'Not in a node' else None, 'nearest': node if place == 'Not in a node' else None,
-               'place': place, 'gap': t.get('gap'), 'page': t['page'] + 1, 'printed': 1, 'read_from': 'picture' if t['source'] == 'ocr' else 'text'}
+               'place': place, 'gap': t.get('gap'), 'page': t['page'] + 1, 'printed': 1, 'read_from': 'text' if t['source'] not in ('ocr', 'model') else 'picture, both readers' if t['key'] in both else 'picture, model only' if t['source'] == 'model' else 'picture, text reader only'}
         old = rows.get((t['key'], node))
         if old:
             row['printed'] += old['printed']

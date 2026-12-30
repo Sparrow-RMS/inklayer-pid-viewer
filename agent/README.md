@@ -168,11 +168,27 @@ HAZOP workbook. Writes are admin-only, like the other runs.
     GET  /agent/client-review/{id}                         status and steps, then the findings or the extraction
     GET  /agent/client-review/{id}/files/report.html       also extraction.xlsx (mode=drawing) and marked.pdf
 
-Two steps need the pipeline's model (`PIPELINE_PROVIDER`). Without a key the run still finishes with the code checks
-and says that nothing was judged. A drawing that is only a picture needs `tesseract` on the server.
+Two steps need the pipeline's model (`PIPELINE_PROVIDER`), and a third when the drawing is only a picture. Without a key the run still finishes with the code checks
+and says that nothing was judged.
+
+A picture drawing is read twice: by RapidOCR in an E2B cloud sandbox (`E2B_API_KEY`; no OCR model runs on the server) and by
+the model. A tag either one saw counts as printed; only what both read can support an "incorrect" finding, the rest is
+"can't verify". The sandbox gets the picture pages and nothing else, without internet or keys, and is killed after the run.
+Without the key, or when the sandbox fails, `tesseract` is used if the server has it; else the run stops and says why.
+A sandbox that stops part way keeps the pages it finished; the report names the others as not read.
+Drawings with text never go to E2B. Build the sandbox image once per E2B team with
+`python -m hazop_agent.client_review.ocr_template`.
 `CLIENT_REVIEW_CONCURRENCY` (default 1) and `CLIENT_REVIEW_TIMEOUT` (seconds, default 600) limit the file reading.
 Results are in `<organisation>/.client-reviews/<id>/`. The same steps run from the command line:
-`python -m hazop_agent.client_review --help`. What to build next: `docs/client-review-prompt.md`.
+`python -m hazop_agent.client_review --help`. The judge also checks the code findings on the drawing: what is wrong, or
+belongs to a node that is not on this drawing, is listed under "Set aside" (`setAside`) with the reason, not counted and
+not deleted. What to build next: `docs/client-review-prompt.md`.
+
+To measure a change, give each case a folder with `marked.pdf`, `worksheet.xlsx` and `key.json`, outside the repository,
+and run `python -m hazop_agent.client_review.measure CASES --label L` (`--no-judge` for the code checks alone, `--times N`
+to repeat). It runs the server's steps with the settings of `agent/.env` and prints each label's result beside the earlier
+ones. A key is `{"expected": [{"what", "check": [...], "group", "nodes", "tags", "cells": ["Sheet!J11"], "words": [regex]}],
+"also": [{same, "right": true|false}]}`; only `what` and `check` are required.
 
 ## 3D plant view
 
